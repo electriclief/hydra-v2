@@ -87,6 +87,11 @@ function createApiServer(options) {
         marks: readMarks(url.searchParams.get("marks")),
         // on by default: asking THIS node's State for any path is the whole promise. ?follow=0 answers only from here.
         follow: url.searchParams.get("follow") !== "0",
+        // links=only lists the pointers (a renderer); links=follow (default) dereferences them.
+        // `follow=0` is the old spelling of the same word and still answers only from here.
+        links: url.searchParams.get("links") === "only" || url.searchParams.get("follow") === "0" ? "only" : "follow",
+        depth: Number(url.searchParams.get("depth") ?? 1) || 0,
+        maxLinks: Number(url.searchParams.get("maxLinks") ?? 8) || 0,
         hops: Number(url.searchParams.get("hops") ?? 0) || 0,
         via: (url.searchParams.get("via") ?? "").split(",").map((v) => v.trim()).filter(Boolean)
       });
@@ -103,6 +108,24 @@ function createApiServer(options) {
             hops: answer.hops ?? 0,
             ...answer.source ? { source: answer.source } : {}
           });
+        }
+        return;
+      }
+      sendJson(res, 200, answer);
+      return;
+    }
+    if (pathName === "/api/state/tree" && method === "GET") {
+      const name = url.searchParams.get("name") ?? "";
+      if (!name) {
+        sendError(res, 400, "bad_json", "tree needs a name: ?name=<entry>");
+        return;
+      }
+      const answer = state.tree(name);
+      if (!answer.ok) {
+        if (answer.code === "ambiguous") {
+          sendError(res, 409, "ambiguous", `ambiguous: ${answer.name} matches ${(answer.candidates ?? []).join(", ")} \u2014 extend the suffix until unique`);
+        } else {
+          sendJson(res, 404, { ok: false, error: { code: "no_such_entry", message: `no such entry: ${answer.name}` }, name: answer.name });
         }
         return;
       }
@@ -128,8 +151,10 @@ function createApiServer(options) {
         return;
       }
       const serving = input.serving && typeof input.serving === "object" && !Array.isArray(input.serving) ? input.serving : void 0;
+      const tier = typeof input.tier === "string" && input.tier.trim() ? input.tier.trim() : void 0;
+      const parent = typeof input.parent === "string" && input.parent.trim() ? input.parent.trim() : void 0;
       try {
-        const entry = state.register(name, input.content, { serving, render: input.render, update: input.update });
+        const entry = state.register(name, input.content, { serving, render: input.render, update: input.update, tier, parent });
         sendJson(res, 200, { ok: true, entry });
       } catch (err) {
         sendError(res, 400, "bad_name", err instanceof Error ? err.message : String(err));
@@ -352,6 +377,20 @@ async function runTests() {
     state.register("node.selfish", { kind: "link", to: base, at: Date.now() });
     const looping = await jsonOf(await fetch(base + "/api/state/pull?name=node.selfish.services.x"));
     ok("a link that points back at a base already walked is refused, not looped", looping.ok !== true, JSON.stringify(looping).slice(0, 160));
+    state.register("node.dir", {
+      remote: { kind: "link", to: `http://127.0.0.1:${port}`, as: "node.fake.services.remote" },
+      local: 7
+    }, { tier: "node" });
+    const dirFollow = await jsonOf(await fetch(base + "/api/state/pull?name=node.dir"));
+    ok("links:follow carries the far answer back in the link value", dirFollow.ok === true && dirFollow.content?.remote?.ok === true && dirFollow.content?.remote?.value?.name === "remote-service", JSON.stringify(dirFollow).slice(0, 240));
+    ok("the pull reports what the link values did", dirFollow.links?.mode === "follow" && dirFollow.links?.seen === 1 && dirFollow.links?.resolved === 1, JSON.stringify(dirFollow.links));
+    const dirOnly = await jsonOf(await fetch(base + "/api/state/pull?name=node.dir&links=only"));
+    ok("links=only leaves the pointer exactly as handed in", dirOnly.ok === true && dirOnly.content?.remote?.ok === void 0 && dirOnly.content?.remote?.to === `http://127.0.0.1:${port}`, JSON.stringify(dirOnly.content).slice(0, 200));
+    state.register("node.dir.child", { mounted: true }, { tier: "app", parent: "node.dir" });
+    const treeBody = await jsonOf(await fetch(base + "/api/state/tree?name=node.dir"));
+    ok("the tree route answers self, parent and children", treeBody.ok === true && treeBody.self.tier === "node" && treeBody.children.some((c) => c.key === "remote" && c.kind === "link" && String(c.url).includes(String(port))) && treeBody.children.some((c) => c.name === "node.dir.child" && c.kind === "entry"), JSON.stringify(treeBody).slice(0, 240));
+    state.drop("node.dir.child");
+    state.drop("node.dir");
     peer.close();
     state.drop("node.fake");
     state.drop("node.selfish");

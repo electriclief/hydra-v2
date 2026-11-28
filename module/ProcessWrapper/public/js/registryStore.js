@@ -160,9 +160,9 @@ function yamlToState(yaml, fallbackName = "registry.yaml") {
       args: Array.isArray(it.args) ? it.args.map(String) : [],
       cwd: typeof it.cwd === "string" ? it.cwd : "",
       env: it.env && typeof it.env === "object" && !Array.isArray(it.env) ? Object.fromEntries(Object.entries(it.env).map(([k, v]) => [k, String(v)])) : {},
-      shell: it.shell === true,
       // a file written before this field existed means in-loop: that was the only behaviour there was
       isolation: it.isolation === "supervised" ? "supervised" : "in-loop",
+      shell: it.shell === true,
       description: typeof it.description === "string" ? it.description : "",
       tag: typeof it.tag === "string" && it.tag.length ? it.tag : null,
       createdAt: typeof it.createdAt === "string" ? it.createdAt : now,

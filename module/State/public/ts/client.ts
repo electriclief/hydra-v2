@@ -5,7 +5,7 @@
  * @intent The page imports the SAME client the tests use — one implementation, no drift.
  */
 
-import type { PullAnswer, RegisterOptions, StateEntryInfo, StateSummary } from './stateRegistry.js';
+import type { LinkMode, PullAnswer, RegisterOptions, StateEntryInfo, StateSummary, TreeResult } from './stateRegistry.js';
 
 // --- Interface Definitions ---
 
@@ -33,12 +33,23 @@ export interface StreamHandlers {
   onChange?: (frame: ChangeFrame) => void;
 }
 
+export interface PullCallOptions {
+  /** follow (default) dereferences link values; only returns the pointers. */
+  links?: LinkMode;
+  /** Levels of nested link values to dereference (default 1). */
+  depth?: number;
+  /** Most link values dereferenced by this pull (default 8). */
+  maxLinks?: number;
+}
+
 export interface StateClient {
   health(): Promise<Record<string, unknown>>;
   discover(query?: string): Promise<StateListing>;
-  pull(name: string, marks?: Record<string, number | string>): Promise<PullAnswer>;
+  pull(name: string, marks?: Record<string, number | string>, options?: PullCallOptions): Promise<PullAnswer>;
+  /** The rung: where an entry sits, what is above it, what hangs under it. */
+  tree(name: string): Promise<TreeResult>;
   /** Register JSON standing only (functions cannot ride the wire). */
-  register(name: string, content: unknown, standing?: Pick<RegisterOptions, 'serving' | 'render' | 'update'>): Promise<{ ok: boolean; entry: StateEntryInfo }>;
+  register(name: string, content: unknown, standing?: Pick<RegisterOptions, 'serving' | 'render' | 'update' | 'tier' | 'parent'>): Promise<{ ok: boolean; entry: StateEntryInfo }>;
   drop(name: string): Promise<{ ok: boolean; dropped: boolean; name: string }>;
   /** Consume the live change feed until the signal aborts. Resolves when the stream ends. */
   stream(handlers: StreamHandlers, signal?: AbortSignal): Promise<void>;
@@ -114,17 +125,22 @@ export function createStateClient(options: StateClientOptions = {}): StateClient
 
     discover: (query) => api<StateListing>('/api/state' + (query ? '?q=' + encodeURIComponent(query) : '')),
 
-    pull: (name, marks) => {
+    pull: (name, marks, options = {}) => {
       const params = new URLSearchParams({ name });
       if (marks && Object.keys(marks).length) params.set('marks', JSON.stringify(marks));
+      if (options.links) params.set('links', options.links);
+      if (typeof options.depth === 'number') params.set('depth', String(options.depth));
+      if (typeof options.maxLinks === 'number') params.set('maxLinks', String(options.maxLinks));
       return api<PullAnswer>('/api/state/pull?' + params.toString());
     },
+
+    tree: (name) => api<TreeResult>('/api/state/tree?name=' + encodeURIComponent(name)),
 
     register: (name, content, standing = {}) =>
       api<{ ok: boolean; entry: StateEntryInfo }>('/api/state/register', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, content, serving: standing.serving, render: standing.render, update: standing.update }),
+        body: JSON.stringify({ name, content, serving: standing.serving, render: standing.render, update: standing.update, tier: standing.tier, parent: standing.parent }),
       }),
 
     drop: (name) =>

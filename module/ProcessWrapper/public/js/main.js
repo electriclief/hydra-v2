@@ -6,6 +6,8 @@ import { startApiServer } from "./apiServer.js";
 import { createConsoleEvents } from "./consoleEvents.js";
 import { createSystemWatch } from "./systemWatch.js";
 import { captureRootLife } from "./rootLife.js";
+import { loadRegistry } from "./registryStore.js";
+import { createStatePublisher, readNodeRef } from "./statePublisher.js";
 function parseArgs(argv, env = process.env) {
   const get = (names) => {
     for (let i = 0; i < argv.length; i++) {
@@ -37,7 +39,10 @@ function parseArgs(argv, env = process.env) {
     bufferLimitChars: num(["--buffer-limit"], 4e6),
     graceMs: num(["--grace-ms"], 3e3),
     quiet: argv.includes("--quiet"),
-    watch: !argv.includes("--no-watch")
+    watch: !argv.includes("--no-watch"),
+    stateUrl: get(["--state"]) || "http://127.0.0.1:8127",
+    publishState: !argv.includes("--no-state"),
+    stateRef: get(["--state-ref"]) || ""
   };
 }
 async function startWrapper(options = {}) {
@@ -51,6 +56,9 @@ async function startWrapper(options = {}) {
     graceMs: 3e3,
     quiet: false,
     watch: false,
+    stateUrl: "http://127.0.0.1:8127",
+    publishState: true,
+    stateRef: "",
     ...options
   };
   const wrapper = createWrapper({
@@ -62,6 +70,7 @@ async function startWrapper(options = {}) {
   const hub = createStreamHub(wrapper);
   const rootLife = captureRootLife({ streamDir: full.streamDir });
   const stopper = { go: null };
+  const stateBranch = { pub: null };
   const palette = await createConsoleEvents({
     wrapper,
     logPath: path.join(path.dirname(full.streamDir), "console-events.log"),
@@ -76,7 +85,34 @@ async function startWrapper(options = {}) {
     token: full.token,
     registryFile: full.registryFile,
     rootRecord: rootLife.record,
-    onStop: () => stopper.go?.()
+    onStop: () => stopper.go?.(),
+    // Every save reaches the host, so the Store in State is never stale.
+    onRegistry: (registry) => {
+      void stateBranch.pub?.commands(registry);
+    }
+  });
+  stateBranch.pub = createStatePublisher({
+    stateUrl: full.publishState ? full.stateUrl : "",
+    baseUrl: api.url,
+    ref: full.stateRef || readNodeRef(),
+    log: (line) => console.log(line)
+  });
+  void stateBranch.pub.root({
+    port: api.port,
+    host: full.host,
+    startedAt: Date.now(),
+    argv: process.argv.slice(1),
+    cwd: process.cwd()
+  });
+  void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
+  wrapper.on("spawn", (record) => {
+    void stateBranch.pub?.process(record);
+  });
+  wrapper.on("exit", (record) => {
+    void stateBranch.pub?.process(record);
+  });
+  wrapper.on("removed", ({ id }) => {
+    void stateBranch.pub?.dropProcess(id);
   });
   let watch = null;
   if (full.watch) {
@@ -96,6 +132,7 @@ async function startWrapper(options = {}) {
     options: full,
     stop: async () => {
       if (watch) await watch.stop();
+      await stateBranch.pub?.close();
       rootLife.close();
       await wrapper.shutdown(true);
       await api.stop();
@@ -126,6 +163,7 @@ function banner(running) {
     running.watch ? `  watch    armed \u2014 sampler child "system-watch"; drain notes + small logs in ${path.resolve(running.watch.logDir)}` : "  watch    off \u2014 pass --watch to arm the drain watch",
     `  streams  ${path.resolve(options.streamDir)}   (one file per process life)`,
     `  saved    ${path.resolve(options.registryFile)}`,
+    options.publishState ? `  state    ${options.stateUrl}   (pm.root \xB7 pm.commands \xB7 pm.processes.*)` : "  state    off \u2014 --no-state was passed",
     options.token ? "  token    required for /api and /mcp (x-pw-token) \u2014 the GUI asks for it" : "  token    none \u2014 bind is local only; pass --token to guard it"
   ].join("\n");
 }

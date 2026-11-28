@@ -15,6 +15,9 @@ function validateName(name) {
   }
   return path;
 }
+function isLinkValue(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && value.kind === "link" && typeof value.to === "string" && (value.to.startsWith("http://") || value.to.startsWith("https://"));
+}
 function softClone(value) {
   try {
     return structuredClone(value);
@@ -62,7 +65,7 @@ class State {
   register(name, content, options = {}) {
     const path = validateName(name);
     const serving = { ...options.serving ?? {} };
-    const normalized = { serving, alive: options.alive, pull: options.pull, render: options.render, update: options.update };
+    const normalized = { serving, alive: options.alive, pull: options.pull, render: options.render, update: options.update, tier: options.tier, parent: options.parent };
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const slot = this.entries.get(path);
     if (slot) {
@@ -98,10 +101,11 @@ class State {
     const at = (/* @__PURE__ */ new Date()).toISOString();
     const query = typeof name === "string" ? name.trim() : "";
     if (!query) return { ok: false, code: "no_such_entry", name: query, at };
+    const mode = options.links ?? (options.follow === false ? "only" : "follow");
     const res = this.resolvePath(query);
     if (res.ambiguous) return { ok: false, code: "ambiguous", name: query, candidates: res.candidates, at };
     if (!res.hit) {
-      if (options.follow !== false) {
+      if (mode === "follow") {
         const followed = await this.followLinks(query, options);
         if (followed) return followed;
       }
@@ -123,7 +127,157 @@ class State {
     } else {
       served = this.serve(softClone(slot.content), slot.options.serving, marksIn);
     }
-    return { ok: true, name: res.hit, at, full: served.full, content: served.content, marks: served.marks };
+    const rawDepth = Number(options.depth ?? 1);
+    const depth = Number.isFinite(rawDepth) ? Math.max(0, Math.min(3, Math.trunc(rawDepth))) : 1;
+    const rawLinks = Number(options.maxLinks ?? 8);
+    const maxLinks = Number.isFinite(rawLinks) ? Math.max(0, Math.min(64, Math.trunc(rawLinks))) : 8;
+    const deref = await this.dereferenceValues(served.content, mode, depth, maxLinks, options.hops ?? 0, options.via ?? []);
+    return {
+      ok: true,
+      name: res.hit,
+      at,
+      full: served.full,
+      content: deref.content,
+      marks: served.marks,
+      ...deref.report.seen > 0 ? { links: deref.report } : {}
+    };
+  }
+  /**
+   * Resolve LINK VALUES — the operator's model: a key's value is usually a link.
+   * A link value is `{kind:'link', to, as}`; the annotation lands IN the value (`ok`,
+   * `value`, `source`, `hops`, `via`) or the typed absence (`why`), because a hole would
+   * read as "nothing there" when the truth is "asked and refused". `links:'only'` counts
+   * them and changes nothing. One budget covers the whole pull; a link that would exceed
+   * it is left as a pointer marked `why:'budget'`.
+   */
+  async dereferenceValues(content, mode, depth, maxLinks, hops, via) {
+    const report = { mode, depth, seen: 0, resolved: 0, failed: 0, skipped: 0 };
+    if (!content || typeof content !== "object") return { content, report };
+    let budget = maxLinks;
+    const visited = /* @__PURE__ */ new WeakSet();
+    const annotate = (link, extra) => {
+      for (const [key, value] of Object.entries(extra)) if (value !== void 0) link[key] = value;
+    };
+    const walk = async (value, level) => {
+      if (!value || typeof value !== "object") return;
+      if (visited.has(value)) return;
+      visited.add(value);
+      if (isLinkValue(value)) {
+        const link = value;
+        report.seen += 1;
+        if (mode === "only" || level <= 0) {
+          report.skipped += 1;
+          return;
+        }
+        const target = typeof link.as === "string" && link.as.trim() ? link.as.trim() : null;
+        if (!target) {
+          annotate(link, { ok: false, why: "no_name" });
+          report.failed += 1;
+          return;
+        }
+        if (budget <= 0) {
+          annotate(link, { ok: false, why: "budget" });
+          report.skipped += 1;
+          return;
+        }
+        if (hops + 1 > MAX_LINK_HOPS) {
+          annotate(link, { ok: false, why: "cycle" });
+          report.failed += 1;
+          return;
+        }
+        budget -= 1;
+        const relayed = await relayPull(link.to, target, via, RELAY_TIMEOUT_MS, hops + 1);
+        if (!relayed.ok) {
+          annotate(link, { ok: false, why: relayed.why ?? "unreachable", source: relayed.source ?? null });
+          report.failed += 1;
+          return;
+        }
+        annotate(link, { ok: true, value: relayed.value, source: relayed.source, hops: relayed.hops, via: relayed.via, at: relayed.at });
+        report.resolved += 1;
+        if (level > 1) await walk(link.value, level - 1);
+        return;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) await walk(item, level);
+        return;
+      }
+      for (const key of Object.keys(value)) {
+        await walk(value[key], level);
+      }
+    };
+    await walk(content, depth);
+    return { content, report };
+  }
+  /**
+   * THE RUNG — where this entry sits, what is above it, what hangs under it, in one call.
+   * Children are both kinds the operator's model allows: a local registration that names
+   * this entry as its parent, and a link VALUE keyed in the content (a directory node).
+   * Shallow on purpose: one rung answers about one rung, and a reader walks the ladder by
+   * asking each child in turn — nothing here fans out on its own.
+   */
+  tree(name) {
+    this.pruneDead();
+    const at = (/* @__PURE__ */ new Date()).toISOString();
+    const query = typeof name === "string" ? name.trim() : "";
+    const res = this.resolvePath(query);
+    if (res.ambiguous) return { ok: false, code: "ambiguous", name: query, candidates: res.candidates, at };
+    if (!res.hit) return { ok: false, code: "no_such_entry", name: query, at };
+    const slot = this.entries.get(res.hit);
+    if (!slot) return { ok: false, code: "no_such_entry", name: query, at };
+    const info = this.infoOf(slot);
+    const ageS = Math.max(0, Math.round((Date.now() - Date.parse(slot.updatedAt)) / 1e3));
+    const self = { name: slot.path, tier: info.tier, parent: info.parent, shape: info.shape, hasRecipe: info.hasRecipe, ageS };
+    let parent = null;
+    if (slot.options.parent) {
+      const parentPath = slot.options.parent;
+      const here = this.resolvePath(parentPath);
+      parent = here.hit ? { name: here.hit, here: true, tier: this.infoOf(this.entries.get(here.hit)).tier } : { name: parentPath, here: false, tier: null };
+    }
+    const children = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const [path, child] of this.entries.entries()) {
+      if (child.options.parent !== slot.path) continue;
+      const ci = this.infoOf(child);
+      children.push({
+        name: path,
+        key: null,
+        kind: "entry",
+        tier: ci.tier,
+        parent: slot.path,
+        url: null,
+        ageS: Math.max(0, Math.round((Date.now() - Date.parse(child.updatedAt)) / 1e3)),
+        shape: ci.shape
+      });
+      seen.add(path);
+    }
+    const content = slot.content;
+    if (content && typeof content === "object" && !Array.isArray(content)) {
+      for (const [key, value] of Object.entries(content)) {
+        if (!isLinkValue(value)) continue;
+        const link = value;
+        const target = typeof link.as === "string" && link.as.trim() ? link.as.trim() : key;
+        if (seen.has(target)) continue;
+        seen.add(target);
+        children.push({
+          name: target,
+          key,
+          kind: "link",
+          tier: typeof link.tier === "string" ? link.tier : null,
+          parent: slot.path,
+          url: link.to,
+          ageS: null,
+          shape: null
+        });
+      }
+    }
+    return {
+      ok: true,
+      at,
+      self,
+      parent,
+      children,
+      counts: { children: children.length, links: children.filter((c) => c.kind === "link").length, local: children.filter((c) => c.kind === "entry").length }
+    };
   }
   /**
    * DISCOVER — walk the active set (the dead are pruned on the way). No query: everything.
@@ -221,7 +375,7 @@ class State {
     return null;
   }
   sameHand(slot, content, options) {
-    return deepEqual(slot.content, content) && slot.options.alive === options.alive && slot.options.pull === options.pull && deepEqual(slot.options.serving ?? {}, options.serving ?? {}) && deepEqual(slot.options.render, options.render) && deepEqual(slot.options.update, options.update);
+    return deepEqual(slot.content, content) && slot.options.alive === options.alive && slot.options.pull === options.pull && slot.options.tier === options.tier && slot.options.parent === options.parent && deepEqual(slot.options.serving ?? {}, options.serving ?? {}) && deepEqual(slot.options.render, options.render) && deepEqual(slot.options.update, options.update);
   }
   /** The serving pass — flagged elements sliced past the requester's marks; everything else whole. */
   serve(content, serving, marksIn) {
@@ -305,6 +459,8 @@ class State {
       updatedAt: slot.updatedAt,
       hasRecipe: this.recipeOf(slot) !== null,
       serving: { ...slot.options.serving },
+      tier: typeof slot.options.tier === "string" && slot.options.tier ? slot.options.tier : null,
+      parent: typeof slot.options.parent === "string" && slot.options.parent ? slot.options.parent : null,
       shape,
       hasRender: slot.options.render !== void 0,
       hasUpdate: slot.options.update !== void 0
@@ -448,6 +604,50 @@ async function runTests() {
   const withStanding = st.register("Standing.Entry", { n: 1 }, { render: { as: "table" }, update: { every: "10s" } });
   ok("the render map is flagged, not read", withStanding.hasRender === true && withStanding.hasUpdate === true);
   ok("summary counts what is held", st.summary().entries === st.discover().entries.length && st.summary().changes > 0, JSON.stringify(st.summary()));
+  const rung = st.register("Rung.Child", { mounted: true }, { tier: "app", parent: "Rung.Node" });
+  ok("the rung rides on the info", rung.tier === "app" && rung.parent === "Rung.Node", JSON.stringify(rung));
+  ok("a re-register that only changes the rung is not a no-op", st.register("Rung.Child", { mounted: true }, { tier: "lan", parent: "Rung.Node" }).tier === "lan");
+  st.register("Rung.Node", { name: "the node" }, { tier: "node" });
+  const tree = st.tree("Rung.Node");
+  ok("tree answers self with its rung and age", tree.ok === true && tree.self.tier === "node" && tree.self.ageS >= 0, JSON.stringify(tree));
+  ok("tree lists the entry that names it as parent", tree.ok === true && tree.children.some((c) => c.name === "Rung.Child" && c.kind === "entry" && c.tier === "lan"));
+  ok("tree counts what it listed", tree.ok === true && tree.counts.children === tree.children.length && tree.counts.local === 1);
+  st.register("Rung.Dir", {
+    child: { kind: "link", to: "http://127.0.0.1:9", as: "Rung.Node" },
+    plain: "not a link"
+  }, { tier: "node" });
+  const dir = st.tree("Rung.Dir");
+  ok("tree lists a link VALUE as a child with its url and key", dir.ok === true && dir.children.some((c) => c.key === "child" && c.kind === "link" && c.url === "http://127.0.0.1:9" && c.name === "Rung.Node"), JSON.stringify(dir));
+  ok("tree ignores a plain value", dir.ok === true && !dir.children.some((c) => c.key === "plain"));
+  ok("tree refuses an absent name with a code", st.tree("No.Such.Entry").ok === false);
+  const childTree = st.tree("Rung.Child");
+  ok("tree reads up and says whether the parent is here", childTree.ok === true && childTree.parent?.name === "Rung.Node" && childTree.parent.here === true && childTree.parent.tier === "node");
+  st.register("Dir.One", {
+    live: { kind: "link", to: "http://127.0.0.1:9", as: "Rung.Node" },
+    unnamed: { kind: "link", to: "http://127.0.0.1:9" },
+    plain: 42
+  });
+  const only = await st.pull("Dir.One", { links: "only" });
+  const onlyContent = only.content;
+  const onlyLinks = only.links;
+  ok("links:only leaves every pointer exactly as handed in", only.ok === true && onlyContent.live.ok === void 0 && onlyContent.live.to === "http://127.0.0.1:9");
+  ok("links:only still reports what it saw", onlyLinks.mode === "only" && onlyLinks.seen === 2 && onlyLinks.resolved === 0 && onlyLinks.skipped === 2, JSON.stringify(onlyLinks));
+  const followed = await st.pull("Dir.One");
+  const followedContent = followed.content;
+  const followedLinks = followed.links;
+  ok("links:follow asks and annotates the refusal, never leaves a hole", followed.ok === true && followedContent.live.ok === false && typeof followedContent.live.why === "string" && followedContent.live.to === "http://127.0.0.1:9", JSON.stringify(followedContent.live));
+  ok("links:follow marks a link with no name as no_name", followedContent.unnamed.ok === false && followedContent.unnamed.why === "no_name");
+  ok("links:follow leaves plain values alone", followed.content.plain === 42);
+  ok("the report counts resolved/failed/skipped", followedLinks.mode === "follow" && followedLinks.seen === 2 && followedLinks.failed === 2 && followedLinks.resolved === 0, JSON.stringify(followedLinks));
+  const shallow = await st.pull("Dir.One", { depth: 0 });
+  ok("depth 0 counts and dereferences nothing", shallow.links.skipped === 2 && shallow.content.live.ok === void 0);
+  const budgeted = await st.pull("Dir.One", { maxLinks: 0 });
+  ok("a spent budget is typed, not silent", budgeted.content.live.why === "budget" && budgeted.links.skipped === 1 && budgeted.links.failed === 1);
+  st.register("Ptr.Node", { kind: "link", to: "http://127.0.0.1:9" });
+  const ptrOnly = await st.pull("Ptr.Node", { links: "only" });
+  ok("an entry-level link answers as data under links:only", ptrOnly.ok === true && ptrOnly.content.kind === "link");
+  const behind = await st.pull("Ptr.Node.something", { links: "only" });
+  ok("links:only does not walk a name behind a link", behind.ok === false && behind.code === "no_such_entry", JSON.stringify(behind));
   const failed = results.filter((r) => r.startsWith("FAIL"));
   console.log(`[stateRegistry] ${results.length - failed.length}/${results.length} passed`);
   if (failed.length) console.log(failed.join("\n"));

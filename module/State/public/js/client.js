@@ -58,15 +58,19 @@ function createStateClient(options = {}) {
   return {
     health: () => api("/health"),
     discover: (query) => api("/api/state" + (query ? "?q=" + encodeURIComponent(query) : "")),
-    pull: (name, marks) => {
+    pull: (name, marks, options2 = {}) => {
       const params = new URLSearchParams({ name });
       if (marks && Object.keys(marks).length) params.set("marks", JSON.stringify(marks));
+      if (options2.links) params.set("links", options2.links);
+      if (typeof options2.depth === "number") params.set("depth", String(options2.depth));
+      if (typeof options2.maxLinks === "number") params.set("maxLinks", String(options2.maxLinks));
       return api("/api/state/pull?" + params.toString());
     },
+    tree: (name) => api("/api/state/tree?name=" + encodeURIComponent(name)),
     register: (name, content, standing = {}) => api("/api/state/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, content, serving: standing.serving, render: standing.render, update: standing.update })
+      body: JSON.stringify({ name, content, serving: standing.serving, render: standing.render, update: standing.update, tier: standing.tier, parent: standing.parent })
     }),
     drop: (name) => api("/api/state/drop", {
       method: "POST",

@@ -119,7 +119,7 @@ export function formatGate(result: GateResult): string {
 
 /** The module list the gate runs. Imported lazily so a broken module cannot block the gate. */
 export async function defaultModules(): Promise<TestModule[]> {
-  const [wrapper, hub, registry, api, client, mcp, mcpReg, staticFiles, gui, main, cli, consoleEvents, systemWatch, rootLife, win] = await Promise.all([
+  const [wrapper, hub, registry, api, client, mcp, mcpReg, staticFiles, gui, main, cli, consoleEvents, systemWatch, rootLife, win, statePublisher] = await Promise.all([
     import('./processWrapper.js'),
     import('./streamHub.js'),
     import('./registryStore.js'),
@@ -135,6 +135,7 @@ export async function defaultModules(): Promise<TestModule[]> {
     import('./systemWatch.js'),
     import('./rootLife.js'),
     import('./browser/window.js'),
+    import('./statePublisher.js'),
   ]);
   return [
     { name: 'processWrapper', run: wrapper.runTests },
@@ -151,6 +152,7 @@ export async function defaultModules(): Promise<TestModule[]> {
     { name: 'consoleEvents', run: consoleEvents.runTests },
     { name: 'systemWatch', run: systemWatch.runTests },
     { name: 'rootLife', run: rootLife.runTests },
+    { name: 'statePublisher', run: statePublisher.runTests },
     { name: 'window', run: win.runTests },
   ];
 }

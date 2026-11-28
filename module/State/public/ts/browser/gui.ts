@@ -203,7 +203,7 @@ export async function runTests(): Promise<void> {
 
   // 1. pure renderers
   ok('escapeHtml closes the door', escapeHtml('<img src=x onerror=alert(1)>') === '&lt;img src=x onerror=alert(1)&gt;');
-  const row = renderEntryRow({ path: 'A.B', registeredAt: '2026-09-23T10:00:00.000Z', updatedAt: '', hasRecipe: true, serving: { log: 'delta' }, shape: ['log'], hasRender: false, hasUpdate: false });
+  const row = renderEntryRow({ path: 'A.B', registeredAt: '2026-09-23T10:00:00.000Z', updatedAt: '', hasRecipe: true, serving: { log: 'delta' }, tier: null, parent: null, shape: ['log'], hasRender: false, hasUpdate: false });
   ok('a row carries the pull button and flags', row.includes('data-pull="A.B"') && row.includes('log:delta') && row.includes('door'));
   const full = renderReply({ ok: true, name: 'A.B', at: '2026-09-23T10:00:00.000Z', full: true, content: { a: 1 }, marks: { log: 3 } });
   ok('a full reply renders the badge + marks', full.includes('>FULL<') && full.includes('&quot;log&quot;:3'));

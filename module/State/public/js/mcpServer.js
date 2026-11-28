@@ -192,7 +192,7 @@ async function runTests() {
   ok("a notification answers 202 with no body", note.status === 202, String(note.status));
   const list = await call({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": String(session) });
   const tools = list.body.result?.tools ?? [];
-  ok("tools/list advertises the registry", tools.length === 4 && tools.some((t) => t.name === "state_pull"), tools.map((t) => t.name).join(","));
+  ok("tools/list advertises the registry", tools.length === 5 && tools.some((t) => t.name === "state_pull") && tools.some((t) => t.name === "state_tree"), tools.map((t) => t.name).join(","));
   const callRes = await call({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "state_pull", arguments: { name: "demo.ping" } } }, { "mcp-session-id": String(session) });
   const callBody = callRes.body;
   ok("tools/call pulls an entry", callBody.result?.content?.[0]?.text?.includes('"full": true') === true, JSON.stringify(callBody).slice(0, 160));

@@ -74,6 +74,20 @@
   the walked bases ride along in <code>via</code>, a base already walked is refused rather than followed again,
   and the whole chase is capped at 3 hops of 900 ms each. Replies are clones, so a caller that mutates an
   answer cannot reach back into the registry.</p>
+  <p><b>A key's value is usually a link.</b> The pointer form is not only an entry's whole content: any value
+  may be <code>{ kind: 'link', to: 'http://…', as: 'the.name.over.there' }</code>, and a pull meets it and asks.
+  What comes back lands <em>in the pointer</em> — <code>ok</code>, <code>value</code>, <code>source</code>,
+  <code>hops</code>, <code>via</code> — or a typed absence (<code>why: 'absent' | 'unreachable' | 'timeout' |
+  'cycle' | 'no_name' | 'budget'</code>), because a hole reads as "nothing there" when the truth is "asked and
+  refused". <code>links: 'only'</code> is the renderer's mode: the pointers exactly as handed in, nothing
+  fetched. One budget (8 links, 900 ms each, 3 hops) covers a pull, and <code>depth</code> says how many levels
+  of nested pointers are followed.</p>
+  <p><b>A rung is three facts, not a mechanism.</b> A registration may declare <code>tier</code> (app · node ·
+  lan · cluster · global — words State never interprets) and <code>parent</code> (a name that resolves, here or
+  behind a link). <code>tree(name)</code> then answers one rung in one call: self with its shape and age,
+  whether the declared parent is here, and every child — the local registrations that name this entry as their
+  parent, plus the link values keyed in its content. It is deliberately shallow: a reader walks the ladder by
+  asking each child in turn, so one dead rung cannot hang a whole tree.</p>
 </section>
 
 <section id="wiring">
@@ -96,11 +110,12 @@
     <tbody>
       <tr><td><code>GET /health</code></td><td>a probe</td><td><code>{ok, module:"state", entries, changes}</code> — stays open even when a token is set</td></tr>
       <tr><td><code>GET /api/state?q=</code></td><td>a reader</td><td>the active set: path, timestamps, flags, shape — never contents</td></tr>
-      <tr><td><code>GET /api/state/pull</code></td><td>a reader</td><td><code>?name=&amp;marks=&amp;follow=&amp;hops=&amp;via=</code> → <code>{ok, name, at, full, content, marks}</code>, plus <code>source</code>/<code>hops</code>/<code>via</code> when it came through a link</td></tr>
-      <tr><td><code>POST /api/state/register</code></td><td>a writer</td><td><code>{name, content, serving?, render?, update?}</code> → <code>{ok, entry}</code></td></tr>
+      <tr><td><code>GET /api/state/pull</code></td><td>a reader</td><td><code>?name=&amp;marks=&amp;links=follow|only&amp;depth=&amp;maxLinks=&amp;follow=&amp;hops=&amp;via=</code> → <code>{ok, name, at, full, content, marks, links?}</code>, plus <code>source</code>/<code>hops</code>/<code>via</code> when it came through a link; <code>links</code> reports seen/resolved/failed/skipped</td></tr>
+      <tr><td><code>GET /api/state/tree</code></td><td>a reader</td><td><code>?name=</code> → <code>{ok, self, parent, children[], counts}</code>: one rung, up and down, in one call</td></tr>
+      <tr><td><code>POST /api/state/register</code></td><td>a writer</td><td><code>{name, content, serving?, render?, update?, tier?, parent?}</code> → <code>{ok, entry}</code></td></tr>
       <tr><td><code>POST /api/state/drop</code></td><td>a writer</td><td><code>{name}</code> → <code>{ok, dropped, name}</code></td></tr>
       <tr><td><code>GET /api/state/stream</code></td><td>a watcher</td><td>SSE: <code>ready</code>, then one <code>change</code> per registered/updated/dropped, a <code>: beat</code> every 15 s</td></tr>
-      <tr><td><code>POST /mcp</code></td><td>an agent</td><td>tools <code>state_list</code>, <code>state_pull</code>, <code>state_register</code>, <code>state_drop</code></td></tr>
+      <tr><td><code>POST /mcp</code></td><td>an agent</td><td>tools <code>state_list</code>, <code>state_pull</code>, <code>state_tree</code>, <code>state_register</code>, <code>state_drop</code></td></tr>
       <tr><td><code>GET /</code></td><td>a person</td><td>the held set and the pull bench, from <code>public/</code></td></tr>
     </tbody>
   </table>
@@ -108,8 +123,8 @@
   <code>no_such_entry</code> and <code>no_route</code> at 404, <code>ambiguous</code> at 409 (candidates in the
   message), <code>unauthorized</code> at 401 — and a token guards <code>/api/*</code> and <code>/mcp</code>
   only, since a static file is not an action. Over the wire a registration can carry <code>content</code>,
-  <code>serving</code>, <code>render</code> and <code>update</code>; <code>alive</code> and <code>pull</code>
-  are functions and therefore exist only for in-process registrants.</p>
+  <code>serving</code>, <code>render</code>, <code>update</code>, <code>tier</code> and <code>parent</code>;
+  <code>alive</code> and <code>pull</code> are functions and therefore exist only for in-process registrants.</p>
   <p class="note">This is wiring in words, not a type. The exact shapes live in
   <code>public/ts/stateRegistry.ts</code> and <code>public/ts/apiServer.ts</code>. If this page and the code
   disagree, the code is right and this page is a bug.</p>
@@ -131,11 +146,12 @@
     { "name": "/health", "to": "probes", "kind": "http" },
     { "name": "/api/state", "to": "readers", "kind": "http" },
     { "name": "/api/state/pull", "to": "readers", "kind": "http" },
+    { "name": "/api/state/tree", "to": "readers", "kind": "http" },
     { "name": "/api/state/register", "to": "writers", "kind": "http" },
     { "name": "/api/state/drop", "to": "writers", "kind": "http" },
     { "name": "/api/state/stream", "to": "watchers", "kind": "sse" },
-    { "name": "state_list / state_pull / state_register / state_drop", "to": "agents at /mcp", "kind": "mcp" },
-    { "name": "createStateRegistry / register / pull / discover / drop / on", "to": "a host thread", "kind": "api" }
+    { "name": "state_list / state_pull / state_tree / state_register / state_drop", "to": "agents at /mcp", "kind": "mcp" },
+    { "name": "createStateRegistry / register / pull / tree / discover / drop / on", "to": "a host thread", "kind": "api" }
   ]
 }
 </script>

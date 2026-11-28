@@ -77,6 +77,8 @@ export interface ApiServerOptions {
   /** THE ROOT'S OWN ROW — published beside the children so nothing hidden is total.
    *  Null when the caller did not capture its own life (tests, embedded hosts). */
   rootRecord?: RootRecord | null;
+  /** Called with the registry after load and after every save — the host publishes it. */
+  onRegistry?: (registry: RegistryState) => void;
 }
 
 export interface ApiServer {
@@ -148,7 +150,10 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
 
   const saveRegistryIfNeeded = () => {
     if (persist) saveRegistry(registryFile, registry);
+    options.onRegistry?.(registry);
   };
+  // The first publish happens with the load, not with the first edit.
+  options.onRegistry?.(registry);
 
   // The MCP endpoint is built over the same table, hub and registry — one implementation,
   // two faces (this is what the /mcp tools call, never a copy of the logic).

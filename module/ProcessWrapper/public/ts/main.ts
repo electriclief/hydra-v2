@@ -19,6 +19,8 @@ import { startApiServer } from './apiServer.js';
 import { createConsoleEvents, type ConsoleEvents } from './consoleEvents.js';
 import { createSystemWatch, type SystemWatch } from './systemWatch.js';
 import { captureRootLife } from './rootLife.js';
+import { loadRegistry } from './registryStore.js';
+import { createStatePublisher, readNodeRef, type StatePublisher } from './statePublisher.js';
 
 // --- Interface Definitions ---
 
@@ -36,6 +38,12 @@ export interface MainOptions {
   quiet: boolean;
   /** Boot the drain watch with the wrapper: sampler child + small logs + a note per drain. */
   watch: boolean;
+  /** Publish pm.root / pm.commands / pm.processes.* into this State (default http://127.0.0.1:8127). */
+  stateUrl: string;
+  /** false = --no-state: run without publishing. */
+  publishState: boolean;
+  /** This node's ref; empty = read it from module/Menu/data/node.json. */
+  stateRef: string;
 }
 
 /** Everything main() built, so a caller can drive or stop it. */
@@ -86,6 +94,9 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     graceMs: num(['--grace-ms'], 3000),
     quiet: argv.includes('--quiet'),
     watch: !argv.includes('--no-watch'),
+    stateUrl: get(['--state']) || 'http://127.0.0.1:8127',
+    publishState: !argv.includes('--no-state'),
+    stateRef: get(['--state-ref']) || '',
   };
 }
 
@@ -101,6 +112,9 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     graceMs: 3000,
     quiet: false,
     watch: false,
+    stateUrl: 'http://127.0.0.1:8127',
+    publishState: true,
+    stateRef: '',
     ...options,
   };
   const wrapper = createWrapper({
@@ -118,6 +132,8 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
   const rootLife = captureRootLife({ streamDir: full.streamDir });
   /** Filled in once the running object exists - the api must be able to fire the stop-all. */
   const stopper: { go: (() => void) | null } = { go: null };
+  /** The root's branch in State — created once the api knows its own url. */
+  const stateBranch: { pub: StatePublisher | null } = { pub: null };
   const palette = await createConsoleEvents({
     wrapper,
     logPath: path.join(path.dirname(full.streamDir), 'console-events.log'),
@@ -133,7 +149,32 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     registryFile: full.registryFile,
     rootRecord: rootLife.record,
     onStop: () => stopper.go?.(),
+    // Every save reaches the host, so the Store in State is never stale.
+    onRegistry: (registry) => { void stateBranch.pub?.commands(registry); },
   });
+  // ── THE ROOT'S BRANCH IN STATE ─────────────────────────────────────────────
+  // pm.root names its parent rung (node.<ref>); the Store and every process life hang
+  // under it. Best-effort by design: a State that is down never blocks a launch.
+  stateBranch.pub = createStatePublisher({
+    stateUrl: full.publishState ? full.stateUrl : '',
+    baseUrl: api.url,
+    ref: full.stateRef || readNodeRef(),
+    log: (line) => console.log(line),
+  });
+  void stateBranch.pub.root({
+    port: api.port,
+    host: full.host,
+    startedAt: Date.now(),
+    argv: process.argv.slice(1),
+    cwd: process.cwd(),
+  });
+  // The Store as it stands at boot (onRegistry fires again on every later save).
+  void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
+  // One entry per life: the spawn and every terminal state.
+  wrapper.on('spawn', (record) => { void stateBranch.pub?.process(record); });
+  wrapper.on('exit', (record) => { void stateBranch.pub?.process(record); });
+  wrapper.on('removed', ({ id }) => { void stateBranch.pub?.dropProcess(id); });
+
   let watch: SystemWatch | null = null;
   if (full.watch) {
     watch = await createSystemWatch({
@@ -154,6 +195,8 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     options: full,
     stop: async () => {
       if (watch) await watch.stop();
+      // The root leaves no ghost: its own entries go before the port closes.
+      await stateBranch.pub?.close();
       rootLife.close();
       await wrapper.shutdown(true);
       await api.stop();
@@ -190,6 +233,9 @@ export function banner(running: RunningWrapper): string {
       : '  watch    off — pass --watch to arm the drain watch',
     `  streams  ${path.resolve(options.streamDir)}   (one file per process life)`,
     `  saved    ${path.resolve(options.registryFile)}`,
+    options.publishState
+      ? `  state    ${options.stateUrl}   (pm.root · pm.commands · pm.processes.*)`
+      : '  state    off — --no-state was passed',
     options.token ? '  token    required for /api and /mcp (x-pw-token) — the GUI asks for it' : '  token    none — bind is local only; pass --token to guard it',
   ].join('\n');
 }

@@ -96,13 +96,41 @@ export function buildTools(state: State): McpTool[] {
         properties: {
           name: { type: 'string', description: 'The entry to pull — full dotted path, or the shortest unique suffix (e.g. the leaf alone).' },
           marks: { type: 'object', description: 'What you already hold, per flagged element: {"log": 812}. Omit for the full state.' },
+          links: { type: 'string', enum: ['follow', 'only'], description: 'What to do with link values: follow (default) carries the far answer back in each link; only lists the pointers without fetching.' },
+          depth: { type: 'number', description: 'Levels of nested link values to dereference (default 1, max 3).' },
         },
         required: ['name'],
       },
       run: async (args) => {
         const name = typeof args.name === 'string' ? args.name : '';
         if (!name) throw new ToolRefusal('state_pull needs a name — call state_list to see the active set');
-        const answer = await state.pull(name, { marks: readMarks(args.marks) });
+        const answer = await state.pull(name, {
+          marks: readMarks(args.marks),
+          links: args.links === 'only' ? 'only' : 'follow',
+          depth: typeof args.depth === 'number' ? args.depth : undefined,
+        });
+        if (!answer.ok) {
+          const hint = answer.code === 'ambiguous' ? `ambiguous: ${answer.name} matches ${(answer.candidates ?? []).join(', ')} — extend the suffix until unique` : `no such entry: ${answer.name} — call state_list to see the active set`;
+          return textResult(hint, true);
+        }
+        return jsonResult(answer);
+      },
+    },
+    {
+      name: 'state_tree',
+      description:
+        'THE RUNG — where an entry sits, what is above it, what hangs under it, in one call. self carries tier, parent, shape and ageS; parent says whether the declared rung resolves here; children are both kinds: a local registration that names this entry as parent, and a link VALUE keyed in its content (a directory node). Shallow on purpose: walk the ladder by asking each child in turn.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'The entry to read — full dotted path, or the shortest unique suffix.' },
+        },
+        required: ['name'],
+      },
+      run: async (args) => {
+        const name = typeof args.name === 'string' ? args.name : '';
+        if (!name) throw new ToolRefusal('state_tree needs a name — call state_list to see the active set');
+        const answer = state.tree(name);
         if (!answer.ok) {
           const hint = answer.code === 'ambiguous' ? `ambiguous: ${answer.name} matches ${(answer.candidates ?? []).join(', ')} — extend the suffix until unique` : `no such entry: ${answer.name} — call state_list to see the active set`;
           return textResult(hint, true);
@@ -122,6 +150,8 @@ export function buildTools(state: State): McpTool[] {
           serving: { type: 'object', description: 'Per-element serving flags: {"log": "delta"} — the one flag for now.' },
           render: { type: 'object', description: 'Optional render map — relayed to viewers, understood by no one.' },
           update: { type: 'object', description: 'Optional refresh contract (cadence · trigger · link) — relayed, never run.' },
+          tier: { type: 'string', description: 'Which rung this entry lives on: app · node · lan · cluster · global. State never interprets it.' },
+          parent: { type: 'string', description: 'The rung above this entry, as a name that resolves (another entry, or a name behind a link).' },
         },
         required: ['name', 'content'],
       },
@@ -130,7 +160,13 @@ export function buildTools(state: State): McpTool[] {
         if (!name) throw new ToolRefusal('state_register needs a name — a dotted path like "Root.Name"');
         if (args.content === undefined) throw new ToolRefusal('state_register needs content — ANY JSON object');
         const serving = args.serving && typeof args.serving === 'object' && !Array.isArray(args.serving) ? (args.serving as Record<string, string>) : undefined;
-        const entry = state.register(name, args.content, { serving, render: args.render, update: args.update });
+        const entry = state.register(name, args.content, {
+          serving,
+          render: args.render,
+          update: args.update,
+          tier: typeof args.tier === 'string' && args.tier.trim() ? args.tier.trim() : undefined,
+          parent: typeof args.parent === 'string' && args.parent.trim() ? args.parent.trim() : undefined,
+        });
         return jsonResult({ ok: true, entry });
       },
     },
@@ -186,7 +222,7 @@ export async function runTests(): Promise<void> {
 
   const advertised = registry.list();
   ok('registry names its module', registry.module === 'state');
-  ok('four generic verbs are advertised', advertised.length === 4, advertised.map((t) => t.name).join(','));
+  ok('five generic verbs are advertised', advertised.length === 5 && advertised.some((t) => t.name === 'state_tree'), advertised.map((t) => t.name).join(','));
   ok('the pull tool is there', advertised.some((t) => t.name === 'state_pull'));
   ok('advertised tools carry no run hand', advertised.every((t) => !('run' in t)));
   ok('every advertised tool has a description and schema', advertised.every((t) => t.description.length > 20 && t.inputSchema.type === 'object'));

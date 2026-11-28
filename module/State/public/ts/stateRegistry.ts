@@ -62,6 +62,16 @@ export interface RegisterOptions {
   render?: unknown;
   /** The refresh contract (cadence · trigger · link · whatever) — relayed, never run. */
   update?: unknown;
+  /**
+   * Which rung of the ladder this entry lives on. State never interprets the word:
+   * `app` · `node` · `lan` · `cluster` · `global` are the operator's names.
+   */
+  tier?: string;
+  /**
+   * The rung above this entry, as a name that resolves (another entry here, or a name
+   * behind a link). A tree read walks up through it.
+   */
+  parent?: string;
 }
 
 /** What the registry knows about one entry — the SHAPE, never the contents (those are pulled). */
@@ -72,6 +82,10 @@ export interface StateEntryInfo {
   /** True when the entry answers pulls itself (a recipe, or a `pull` method on the content). */
   hasRecipe: boolean;
   serving: Record<string, string>;
+  /** The rung this entry declared, or null. */
+  tier: string | null;
+  /** The entry (or name behind a link) this one hangs under, or null. */
+  parent: string | null;
   /** Top-level keys of the content (or its kind when not a plain object). */
   shape: string[];
   hasRender: boolean;
@@ -87,10 +101,36 @@ export interface PullOptions {
   marks?: Record<string, number | string>;
   /** Follow links when the name is not here (default true). `false` = answer only from this registry. */
   follow?: boolean;
+  /**
+   * What a pull does with links (default 'follow'). `only` answers the pointers as data:
+   * neither the link a name lands behind nor a link VALUE inside the content is followed.
+   */
+  links?: LinkMode;
+  /** How many levels of link VALUE to dereference (default 1, capped at 3). 0 = count, annotate none. */
+  depth?: number;
+  /** Most link values dereferenced by one pull (default 8). Past it, a link is marked `why:'budget'`. */
+  maxLinks?: number;
   /** How many links have already been walked, when the ask arrived through a relay. */
   hops?: number;
   /** The bases already walked, so a link cannot point back at one of them. */
   via?: string[];
+}
+
+/** How a pull treats links — `follow` dereferences them, `only` returns the pointers. */
+export type LinkMode = 'follow' | 'only';
+
+/** What one pull did with the link values it met (present only when it met any). */
+export interface LinkReport {
+  mode: LinkMode;
+  depth: number;
+  /** Link values seen in the content. */
+  seen: number;
+  /** Dereferenced, with the far answer carried back in `value`. */
+  resolved: number;
+  /** Asked and refused (absent · unreachable · timeout · cycle · no_name). */
+  failed: number;
+  /** Left as pointers: links:'only', depth 0, or the budget ran out. */
+  skipped: number;
 }
 
 export interface PullReply {
@@ -109,6 +149,8 @@ export interface PullReply {
   hops?: number;
   /** Present when the answer came through a link: every base walked, in order. */
   via?: string[];
+  /** Present when the content carried link values: what this pull did with them. */
+  links?: LinkReport;
 }
 
 export interface PullRefusal {
@@ -128,6 +170,43 @@ export interface PullRefusal {
 }
 
 export type PullAnswer = PullReply | PullRefusal;
+
+/** One child of an entry: a local registration that names it as parent, or a link VALUE keyed in it. */
+export interface TreeChild {
+  /** What a pull would ask for. */
+  name: string;
+  /** The key it hangs under, when it is a link value in the content. */
+  key: string | null;
+  kind: 'entry' | 'link';
+  tier: string | null;
+  parent: string | null;
+  /** Where a link points (null for a local entry). */
+  url: string | null;
+  /** Seconds since the entry last changed (null when it is not local). */
+  ageS: number | null;
+  shape: string[] | null;
+}
+
+/** The answer to "where am I, what is above me, what hangs under me" — one call, one rung. */
+export interface TreeAnswer {
+  ok: true;
+  at: string;
+  self: { name: string; tier: string | null; parent: string | null; shape: string[]; hasRecipe: boolean; ageS: number };
+  /** The declared parent, resolved here when it can be. */
+  parent: { name: string; here: boolean; tier: string | null } | null;
+  children: TreeChild[];
+  counts: { children: number; links: number; local: number };
+}
+
+export interface TreeRefusal {
+  ok: false;
+  code: 'no_such_entry' | 'ambiguous';
+  name: string;
+  candidates?: string[];
+  at: string;
+}
+
+export type TreeResult = TreeAnswer | TreeRefusal;
 
 export interface StateDiscovery {
   ok: true;
@@ -179,6 +258,18 @@ function validateName(name: string): string {
     }
   }
   return path;
+}
+
+/** Is this value a link — a pointer to an entry in another registry? */
+function isLinkValue(value: unknown): value is { kind: 'link'; to: string; as?: unknown } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (value as { kind?: unknown }).kind === 'link' &&
+    typeof (value as { to?: unknown }).to === 'string' &&
+    ((value as { to: string }).to.startsWith('http://') || (value as { to: string }).to.startsWith('https://'))
+  );
 }
 
 /** Tolerant deep clone — data is cloned (v1 law: readers get clones); odd handles ride by hand. */
@@ -241,7 +332,7 @@ export class State {
   register(name: string, content: unknown, options: RegisterOptions = {}): StateEntryInfo {
     const path = validateName(name);
     const serving: Record<string, string> = { ...(options.serving ?? {}) };
-    const normalized: Slot['options'] = { serving, alive: options.alive, pull: options.pull, render: options.render, update: options.update };
+    const normalized: Slot['options'] = { serving, alive: options.alive, pull: options.pull, render: options.render, update: options.update, tier: options.tier, parent: options.parent };
     const now = new Date().toISOString();
     const slot = this.entries.get(path);
     if (slot) {
@@ -279,11 +370,13 @@ export class State {
     const at = new Date().toISOString();
     const query = typeof name === 'string' ? name.trim() : '';
     if (!query) return { ok: false, code: 'no_such_entry', name: query, at };
+    // One word decides every link decision below: follow (the default) or only (the pointers).
+    const mode: LinkMode = options.links ?? (options.follow === false ? 'only' : 'follow');
     const res = this.resolvePath(query);
     if (res.ambiguous) return { ok: false, code: 'ambiguous', name: query, candidates: res.candidates, at };
     if (!res.hit) {
       // NOT here — but a shorter prefix may be a link, and a link is the whole point of asking any State any path
-      if (options.follow !== false) {
+      if (mode === 'follow') {
         const followed = await this.followLinks(query, options);
         if (followed) return followed;
       }
@@ -306,7 +399,174 @@ export class State {
     } else {
       served = this.serve(softClone(slot.content), slot.options.serving, marksIn);
     }
-    return { ok: true, name: res.hit, at, full: served.full, content: served.content, marks: served.marks };
+    const rawDepth = Number(options.depth ?? 1);
+    const depth = Number.isFinite(rawDepth) ? Math.max(0, Math.min(3, Math.trunc(rawDepth))) : 1;
+    const rawLinks = Number(options.maxLinks ?? 8);
+    const maxLinks = Number.isFinite(rawLinks) ? Math.max(0, Math.min(64, Math.trunc(rawLinks))) : 8;
+    const deref = await this.dereferenceValues(served.content, mode, depth, maxLinks, options.hops ?? 0, options.via ?? []);
+    return {
+      ok: true,
+      name: res.hit,
+      at,
+      full: served.full,
+      content: deref.content,
+      marks: served.marks,
+      ...(deref.report.seen > 0 ? { links: deref.report } : {}),
+    };
+  }
+
+  /**
+   * Resolve LINK VALUES — the operator's model: a key's value is usually a link.
+   * A link value is `{kind:'link', to, as}`; the annotation lands IN the value (`ok`,
+   * `value`, `source`, `hops`, `via`) or the typed absence (`why`), because a hole would
+   * read as "nothing there" when the truth is "asked and refused". `links:'only'` counts
+   * them and changes nothing. One budget covers the whole pull; a link that would exceed
+   * it is left as a pointer marked `why:'budget'`.
+   */
+  private async dereferenceValues(
+    content: unknown,
+    mode: LinkMode,
+    depth: number,
+    maxLinks: number,
+    hops: number,
+    via: string[],
+  ): Promise<{ content: unknown; report: LinkReport }> {
+    const report: LinkReport = { mode, depth, seen: 0, resolved: 0, failed: 0, skipped: 0 };
+    if (!content || typeof content !== 'object') return { content, report };
+    let budget = maxLinks;
+    const visited = new WeakSet<object>();
+
+    const annotate = (link: Record<string, unknown>, extra: Record<string, unknown>): void => {
+      for (const [key, value] of Object.entries(extra)) if (value !== undefined) link[key] = value;
+    };
+
+    const walk = async (value: unknown, level: number): Promise<void> => {
+      if (!value || typeof value !== 'object') return;
+      if (visited.has(value as object)) return;
+      visited.add(value as object);
+      if (isLinkValue(value)) {
+        const link = value as Record<string, unknown> & { kind: 'link'; to: string };
+        report.seen += 1;
+        if (mode === 'only' || level <= 0) {
+          report.skipped += 1;
+          return;
+        }
+        const target = typeof link.as === 'string' && link.as.trim() ? link.as.trim() : null;
+        if (!target) {
+          annotate(link, { ok: false, why: 'no_name' });
+          report.failed += 1;
+          return;
+        }
+        if (budget <= 0) {
+          annotate(link, { ok: false, why: 'budget' });
+          report.skipped += 1;
+          return;
+        }
+        if (hops + 1 > MAX_LINK_HOPS) {
+          annotate(link, { ok: false, why: 'cycle' });
+          report.failed += 1;
+          return;
+        }
+        budget -= 1;
+        const relayed = await relayPull(link.to, target, via, RELAY_TIMEOUT_MS, hops + 1);
+        if (!relayed.ok) {
+          annotate(link, { ok: false, why: relayed.why ?? 'unreachable', source: relayed.source ?? null });
+          report.failed += 1;
+          return;
+        }
+        annotate(link, { ok: true, value: relayed.value, source: relayed.source, hops: relayed.hops, via: relayed.via, at: relayed.at });
+        report.resolved += 1;
+        // A resolved value may itself hold links — followed only when the caller asked for depth 2+.
+        if (level > 1) await walk(link.value, level - 1);
+        return;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) await walk(item, level);
+        return;
+      }
+      for (const key of Object.keys(value as Record<string, unknown>)) {
+        await walk((value as Record<string, unknown>)[key], level);
+      }
+    };
+
+    await walk(content, depth);
+    return { content, report };
+  }
+
+  /**
+   * THE RUNG — where this entry sits, what is above it, what hangs under it, in one call.
+   * Children are both kinds the operator's model allows: a local registration that names
+   * this entry as its parent, and a link VALUE keyed in the content (a directory node).
+   * Shallow on purpose: one rung answers about one rung, and a reader walks the ladder by
+   * asking each child in turn — nothing here fans out on its own.
+   */
+  tree(name: string): TreeResult {
+    this.pruneDead();
+    const at = new Date().toISOString();
+    const query = typeof name === 'string' ? name.trim() : '';
+    const res = this.resolvePath(query);
+    if (res.ambiguous) return { ok: false, code: 'ambiguous', name: query, candidates: res.candidates, at };
+    if (!res.hit) return { ok: false, code: 'no_such_entry', name: query, at };
+    const slot = this.entries.get(res.hit);
+    if (!slot) return { ok: false, code: 'no_such_entry', name: query, at };
+    const info = this.infoOf(slot);
+    const ageS = Math.max(0, Math.round((Date.now() - Date.parse(slot.updatedAt)) / 1000));
+    const self = { name: slot.path, tier: info.tier, parent: info.parent, shape: info.shape, hasRecipe: info.hasRecipe, ageS };
+
+    let parent: TreeAnswer['parent'] = null;
+    if (slot.options.parent) {
+      const parentPath = slot.options.parent;
+      const here = this.resolvePath(parentPath);
+      parent = here.hit
+        ? { name: here.hit, here: true, tier: this.infoOf(this.entries.get(here.hit)!).tier }
+        : { name: parentPath, here: false, tier: null };
+    }
+
+    const children: TreeChild[] = [];
+    const seen = new Set<string>();
+    for (const [path, child] of this.entries.entries()) {
+      if (child.options.parent !== slot.path) continue;
+      const ci = this.infoOf(child);
+      children.push({
+        name: path,
+        key: null,
+        kind: 'entry',
+        tier: ci.tier,
+        parent: slot.path,
+        url: null,
+        ageS: Math.max(0, Math.round((Date.now() - Date.parse(child.updatedAt)) / 1000)),
+        shape: ci.shape,
+      });
+      seen.add(path);
+    }
+    const content = slot.content;
+    if (content && typeof content === 'object' && !Array.isArray(content)) {
+      for (const [key, value] of Object.entries(content as Record<string, unknown>)) {
+        if (!isLinkValue(value)) continue;
+        const link = value as { to: string; as?: unknown; tier?: unknown };
+        const target = typeof link.as === 'string' && link.as.trim() ? link.as.trim() : key;
+        if (seen.has(target)) continue;
+        seen.add(target);
+        children.push({
+          name: target,
+          key,
+          kind: 'link',
+          tier: typeof link.tier === 'string' ? link.tier : null,
+          parent: slot.path,
+          url: link.to,
+          ageS: null,
+          shape: null,
+        });
+      }
+    }
+    return {
+      ok: true,
+      at,
+      self,
+      parent,
+      children,
+      counts: { children: children.length, links: children.filter((c) => c.kind === 'link').length, local: children.filter((c) => c.kind === 'entry').length },
+    };
   }
 
   /**
@@ -425,6 +685,8 @@ export class State {
       deepEqual(slot.content, content) &&
       slot.options.alive === options.alive &&
       slot.options.pull === options.pull &&
+      slot.options.tier === options.tier &&
+      slot.options.parent === options.parent &&
       deepEqual(slot.options.serving ?? {}, options.serving ?? {}) &&
       deepEqual(slot.options.render, options.render) &&
       deepEqual(slot.options.update, options.update)
@@ -518,6 +780,8 @@ export class State {
       updatedAt: slot.updatedAt,
       hasRecipe: this.recipeOf(slot) !== null,
       serving: { ...slot.options.serving },
+      tier: typeof slot.options.tier === 'string' && slot.options.tier ? slot.options.tier : null,
+      parent: typeof slot.options.parent === 'string' && slot.options.parent ? slot.options.parent : null,
       shape,
       hasRender: slot.options.render !== undefined,
       hasUpdate: slot.options.update !== undefined,
@@ -692,6 +956,58 @@ export async function runTests(): Promise<void> {
 
   // 14. summary tells the truth
   ok('summary counts what is held', st.summary().entries === st.discover().entries.length && st.summary().changes > 0, JSON.stringify(st.summary()));
+
+  // 15. tier + parent — the rung is declared, never interpreted
+  const rung = st.register('Rung.Child', { mounted: true }, { tier: 'app', parent: 'Rung.Node' });
+  ok('the rung rides on the info', rung.tier === 'app' && rung.parent === 'Rung.Node', JSON.stringify(rung));
+  ok('a re-register that only changes the rung is not a no-op', st.register('Rung.Child', { mounted: true }, { tier: 'lan', parent: 'Rung.Node' }).tier === 'lan');
+  st.register('Rung.Node', { name: 'the node' }, { tier: 'node' });
+
+  // 16. tree — up, down, and both kinds of child in one call
+  const tree = st.tree('Rung.Node');
+  ok('tree answers self with its rung and age', tree.ok === true && tree.self.tier === 'node' && tree.self.ageS >= 0, JSON.stringify(tree));
+  ok('tree lists the entry that names it as parent', tree.ok === true && tree.children.some((c) => c.name === 'Rung.Child' && c.kind === 'entry' && c.tier === 'lan'));
+  ok('tree counts what it listed', tree.ok === true && tree.counts.children === tree.children.length && tree.counts.local === 1);
+  st.register('Rung.Dir', {
+    child: { kind: 'link', to: 'http://127.0.0.1:9', as: 'Rung.Node' },
+    plain: 'not a link',
+  }, { tier: 'node' });
+  const dir = st.tree('Rung.Dir');
+  ok('tree lists a link VALUE as a child with its url and key', dir.ok === true && dir.children.some((c) => c.key === 'child' && c.kind === 'link' && c.url === 'http://127.0.0.1:9' && c.name === 'Rung.Node'), JSON.stringify(dir));
+  ok('tree ignores a plain value', dir.ok === true && !dir.children.some((c) => c.key === 'plain'));
+  ok('tree refuses an absent name with a code', st.tree('No.Such.Entry').ok === false);
+  const childTree = st.tree('Rung.Child');
+  ok('tree reads up and says whether the parent is here', childTree.ok === true && childTree.parent?.name === 'Rung.Node' && childTree.parent.here === true && childTree.parent.tier === 'node');
+
+  // 17. links as VALUES — the operator's model. only = the pointers, follow = the answer
+  st.register('Dir.One', {
+    live: { kind: 'link', to: 'http://127.0.0.1:9', as: 'Rung.Node' },
+    unnamed: { kind: 'link', to: 'http://127.0.0.1:9' },
+    plain: 42,
+  });
+  const only = await st.pull('Dir.One', { links: 'only' });
+  const onlyContent = (only as { content: Record<string, unknown> }).content;
+  const onlyLinks = (only as unknown as { links: LinkReport }).links;
+  ok('links:only leaves every pointer exactly as handed in', only.ok === true && (onlyContent.live as { ok?: unknown }).ok === undefined && (onlyContent.live as { to: string }).to === 'http://127.0.0.1:9');
+  ok('links:only still reports what it saw', onlyLinks.mode === 'only' && onlyLinks.seen === 2 && onlyLinks.resolved === 0 && onlyLinks.skipped === 2, JSON.stringify(onlyLinks));
+  const followed = await st.pull('Dir.One');
+  const followedContent = (followed as { content: Record<string, Record<string, unknown>> }).content;
+  const followedLinks = (followed as unknown as { links: LinkReport }).links;
+  ok('links:follow asks and annotates the refusal, never leaves a hole', followed.ok === true && followedContent.live.ok === false && typeof followedContent.live.why === 'string' && followedContent.live.to === 'http://127.0.0.1:9', JSON.stringify(followedContent.live));
+  ok('links:follow marks a link with no name as no_name', followedContent.unnamed.ok === false && followedContent.unnamed.why === 'no_name');
+  ok('links:follow leaves plain values alone', (followed as { content: Record<string, unknown> }).content.plain === 42);
+  ok('the report counts resolved/failed/skipped', followedLinks.mode === 'follow' && followedLinks.seen === 2 && followedLinks.failed === 2 && followedLinks.resolved === 0, JSON.stringify(followedLinks));
+  const shallow = await st.pull('Dir.One', { depth: 0 });
+  ok('depth 0 counts and dereferences nothing', (shallow as unknown as { links: LinkReport }).links.skipped === 2 && (shallow as { content: Record<string, Record<string, unknown>> }).content.live.ok === undefined);
+  const budgeted = await st.pull('Dir.One', { maxLinks: 0 });
+  ok('a spent budget is typed, not silent', (budgeted as { content: Record<string, Record<string, unknown>> }).content.live.why === 'budget' && (budgeted as unknown as { links: LinkReport }).links.skipped === 1 && (budgeted as unknown as { links: LinkReport }).links.failed === 1);
+
+  // 18. an entry-level link with links:only answers the pointer; links:follow walks it
+  st.register('Ptr.Node', { kind: 'link', to: 'http://127.0.0.1:9' });
+  const ptrOnly = await st.pull('Ptr.Node', { links: 'only' });
+  ok('an entry-level link answers as data under links:only', ptrOnly.ok === true && (ptrOnly as { content: { kind: string } }).content.kind === 'link');
+  const behind = await st.pull('Ptr.Node.something', { links: 'only' });
+  ok('links:only does not walk a name behind a link', behind.ok === false && behind.code === 'no_such_entry', JSON.stringify(behind));
 
   const failed = results.filter((r) => r.startsWith('FAIL'));
   console.log(`[stateRegistry] ${results.length - failed.length}/${results.length} passed`);

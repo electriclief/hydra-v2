@@ -61,7 +61,7 @@ function formatGate(result) {
   return lines.join("\n");
 }
 async function defaultModules() {
-  const [wrapper, hub, registry, api, client, mcp, mcpReg, staticFiles, gui, main, cli, consoleEvents, systemWatch, rootLife, win] = await Promise.all([
+  const [wrapper, hub, registry, api, client, mcp, mcpReg, staticFiles, gui, main, cli, consoleEvents, systemWatch, rootLife, win, statePublisher] = await Promise.all([
     import("./processWrapper.js"),
     import("./streamHub.js"),
     import("./registryStore.js"),
@@ -76,7 +76,8 @@ async function defaultModules() {
     import("./consoleEvents.js"),
     import("./systemWatch.js"),
     import("./rootLife.js"),
-    import("./browser/window.js")
+    import("./browser/window.js"),
+    import("./statePublisher.js")
   ]);
   return [
     { name: "processWrapper", run: wrapper.runTests },
@@ -93,6 +94,7 @@ async function defaultModules() {
     { name: "consoleEvents", run: consoleEvents.runTests },
     { name: "systemWatch", run: systemWatch.runTests },
     { name: "rootLife", run: rootLife.runTests },
+    { name: "statePublisher", run: statePublisher.runTests },
     { name: "window", run: win.runTests }
   ];
 }

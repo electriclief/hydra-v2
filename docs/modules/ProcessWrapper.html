@@ -69,6 +69,15 @@
   it never replaces, because hiding output from a live terminal to satisfy a file would be the same mistake in
   the other direction. The console window is therefore no longer load-bearing, and the box can run with one
   window instead of a stray console beside it.</p>
+  <p><b>The root publishes itself, and that is how the shelf can be drawn.</b> <code>statePublisher.ts</code>
+  posts three shapes into this node's State on <code>:8127</code>: <code>pm.root</code> (pid, argv, cwd, port,
+  and the parent rung <code>node.&lt;ref&gt;</code>), <code>pm.commands</code> (the Store — every saved command,
+  never its env), and one <code>pm.processes.&lt;id&gt;</code> per life carrying its <code>life</code>, pid,
+  exit code and the absolute <code>streamUrl</code> of its console. Each carries a <code>render</code> map
+  (<code>card</code> · <code>table</code> · <code>console</code>), so a display draws the root without knowing
+  this module. Publishing is best-effort and retried: State comes up after the root on this box, and a door that
+  cannot reach it still launches. A clean stop drops the root's entries; a hard kill leaves them stating their
+  age, which is the honest answer.</p>
   <p><b>Events are the handle; the window is a view.</b> <code>consoleEvents.ts</code> loads the sibling
   module's embed entry (<code>../../../Event_Handler/Event_Handler_module.js</code>) into <em>this</em> thread
   and registers three events: <code>add Process Console Display</code>, <code>kill Process Console Display</code>
@@ -101,6 +110,7 @@
       <tr><td>the events embed — <code>createModule({logPath})</code></td><td><code>module/Event_Handler/Event_Handler_module.js</code></td><td>yes — <code>startWrapper</code> awaits it unguarded, so a missing sibling means the door does not start</td></tr>
       <tr><td>the saved-command registry</td><td><code>data.yaml</code> (default: cwd)</td><td>no — an empty registry is a normal start, not an error</td></tr>
       <tr><td>a port and a bind</td><td><code>--port</code> (8125) · <code>--host</code> (127.0.0.1)</td><td>yes — flags beat <code>PW_*</code> environment, which beats the defaults</td></tr>
+      <tr><td>a State to publish into</td><td><code>--state</code> (default <code>http://127.0.0.1:8127</code>); <code>--no-state</code> turns it off</td><td>no — an unreachable State is retried every 5 s and never blocks a launch</td></tr>
     </tbody>
   </table>
   <p>What it gives back:</p>
@@ -117,6 +127,7 @@
       <tr><td><code>POST /mcp</code></td><td>an agent</td><td>initialize · tools/list · tools/call over the same table</td></tr>
       <tr><td><code>GET /</code> · <code>GET /window.html</code></td><td>a browser</td><td>the operator GUI · the console window (a tab per display)</td></tr>
       <tr><td><code>GET /health</code></td><td>a monitor</td><td><code>{ok, module, since, uptimeMs, processes:{total,live}, copies, savedCommands, surfaces}</code></td></tr>
+      <tr><td><code>pm.root</code> · <code>pm.commands</code> · <code>pm.processes.&lt;id&gt;</code> in State</td><td>a display, a reader</td><td><code>tier:'app'</code> + <code>parent</code> + content + a <code>render</code> map (card · table · console with <code>streamUrl</code>)</td></tr>
     </tbody>
   </table>
   <p class="note">This is wiring in words, not a type. The routes live in <code>public/ts/apiServer.ts</code>,
@@ -137,7 +148,8 @@
     { "name": "streams", "from": "data/streams/", "required": true },
     { "name": "event_handler_embed", "from": "module/Event_Handler/Event_Handler_module.js", "required": true },
     { "name": "registry", "from": "data.yaml", "required": false },
-    { "name": "bind", "from": "--port 8125 / --host 127.0.0.1", "required": true }
+    { "name": "bind", "from": "--port 8125 / --host 127.0.0.1", "required": true },
+    { "name": "state", "from": "--state (default http://127.0.0.1:8127)", "required": false }
   ],
   "gives": [
     { "name": "/api/processes", "to": "any launcher", "kind": "http" },
@@ -154,7 +166,8 @@
     { "name": "/mcp", "to": "an agent", "kind": "mcp" },
     { "name": "/", "to": "a browser", "kind": "html" },
     { "name": "/window.html", "to": "a browser", "kind": "html" },
-    { "name": "/health", "to": "a monitor", "kind": "json" }
+    { "name": "/health", "to": "a monitor", "kind": "json" },
+    { "name": "pm.root / pm.commands / pm.processes.<id>", "to": "State :8127", "kind": "state" }
   ]
 }
 </script>

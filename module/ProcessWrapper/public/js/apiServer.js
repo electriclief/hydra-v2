@@ -56,7 +56,9 @@ function createApiServer(options) {
   const rootRecord = options.rootRecord ?? null;
   const saveRegistryIfNeeded = () => {
     if (persist) saveRegistry(registryFile, registry);
+    options.onRegistry?.(registry);
   };
+  options.onRegistry?.(registry);
   const registryBridge = {
     list: () => registry.commands,
     find: (name) => registry.commands.find((c) => c.name === name) ?? null,

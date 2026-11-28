@@ -49,12 +49,13 @@ cd /d "%ROOT%\module\Basic_App"
 start "" /b cmd /c ""%ELECTRON%" "%APP%" >> "%ROOT%\logs\electron.log" 2>&1"
 call :note "window launched"
 
-REM this box takes ~25s to raise all nine doors, and 8130 (the app's own door) comes up last -
-REM that is the honest signal that the app is really ready, not just that a window exists
-call :waitdoor 45
+REM this box takes ~55s to raise twenty doors now (it was nine when the 45s budget was set), and 8130
+REM (the app's own door) comes up last - that is the honest signal that the app is really ready, not
+REM just that a window exists. A slow boot is said as "still starting", never as FAILED.
+call :waitdoor 120
 if errorlevel 1 (
-  call :note "FAILED: no door on :8130 after 45s - check the Hydra window for an error"
-  echo   No door answered on 8130 after 45s. Check the Hydra window for the error.
+  call :note "STILL STARTING after 120s - :8130 not answering yet; check the Hydra window"
+  echo   No door on :8130 after 120s. The window may still be starting - check it for an error.
 ) else (
   call :note "app ready: :8130 answering"
 )

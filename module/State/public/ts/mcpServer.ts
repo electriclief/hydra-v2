@@ -253,7 +253,7 @@ export async function runTests(): Promise<void> {
 
   const list = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-session-id': String(session) });
   const tools = (list.body as { result?: { tools?: Array<{ name: string }> } }).result?.tools ?? [];
-  ok('tools/list advertises the registry', tools.length === 4 && tools.some((t) => t.name === 'state_pull'), tools.map((t) => t.name).join(','));
+  ok('tools/list advertises the registry', tools.length === 5 && tools.some((t) => t.name === 'state_pull') && tools.some((t) => t.name === 'state_tree'), tools.map((t) => t.name).join(','));
 
   const callRes = await call({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'state_pull', arguments: { name: 'demo.ping' } } }, { 'mcp-session-id': String(session) });
   const callBody = callRes.body as { result?: { content?: Array<{ text?: string }>; isError?: boolean } };
