@@ -59,6 +59,10 @@ export interface NodeMiner {
   cards: number;
   why: string | null;
   at: string | null;
+  /** The address the box itself stated (agents report it every cycle, because DHCP moves). */
+  ip: string | null;
+  hostname: string | null;
+  source: string | null;
 }
 
 export interface NodeTreeRow {
@@ -217,6 +221,9 @@ function minerOf(content: Record<string, unknown> | null): NodeMiner | null {
     cards: Array.isArray(content.cards) ? content.cards.length : 0,
     why: typeof content.why === 'string' ? content.why : null,
     at: typeof content.at === 'string' ? content.at : null,
+    ip: typeof content.ip === 'string' ? content.ip : typeof content.host === 'string' ? content.host : null,
+    hostname: typeof content.hostname === 'string' ? content.hostname : null,
+    source: typeof content.source === 'string' ? content.source : null,
   };
 }
 
@@ -408,7 +415,7 @@ async function readNode(
       misses: typeof observed?.misses === 'number' ? observed.misses : null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
-      doing: reads && miner ? minerDoing(miner) : { kind: 'unknown', label: 'no answer', detail: null },
+      doing: reads && miner ? minerDoing(miner) : miner ? { kind: 'unknown', label: 'no miner answer', detail: miner.why } : { kind: 'unknown', label: 'no answer', detail: null },
       progress: reads && miner ? minerProgress(miner, now) : null,
       miner,
       running: { count: 0, lives: [] },
@@ -521,13 +528,18 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
     }),
   );
   const minerByHost = new Map<string, Record<string, unknown>>();
-  for (const reading of minerReadings.values()) {
+  const minerByRef = new Map<string, Record<string, unknown>>();
+  for (const [ref, reading] of minerReadings) {
+    minerByRef.set(ref, reading);
+    if (typeof reading.node === 'string') minerByRef.set(reading.node, reading);
     if (typeof reading.host === 'string') minerByHost.set(reading.host, reading);
+    if (typeof reading.ip === 'string') minerByHost.set(reading.ip, reading);
   }
   const minerFor = (url: string): Record<string, unknown> | null => {
     const host = url ? hostOf(url) : null;
     return host ? minerByHost.get(host) ?? null : null;
   };
+  const minerForRef = (ref: string): Record<string, unknown> | null => minerByRef.get(ref) ?? null;
 
   const observedEntries = new Map<string, Record<string, unknown>>();
   if (selfRef) {
@@ -558,7 +570,7 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
         timeoutMs,
         now,
         observed: observedEntries.get(peer) ?? null,
-        miner: minerFor(to),
+        miner: minerFor(to) ?? minerForRef(peer),
       });
     }),
   );
@@ -572,6 +584,7 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
   for (const row of [...(selfRow ? [selfRow] : []), ...peerRows]) {
     const host = row.url ? hostOf(row.url) : null;
     if (host) matchedHosts.add(host);
+    if (row.miner?.ip) matchedHosts.add(row.miner.ip);
   }
   const minerRows: NodeTreeRow[] = [];
   for (const [ref, reading] of minerReadings) {
@@ -629,6 +642,7 @@ export function treeText(tree: NodeTree): string {
     if (row.doing.detail) bits.push(row.doing.detail);
     if (row.doing.kind !== 'running' && row.running.count) bits.push(`${row.running.count} processes`);
     if (row.services.installed) bits.push(`${row.services.ready}/${row.services.installed} services ready`);
+    if (row.miner?.ip && row.miner.readable) bits.push(`at ${row.miner.ip}`);
     if (row.heartbeatAgeS !== null) bits.push(`beat ${row.heartbeatAgeS}s`);
     return bits.join(' · ');
   };

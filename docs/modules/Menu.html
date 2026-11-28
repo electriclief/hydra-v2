@@ -82,11 +82,12 @@
   catalog counts, or <code>"not read yet"</code>), not how fast someone else is.</p>
   <p><b>A mining box with no Hydra registry still gets a row.</b> <code>MinerState</code> reads each miner's own API
   and publishes <code>node.&lt;ref&gt;.miner</code> into State; the tree joins that reading to a registry node by
-  <em>host</em>, because a miner's ref and a node's own ref are not the same string (<code>gtx1660</code> vs
-  <code>1660</code>, <code>gvtx980</code> vs the name the box calls itself). Where no registry answers, the reading
-  becomes the whole row — marked <code>MINER</code> — so a box like miner1 or Richard appears without pretending it
-  runs doors. A readable miner also wins the doing line: a card hashing at 110 GH/s is mining, whatever its idle
-  service last said, and an unreadable miner is drawn as the typed reason it gave, never as zero hashes.</p>
+  <em>host</em> — or by ref, so a box that moved still matches its old link. Where no registry answers, the reading
+  becomes the whole row, marked <code>MINER</code>, so a box like miner1 or ReX appears without pretending it runs
+  doors. Each row also shows the address the box itself stated (<code>ip</code>): a miner box that runs
+  <code>agent/miner-agent.ps1</code> reports its own address every cycle, which is how a node that moved is found
+  without editing a roster. A readable miner wins the doing line: a card hashing at 88 MH/s is mining, whatever its
+  idle service last said, and an unreadable miner is drawn as the typed reason it gave, never as zero hashes.</p>
   <p><b>The LAN is a second, separate read — and it comes from the browser.</b> Beneath the tree, one script
   does a single <code>fetch('http://127.0.0.1:8137/api/lan.json')</code> every 5 s, straight to Mirror, and
   renders <code>nodes[]</code> minus <code>role === 'self'</code>: each peer's verdict, cycle, misses,

@@ -1729,6 +1729,7 @@
       (n.self ? '<span class="chip">this node</span>' : '') +
       '<span class="chip ' + chip + '">' + state + '</span>' +
       '<span>' + esc(n.doing && n.doing.label || '') + '</span>' +
+      ((n.miner && n.miner.ip) ? '<span class="chip">' + esc(n.miner.ip) + '</span>' : '') +
       (n.heartbeatAgeS != null ? '<span class="chip">beat ' + ago(n.heartbeatAgeS) + '</span>' : '') +
       '</div>';
     var sub = [];

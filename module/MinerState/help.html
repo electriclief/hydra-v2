@@ -40,12 +40,25 @@ keys it did see, rather than fabricated.</p>
 </table>
 <p>A parser written for one reports zeros for the other while the card hashes at full rate — which is worse than no
 reading at all.</p>
-<h2>Loopback is normal, so there are two ways to read</h2>
+<h2>Loopback is normal, so there are three ways to read</h2>
 <p>unMiner's bundled SRBMiner binds its API to the node's loopback, so a direct fetch from this door can fail while the
 miner is healthy. The fallback is the EchidnaAccess agent on that node: <code>POST /exec</code> running
 <code>(Invoke-WebRequest http://127.0.0.1:&lt;api&gt;/)</code> on the box itself. Each reading records which way it was
 obtained (<code>via:"direct" | "agent"</code>), because "I could not read it" and "it is not mining" are different
 statements.</p>
+<h2>The better way: the box states itself, and its own address</h2>
+<p><code>agent/miner-agent.ps1</code> runs ON the mining box as a scheduled task at start. It reads that box's miner on
+<code>127.0.0.1</code> (so a loopback bind is never a problem), then registers three entries into the LAN controller's
+State — <code>node.&lt;ref&gt;.id</code> (with <code>ip</code> and hostname), <code>node.&lt;ref&gt;.cycle</code> and
+<code>node.&lt;ref&gt;.miner</code> — every 15 s, each carrying <code>source:"agent"</code> and the box's
+<em>current</em> <code>ip</code>.</p>
+<p>That is the fix for addresses that move: a roster entry goes stale silently, but a self-report is a fact with a
+timestamp, so the fleet reads the address from the entry instead of remembering it. When this door sees a fresh
+self-report it stops polling that node — two publishers on one key would flap the entry and lose the
+<code>ip</code> and <code>source</code> facts. If the agent goes quiet for 60 s, the door takes the polling back, so a
+dead agent degrades to the old behaviour instead of a blank row. The agent is ASCII-only PowerShell on purpose:
+PowerShell 5.1 reads a BOM-less <code>.ps1</code> as ANSI, and one non-ASCII dash becomes a parse error three lines
+later.</p>
 <h2>Share deltas, not just a rate</h2>
 <p>Every change in <code>accepted</code> or <code>rejected</code> is appended to <code>data/miner-state.log</code> as its
 own line. A hashrate never shows a rejection: a miner pointed at a pool that refuses everything looks identical to one

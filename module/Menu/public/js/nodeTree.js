@@ -77,7 +77,10 @@ function minerOf(content) {
     poolConnected: typeof content.pool_connected === "boolean" ? content.pool_connected : null,
     cards: Array.isArray(content.cards) ? content.cards.length : 0,
     why: typeof content.why === "string" ? content.why : null,
-    at: typeof content.at === "string" ? content.at : null
+    at: typeof content.at === "string" ? content.at : null,
+    ip: typeof content.ip === "string" ? content.ip : typeof content.host === "string" ? content.host : null,
+    hostname: typeof content.hostname === "string" ? content.hostname : null,
+    source: typeof content.source === "string" ? content.source : null
   };
 }
 function minerDoing(m) {
@@ -229,7 +232,7 @@ async function readNode(fetchImpl, opts) {
       misses: typeof observed?.misses === "number" ? observed.misses : null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
-      doing: reads && miner ? minerDoing(miner) : { kind: "unknown", label: "no answer", detail: null },
+      doing: reads && miner ? minerDoing(miner) : miner ? { kind: "unknown", label: "no miner answer", detail: miner.why } : { kind: "unknown", label: "no answer", detail: null },
       progress: reads && miner ? minerProgress(miner, now) : null,
       miner,
       running: { count: 0, lives: [] },
@@ -312,13 +315,18 @@ async function buildNodeTree(options) {
     })
   );
   const minerByHost = /* @__PURE__ */ new Map();
-  for (const reading of minerReadings.values()) {
+  const minerByRef = /* @__PURE__ */ new Map();
+  for (const [ref, reading] of minerReadings) {
+    minerByRef.set(ref, reading);
+    if (typeof reading.node === "string") minerByRef.set(reading.node, reading);
     if (typeof reading.host === "string") minerByHost.set(reading.host, reading);
+    if (typeof reading.ip === "string") minerByHost.set(reading.ip, reading);
   }
   const minerFor = (url) => {
     const host = url ? hostOf(url) : null;
     return host ? minerByHost.get(host) ?? null : null;
   };
+  const minerForRef = (ref) => minerByRef.get(ref) ?? null;
   const observedEntries = /* @__PURE__ */ new Map();
   if (selfRef) {
     await Promise.all(
@@ -362,7 +370,7 @@ async function buildNodeTree(options) {
         timeoutMs,
         now,
         observed: observedEntries.get(peer) ?? null,
-        miner: minerFor(to)
+        miner: minerFor(to) ?? minerForRef(peer)
       });
     })
   );
@@ -371,6 +379,7 @@ async function buildNodeTree(options) {
   for (const row of [...selfRow ? [selfRow] : [], ...peerRows]) {
     const host = row.url ? hostOf(row.url) : null;
     if (host) matchedHosts.add(host);
+    if (row.miner?.ip) matchedHosts.add(row.miner.ip);
   }
   const minerRows = [];
   for (const [ref, reading] of minerReadings) {
@@ -424,6 +433,7 @@ function treeText(tree) {
     if (row.doing.detail) bits.push(row.doing.detail);
     if (row.doing.kind !== "running" && row.running.count) bits.push(`${row.running.count} processes`);
     if (row.services.installed) bits.push(`${row.services.ready}/${row.services.installed} services ready`);
+    if (row.miner?.ip && row.miner.readable) bits.push(`at ${row.miner.ip}`);
     if (row.heartbeatAgeS !== null) bits.push(`beat ${row.heartbeatAgeS}s`);
     return bits.join(" \xB7 ");
   };

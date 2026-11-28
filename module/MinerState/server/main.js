@@ -208,6 +208,26 @@ async function publish(ref, content) {
   if (!res.ok) throw new Error(`state answered HTTP ${res.status}`);
 }
 
+/**
+ * A box that runs its own agent owns its entry: the agent reads the miner on 127.0.0.1 (so a loopback bind is
+ * fine), states the box's own ip every cycle, and keeps publishing when this controller is off. When a fresh
+ * self-report exists, the controller must not overwrite it with a LAN poll - two publishers on one key would
+ * flap the entry and lose the `ip` and `source` facts.
+ */
+async function selfReport(ref, maxAgeMs = 60000) {
+  try {
+    const res = await fetch(`${STATE}/api/state/pull?name=node.${ref}.miner&links=only`, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    const c = body?.content;
+    if (!c || c.source !== 'agent') return null;
+    const at = Date.parse(c.at);
+    if (!Number.isFinite(at) || Date.now() - at > maxAgeMs) return null;
+    return c;
+  } catch { return null; }
+}
+const agentOwned = new Set();
+
 async function loadNodes() {
   const raw = JSON.parse(await readFile(NODES_FILE, 'utf8'));
   return (raw.nodes || []).filter(n => n && n.ref && n.host);
@@ -217,6 +237,16 @@ async function cycle() {
   const nodes = await loadNodes();
   let readable = 0;
   for (const node of nodes) {
+    // The box's own wrapper wins: it reads loopback, it knows its current ip, and it keeps talking when we are off.
+    const mine = await selfReport(node.ref);
+    if (mine) {
+      if (!agentOwned.has(node.ref)) { agentOwned.add(node.ref); await log(`${node.ref} is self-reported by its own agent - this door stops polling it`); }
+      if (mine.readable) readable++;
+      state.set(node.ref, mine);
+      if (mine.readable) lastShares.set(node.ref, { accepted: mine.accepted, rejected: mine.rejected });
+      continue;
+    }
+    if (agentOwned.delete(node.ref)) await log(`${node.ref} has no fresh self-report - this door takes the polling back`);
     let reading;
     try {
       let got;
