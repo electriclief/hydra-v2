@@ -301,7 +301,7 @@ $log = 'C:\\AI\\hermes\\install.log'
 if (-not (Test-Path $log)) { 'NOLOG'; exit 0 }
 $tail = Get-Content $log -Tail 60 -ErrorAction SilentlyContinue
 $done = ($tail | Select-String '^DONE ok=' | Select-Object -Last 1)
-if ($done) { 'DONE ' + $done.Line } else { 'RUNNING' }
+if ($done) { $done.Line } else { 'RUNNING' }
 ($tail | Select-Object -Last 12) -join "\`n"
 `;
 
