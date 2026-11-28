@@ -533,6 +533,7 @@
   .nodes .chip.up { color: #8fd18f; border-color: #2f5a3a; }
   .nodes .chip.down { color: #e08a8a; border-color: #5a3030; }
   .nodes .chip.stale { color: #e0c27a; border-color: #5a4d30; }
+  .nodes .chip.miner { color: #8ab4f8; border-color: #31435a; }
   .nodes .sub { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
   .nodes .bar { display: inline-block; width: 72px; height: 5px; border-radius: 3px; background: #232936; vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .nodes .bar i { display: block; height: 100%; background: var(--accent); }
@@ -1721,9 +1722,12 @@
   }
 
   function row(n) {
-    var html = '<div class="node-top"><span class="ref">' + esc(n.ref) + '</span>' +
+    var label = n.name || n.ref;
+    var state = (!n.registry && n.up) ? 'MINER' : (n.up ? (n.verdict === 'stale' ? 'STALE' : 'UP') : 'DOWN');
+    var chip = (!n.registry && n.up) ? 'miner' : (n.up ? (n.verdict === 'stale' ? 'stale' : 'up') : 'down');
+    var html = '<div class="node-top"><span class="ref">' + esc(label) + '</span>' +
       (n.self ? '<span class="chip">this node</span>' : '') +
-      '<span class="chip ' + (n.up ? (n.verdict === 'stale' ? 'stale' : 'up') : 'down') + '">' + (n.up ? (n.verdict === 'stale' ? 'STALE' : 'UP') : 'DOWN') + '</span>' +
+      '<span class="chip ' + chip + '">' + state + '</span>' +
       '<span>' + esc(n.doing && n.doing.label || '') + '</span>' +
       (n.heartbeatAgeS != null ? '<span class="chip">beat ' + ago(n.heartbeatAgeS) + '</span>' : '') +
       '</div>';

@@ -25,7 +25,7 @@ instead of starting a rival stack.
 Process tab in the window, or `logs\electron.log`. :8126 is NOT a listener on this node — the
 Event_Handler runs in-process inside the shell.
 
-Measured here: cold (nothing running) → twenty doors and app ready in 22–26 s; warm (window open) →
+Measured here: cold (nothing running) → twenty-one doors and app ready in 22–26 s; warm (window open) →
 instant. The 120 s budget is for a slow disk or an antivirus scan, not for the normal case.
 
 ## Ground rules learned on this box

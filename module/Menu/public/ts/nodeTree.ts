@@ -47,12 +47,30 @@ export interface NodeServiceRow {
   modes: string[];
 }
 
+export interface NodeMiner {
+  readable: boolean;
+  miner: string | null;
+  algo: string | null;
+  hashrate: string | null;
+  accepted: number | null;
+  rejected: number | null;
+  pool: string | null;
+  poolConnected: boolean | null;
+  cards: number;
+  why: string | null;
+  at: string | null;
+}
+
 export interface NodeTreeRow {
   ref: string;
+  /** The node's own name (node.<ref>.id.name) — what the operator calls it. */
+  name: string | null;
+  /** false = known to State only through its miner reading (a box with no Hydra registry). */
+  registry: boolean;
   url: string;
   self: boolean;
   up: boolean;
-  verdict: 'up' | 'stale' | 'gone' | 'unreachable' | 'unknown';
+  verdict: 'up' | 'stale' | 'gone' | 'unreachable' | 'unknown' | 'miner';
   reason: string | null;
   /** Seconds since the observer last heard anything (from node.<self>.observed.<peer>). */
   seenAgeS: number | null;
@@ -63,6 +81,7 @@ export interface NodeTreeRow {
   build: { rev: string | null; dirty: boolean | null };
   doing: NodeDoing;
   progress: NodeProgress | null;
+  miner: NodeMiner | null;
   running: { count: number; lives: NodeLifeRow[] };
   services: { installed: number; ready: number; list: NodeServiceRow[] };
   shelf: { rev: string | null; files: number | null } | null;
@@ -180,6 +199,50 @@ function livesOf(summary: Record<string, unknown> | null): { count: number; live
     }));
   const running = typeof counts?.running === 'number' ? counts.running : lives.filter((l) => l.life === 'running' || l.life === 'starting').length;
   return { count: running, lives };
+}
+
+/** A miner reading as the tree shows it — MinerState's `node.<ref>.miner`, normalised. */
+function minerOf(content: Record<string, unknown> | null): NodeMiner | null {
+  if (!content) return null;
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    readable: content.readable === true,
+    miner: typeof content.miner === 'string' ? content.miner : null,
+    algo: typeof content.algo === 'string' ? content.algo : null,
+    hashrate: typeof content.hashrate === 'string' ? content.hashrate : null,
+    accepted: num(content.accepted),
+    rejected: num(content.rejected),
+    pool: typeof content.pool === 'string' ? content.pool : null,
+    poolConnected: typeof content.pool_connected === 'boolean' ? content.pool_connected : null,
+    cards: Array.isArray(content.cards) ? content.cards.length : 0,
+    why: typeof content.why === 'string' ? content.why : null,
+    at: typeof content.at === 'string' ? content.at : null,
+  };
+}
+
+function minerDoing(m: NodeMiner): NodeDoing {
+  const bits = [m.algo ?? 'mining', m.hashrate, m.accepted !== null ? `${m.accepted} accepted` : null, m.miner].filter(Boolean) as string[];
+  return { kind: 'mining', label: bits[0] ?? 'mining', detail: bits.slice(1).join(' · ') || null };
+}
+
+function minerProgress(m: NodeMiner, now: number): NodeProgress {
+  return {
+    label: m.algo ?? 'mining',
+    pct: null,
+    detail: [m.hashrate, m.accepted !== null ? `${m.accepted} accepted` : null, m.rejected ? `${m.rejected} rejected` : null, m.pool].filter(Boolean).join(' · ') || null,
+    at: m.at,
+    ageS: ageOf(m.at, now),
+    source: 'miner',
+  };
+}
+
+/** The host part of a registry url, the key miner readings are joined on (a miner's ref differs per box). */
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
 }
 
 /** What a node is doing, from the most specific signal it publishes. */
@@ -313,27 +376,41 @@ function progressOf(input: {
 /** One node's row from its own registry — the same code for this box and every peer. */
 async function readNode(
   fetchImpl: typeof fetch,
-  opts: { base: string; ref: string; self: boolean; timeoutMs: number; now: number; observed: Record<string, unknown> | null },
+  opts: {
+    base: string;
+    ref: string;
+    self: boolean;
+    timeoutMs: number;
+    now: number;
+    observed: Record<string, unknown> | null;
+    /** The miner reading whose host matches this node, when MinerState published one. */
+    miner?: Record<string, unknown> | null;
+  },
 ): Promise<NodeTreeRow> {
   const { base, ref, timeoutMs, now } = opts;
+  const miner = minerOf(opts.miner ?? null);
   const list = await listing(fetchImpl, base, timeoutMs);
   if (!list) {
     const observed = opts.observed;
     const verdictRaw = typeof observed?.verdict === 'string' ? observed.verdict : null;
-    const verdict = (verdictRaw === 'up' ? 'stale' : verdictRaw === 'stale' ? 'stale' : 'gone') as NodeTreeRow['verdict'];
+    const reads = miner?.readable === true;
+    const verdict = (reads ? 'miner' : verdictRaw === 'up' ? 'stale' : verdictRaw === 'stale' ? 'stale' : 'gone') as NodeTreeRow['verdict'];
     return {
       ref,
+      name: null,
+      registry: false,
       url: base,
       self: opts.self,
-      up: false,
+      up: reads,
       verdict,
-      reason: typeof observed?.reason === 'string' ? observed.reason : 'no answer',
+      reason: reads ? 'no registry, but the miner answers' : typeof observed?.reason === 'string' ? observed.reason : 'no answer',
       seenAgeS: ageOf(observed?.seenAt ?? observed?.at, now),
       misses: typeof observed?.misses === 'number' ? observed.misses : null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
-      doing: { kind: 'unknown', label: 'no answer', detail: null },
-      progress: null,
+      doing: reads && miner ? minerDoing(miner) : { kind: 'unknown', label: 'no answer', detail: null },
+      progress: reads && miner ? minerProgress(miner, now) : null,
+      miner,
       running: { count: 0, lives: [] },
       services: { installed: 0, ready: 0, list: [] },
       shelf: null,
@@ -369,8 +446,15 @@ async function readNode(
   const verdict: NodeTreeRow['verdict'] = heartbeatAgeS === null || heartbeatAgeS <= 120 ? 'up' : 'stale';
   const reason = heartbeatAgeS === null ? 'registry answered, no heartbeat published' : heartbeatAgeS > 120 ? `beat ${heartbeatAgeS}s old` : null;
 
+  // A readable miner is the most specific truth about what a box is doing, ahead of any standby guess.
+  const mining = miner?.readable === true;
+  const baseDoing = doingOf({ standby, idle, scheduler, running: count, lives, up: true });
+  const baseProgress = progressOf({ progress, scheduler, standby, idle, now, up: true });
+
   return {
     ref: typeof id?.ref === 'string' ? id.ref : ref,
+    name: typeof id?.name === 'string' && id.name.trim() ? id.name.trim() : null,
+    registry: true,
     url: base,
     self: opts.self,
     up: true,
@@ -383,8 +467,9 @@ async function readNode(
       rev: typeof build?.rev === 'string' ? build.rev : null,
       dirty: typeof build?.dirty === 'boolean' ? build.dirty : null,
     },
-    doing: doingOf({ standby, idle, scheduler, running: count, lives, up: true }),
-    progress: progressOf({ progress, scheduler, standby, idle, now, up: true }),
+    doing: mining && miner ? minerDoing(miner) : baseDoing,
+    progress: mining && miner ? minerProgress(miner, now) : baseProgress,
+    miner,
     running: { count, lives },
     services: { installed: serviceRows.length, ready, list: serviceRows },
     shelf: shelf ? { rev: typeof shelf.rev === 'string' ? shelf.rev : null, files: typeof shelf.files === 'number' ? shelf.files : null } : null,
@@ -419,6 +504,31 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
     .filter((m): m is RegExpExecArray => m !== null)
     .map((m) => m[1]);
 
+  // MinerState publishes node.<ref>.miner for every mining box — including boxes with no Hydra registry,
+  // which is how miner1 / ReX / Richard get a row at all. Joined on HOST, because a miner's ref and the
+  // node's own ref are not the same string (gtx1660 vs 1660, gvtx980 vs gtx-980ti).
+  const minerRefs = Array.from(new Set(
+    selfList.entries
+      .map((e) => /^node\.([^.]+)\.miner$/.exec(e.path))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => m[1]),
+  ));
+  const minerReadings = new Map<string, Record<string, unknown>>();
+  await Promise.all(
+    minerRefs.map(async (ref) => {
+      const reading = await pull(fetchImpl, base, `node.${ref}.miner`, timeoutMs);
+      if (reading) minerReadings.set(ref, reading);
+    }),
+  );
+  const minerByHost = new Map<string, Record<string, unknown>>();
+  for (const reading of minerReadings.values()) {
+    if (typeof reading.host === 'string') minerByHost.set(reading.host, reading);
+  }
+  const minerFor = (url: string): Record<string, unknown> | null => {
+    const host = url ? hostOf(url) : null;
+    return host ? minerByHost.get(host) ?? null : null;
+  };
+
   const observedEntries = new Map<string, Record<string, unknown>>();
   if (selfRef) {
     await Promise.all(
@@ -435,21 +545,66 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
       const to = typeof link?.to === 'string' ? link.to : null;
       if (!to) {
         return {
-          ref: peer, url: '', self: false, up: false, verdict: 'unknown' as const, reason: 'link names no registry',
+          ref: peer, name: null, registry: false, url: '', self: false, up: false, verdict: 'unknown' as const, reason: 'link names no registry',
           seenAgeS: null, misses: null, heartbeatAgeS: null, build: { rev: null, dirty: null },
-          doing: { kind: 'unknown' as const, label: 'no address', detail: null }, progress: null,
+          doing: { kind: 'unknown' as const, label: 'no address', detail: null }, progress: null, miner: null,
           running: { count: 0, lives: [] }, services: { installed: 0, ready: 0, list: [] }, shelf: null, error: 'link names no registry',
         } satisfies NodeTreeRow;
       }
-      return readNode(fetchImpl, { base: cleanBase(to), ref: peer, self: false, timeoutMs, now, observed: observedEntries.get(peer) ?? null });
+      return readNode(fetchImpl, {
+        base: cleanBase(to),
+        ref: peer,
+        self: false,
+        timeoutMs,
+        now,
+        observed: observedEntries.get(peer) ?? null,
+        miner: minerFor(to),
+      });
     }),
   );
 
   const selfRow = selfRef
-    ? await readNode(fetchImpl, { base, ref: selfRef, self: true, timeoutMs, now, observed: null })
+    ? await readNode(fetchImpl, { base, ref: selfRef, self: true, timeoutMs, now, observed: null, miner: minerFor(base) })
     : null;
 
-  const nodes = [...(selfRow ? [selfRow] : []), ...peerRows.sort((a, b) => Number(b.up) - Number(a.up) || a.ref.localeCompare(b.ref))];
+  // A mining box with no registry of its own still gets a row: the wrapper's reading is the only truth.
+  const matchedHosts = new Set<string>();
+  for (const row of [...(selfRow ? [selfRow] : []), ...peerRows]) {
+    const host = row.url ? hostOf(row.url) : null;
+    if (host) matchedHosts.add(host);
+  }
+  const minerRows: NodeTreeRow[] = [];
+  for (const [ref, reading] of minerReadings) {
+    const host = typeof reading.host === 'string' ? reading.host : null;
+    if (host && matchedHosts.has(host)) continue;
+    const miner = minerOf(reading);
+    const readable = miner?.readable === true;
+    minerRows.push({
+      ref,
+      name: null,
+      registry: false,
+      url: host ? `http://${host}:8127` : '',
+      self: false,
+      up: readable,
+      verdict: readable ? 'miner' : 'gone',
+      reason: readable ? 'miner readable · no Hydra registry on this box' : miner?.why ?? 'miner not answering',
+      seenAgeS: null,
+      misses: null,
+      heartbeatAgeS: null,
+      build: { rev: null, dirty: null },
+      doing: readable && miner ? minerDoing(miner) : { kind: 'unknown', label: 'no miner answer', detail: null },
+      progress: readable && miner ? minerProgress(miner, now) : null,
+      miner,
+      running: { count: 0, lives: [] },
+      services: { installed: 0, ready: 0, list: [] },
+      shelf: null,
+      error: readable ? null : 'no registry and no miner reading',
+    });
+  }
+
+  const sortRows = (rows: NodeTreeRow[]): NodeTreeRow[] =>
+    rows.sort((a, b) => Number(b.self) - Number(a.self) || Number(b.up) - Number(a.up) || (a.name ?? a.ref).localeCompare(b.name ?? b.ref));
+  const nodes = [...(selfRow ? [selfRow] : []), ...sortRows([...peerRows, ...minerRows])];
   return {
     ok: true,
     at,
@@ -481,7 +636,10 @@ export function treeText(tree: NodeTree): string {
   lines.push(`${tree.counts.up}/${tree.counts.nodes} nodes up · ${tree.counts.running} running · ${tree.counts.servicesReady}/${tree.counts.services} services ready`);
   for (const row of tree.nodes) {
     lines.push('');
-    lines.push(`${row.ref}${row.self ? ' (this node)' : ''}  ${row.up ? 'UP' : 'DOWN'}  ${beat(row)}`);
+    const label = row.name ?? row.ref;
+    const alt = row.name && row.name !== row.ref ? ` [${row.ref}]` : '';
+    const state = !row.registry && row.up ? 'MINER' : row.up ? 'UP' : 'DOWN';
+    lines.push(`${label}${alt}${row.self ? ' (this node)' : ''}  ${state}  ${beat(row)}`);
     if (row.progress) {
       const pct = row.progress.pct === null ? '' : ` ${row.progress.pct}%`;
       const age = row.progress.ageS === null ? '' : ` · updated ${row.progress.ageS}s ago`;
@@ -609,6 +767,21 @@ export async function runTests(): Promise<{ passed: number; failed: number }> {
     idleRow?.up === true && idleRow?.doing.kind === 'waiting' && (idleRow?.doing.detail ?? '').includes('night shift') && (idleRow?.doing.detail ?? '').includes('600'),
     JSON.stringify(idleRow?.doing),
   );
+
+  // a mining box with no registry: MinerState's reading is the whole row
+  selfEntries['node.miner1.miner'] = { readable: true, node: 'miner1', host: '10.0.0.7', miner: 'SRBMiner', algo: 'pearlhash', hashrate: '110.44 GH/s', accepted: 3, rejected: 0, pool: 'pearlpow.unmineable.com:3333', pool_connected: true, cards: [{}, {}, {}], at: at(6) };
+  // a reading for a node that DOES have a registry: joined on host, and it wins the doing line
+  selfEntries['node.gtx1660.miner'] = { readable: true, node: 'gtx1660', host: '10.0.0.2', miner: 'SRBMiner', algo: 'pearlhash', hashrate: '159.30 GH/s', accepted: 12, rejected: 1, pool: 'pearlpow.unmineable.com:3333', pool_connected: true, cards: [{}], at: at(4) };
+  const withMiners = await buildNodeTree({ stateUrl: 'http://127.0.0.1:8127', fetchImpl: routed, now: () => now, timeoutMs: 500 });
+  const minerOnly = withMiners.nodes.find((n) => n.ref === 'miner1');
+  ok('a miner-only box gets its own row, marked MINER', minerOnly?.registry === false && minerOnly?.up === true && minerOnly?.verdict === 'miner' && (minerOnly?.miner?.cards ?? 0) === 3, JSON.stringify(minerOnly));
+  ok('its doing and progress come from the miner', minerOnly?.doing.kind === 'mining' && (minerOnly?.doing.detail ?? '').includes('110.44 GH/s') && minerOnly?.progress?.source === 'miner' && minerOnly?.progress?.ageS === 6, JSON.stringify(minerOnly?.progress));
+  const peerWithMiner = withMiners.nodes.find((n) => n.ref === '1660');
+  ok('a miner reading is joined to a registry node by host', peerWithMiner?.miner?.readable === true && peerWithMiner?.doing.kind === 'mining' && (peerWithMiner?.doing.detail ?? '').includes('159.30 GH/s'), JSON.stringify(peerWithMiner?.doing));
+  ok('the miner ref differs from the node ref without making a second row', withMiners.nodes.filter((n) => n.ref === 'gtx1660').length === 0);
+  ok('counts include miner-only rows', withMiners.counts.nodes === tree.counts.nodes + 1 && withMiners.counts.up === tree.counts.up + 1, JSON.stringify(withMiners.counts));
+  const minerText = treeText(withMiners);
+  ok('the text calls a miner-only row MINER and dates its reading', minerText.includes('miner1  MINER') && minerText.includes('updated 6s ago'), minerText.split('\n').filter((l) => l.includes('miner1')).join(' | '));
 
   const failed = results.filter((r) => r.startsWith('FAIL'));
   console.log(`[nodeTree] ${results.length - failed.length}/${results.length} passed`);

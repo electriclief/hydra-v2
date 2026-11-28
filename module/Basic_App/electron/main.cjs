@@ -88,7 +88,9 @@ const DOOR_TABLE = [
   { key: 'access', dir: 'Access', port: 8143, script: 'server/main.js' },
   // MinerState is the mining nodes' adapter into State: a node that runs no Hydra modules still answers "how many
   // shares?" through node.<ref>.miner. Declared here so a relaunch brings it back instead of leaving State stale.
-  { key: 'minerstate', dir: 'MinerState', port: 8145, script: 'server/main.js' },
+  // 8147, not 8145: TTS raises its own model server on 8145, so two doors on that port meant MinerState lost the
+  // bind at boot and the miner rows silently disappeared. Mirror already reads MinerState at 8147.
+  { key: 'minerstate', dir: 'MinerState', port: 8147, script: 'server/main.js' },
   // LiteGraph is the operator's view of this whole table: every door as a node, real callers as edges, live health.
   // It is a READER - it starts nothing - but it is a process like any other, so it is declared here rather than
   // opened by hand and forgotten.

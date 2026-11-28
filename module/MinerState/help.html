@@ -15,7 +15,7 @@
  .note { color:var(--muted); font-size:14px; }
 </style></head><body>
 <header><h1>MinerState</h1>
-<p class="kicker">hashes and shares into Hydra State · door on :8145 · publishes <code>node.&lt;ref&gt;.miner</code></p></header>
+<p class="kicker">hashes and shares into Hydra State · door on :8147 · publishes <code>node.&lt;ref&gt;.miner</code></p></header>
 
 <section id="summary">
 <p>A mining node has no Hydra shelf and does not need one: it runs a miner, and the miner publishes its own JSON on an
@@ -75,7 +75,7 @@ one ProcessWrapper row, visible and closeable. A mining node stays a mining node
 <script type="application/json" id="contract">
 {
   "module": "MinerState",
-  "port": 8145,
+  "port": 8147,
   "kind": "door",
   "needs": [
     { "name": "nodes", "from": "data/nodes.json", "required": true },
