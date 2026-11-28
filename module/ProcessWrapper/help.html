@@ -70,13 +70,15 @@
   the other direction. The console window is therefore no longer load-bearing, and the box can run with one
   window instead of a stray console beside it.</p>
   <p><b>The root publishes itself, and that is how the shelf can be drawn.</b> <code>statePublisher.ts</code>
-  posts three shapes into this node's State on <code>:8127</code>: <code>pm.root</code> (pid, argv, cwd, port,
+  posts four shapes into this node's State on <code>:8127</code>: <code>pm.root</code> (pid, argv, cwd, port,
   and the parent rung <code>node.&lt;ref&gt;</code>), <code>pm.commands</code> (the Store — every saved command,
-  never its env), and one <code>pm.processes.&lt;id&gt;</code> per life carrying its <code>life</code>, pid,
+  never its env), <code>pm.summary</code> (counts plus one small row per process life, so a reader needs one pull
+  instead of twenty), and one <code>pm.processes.&lt;id&gt;</code> per life carrying its <code>life</code>, pid,
   exit code and the absolute <code>streamUrl</code> of its console. Each carries a <code>render</code> map
   (<code>card</code> · <code>table</code> · <code>console</code>), so a display draws the root without knowing
-  this module. Publishing is best-effort and retried: State comes up after the root on this box, and a door that
-  cannot reach it still launches. A clean stop drops the root's entries; a hard kill leaves them stating their
+  this module. Publishing is best-effort and has a heartbeat: everything the root holds is re-registered every
+  20 s, which keeps the age fields honest and means a State that restarted (it boots blank) gets the root's whole
+  branch back without a PM restart. A clean stop drops the root's entries; a hard kill leaves them stating their
   age, which is the honest answer.</p>
   <p><b>Events are the handle; the window is a view.</b> <code>consoleEvents.ts</code> loads the sibling
   module's embed entry (<code>../../../Event_Handler/Event_Handler_module.js</code>) into <em>this</em> thread

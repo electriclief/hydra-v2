@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { fetchRows, type MenuRow } from './catalog.js';
 import { readModels, readNodeConfig } from './models.js';
 import { renderAdvert, renderInputs, renderNotice } from './page.js';
+import { buildNodeTree, treeText, type NodeTree } from './nodeTree.js';
 
 // --- Interface Definitions ---
 
@@ -26,6 +27,10 @@ export interface MenuApiOptions {
   host: string;
   servicesUrl: string;
   schedulerUrl: string;
+  /** This node's State — the only source the node tree reads (default http://127.0.0.1:8127). */
+  stateUrl?: string;
+  /** One upstream ask's deadline (default 1200 ms). A dead peer costs one timeout. */
+  nodeTimeoutMs?: number;
   /** How long a catalog read is reused, ms. The tree may not be stale. */
   cacheMs?: number;
   /** The instance layer: where THIS node keeps its weights. */
@@ -97,6 +102,16 @@ export async function startApiServer(options: MenuApiOptions): Promise<RunningMe
   let cache: Cache | null = null;
   const nodeFile = options.nodeFile ?? path.resolve('data/node.json');
   const modelsCacheFile = options.cacheFile ?? path.resolve('data/models-cache.json');
+  const stateUrl = (options.stateUrl ?? 'http://127.0.0.1:8127').replace(/\/+$/, '');
+  const nodeTimeoutMs = options.nodeTimeoutMs ?? 1200;
+  /** The tree is one parse of State; a 2 s cache keeps three pollers from tripling the reads. */
+  let treeCache: { at: number; tree: NodeTree; text: string } | null = null;
+  const readTree = async (force = false): Promise<{ tree: NodeTree; text: string }> => {
+    if (!force && treeCache && Date.now() - treeCache.at < 2000) return treeCache;
+    const tree = await buildNodeTree({ stateUrl, timeoutMs: nodeTimeoutMs });
+    treeCache = { at: Date.now(), tree, text: treeText(tree) };
+    return treeCache;
+  };
 
   const readCatalog = async (force = false): Promise<Cache> => {
     if (!force && cache && Date.now() - cache.at < cacheMs) return cache;
@@ -157,6 +172,84 @@ export async function startApiServer(options: MenuApiOptions): Promise<RunningMe
         const cat = await readCatalog(url.searchParams.get('fresh') === '1');
         sendJson(res, 200, { ok: true, error: cat.error, services: cat.rows, schedulerUrl });
         return;
+      }
+
+      // ── THE NODE TREE: one parse of State, as JSON, as plain lines, and over MCP ──
+      if (method === 'GET' && (p === '/api/tree' || p === '/api/tree.txt')) {
+        const { tree, text } = await readTree(url.searchParams.get('fresh') === '1');
+        if (p === '/api/tree.txt') {
+          res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(text + '\n');
+          return;
+        }
+        sendJson(res, 200, tree);
+        return;
+      }
+
+      if (p === '/mcp') {
+        if (method !== 'POST') {
+          sendJson(res, 405, { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'the MCP door is POST only' } });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        type McpMessage = { id?: unknown; method?: string; params?: { name?: string; arguments?: Record<string, unknown> } };
+        let msg: McpMessage | null = null;
+        try {
+          msg = JSON.parse(Buffer.concat(chunks).toString('utf8').trim() || 'null') as McpMessage;
+        } catch {
+          msg = null;
+        }
+        if (!msg || typeof msg !== 'object') {
+          sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } });
+          return;
+        }
+        const id = msg.id ?? null;
+        const reply = (result: unknown): void => sendJson(res, 200, { jsonrpc: '2.0', id, result });
+        const refuse = (code: number, message: string): void => sendJson(res, 200, { jsonrpc: '2.0', id, error: { code, message } });
+        switch (msg.method) {
+          case 'initialize':
+            reply({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'menu', version: '0.1.0' } });
+            return;
+          case 'notifications/initialized':
+            res.writeHead(202);
+            res.end();
+            return;
+          case 'ping':
+            reply({});
+            return;
+          case 'tools/list':
+            reply({
+              tools: [
+                {
+                  name: 'node_tree',
+                  description:
+                    'THE FLEET IN ONE CALL: every node on this LAN — up or gone, what it is running, what it is waiting as, its progress and how old that progress is, and the services it can switch to. Read from State, not probed. Use format:"text" for a compact human/LLM view, "json" for the same facts as objects.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      format: { type: 'string', enum: ['text', 'json'], description: 'text (default) is the compact tree; json carries every field.' },
+                      fresh: { type: 'boolean', description: 'Bypass the 2 s cache.' },
+                    },
+                  },
+                },
+              ],
+            });
+            return;
+          case 'tools/call': {
+            if (msg.params?.name !== 'node_tree') {
+              refuse(-32602, `unknown tool: ${String(msg.params?.name)} — tools/list names the one this door serves`);
+              return;
+            }
+            const args = msg.params?.arguments ?? {};
+            const { tree, text } = await readTree(args.fresh === true);
+            reply({ content: [{ type: 'text', text: args.format === 'json' ? JSON.stringify(tree, null, 2) : text }], isError: false });
+            return;
+          }
+          default:
+            refuse(-32601, `method not found: ${String(msg.method)} — initialize · tools/list · tools/call`);
+            return;
+        }
       }
 
       if (method === 'GET' && (p.startsWith('/advert/') || p.startsWith('/inputs/'))) {

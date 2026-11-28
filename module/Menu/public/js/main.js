@@ -6,6 +6,7 @@ const DEFAULTS = {
   host: "127.0.0.1",
   servicesUrl: "http://127.0.0.1:8128",
   schedulerUrl: "http://127.0.0.1:8132",
+  stateUrl: "http://127.0.0.1:8127",
   nodeFile: "data/node.json",
   quiet: false
 };
@@ -16,6 +17,7 @@ function parseArgs(argv, env = process.env) {
   options.host = (env.MENU_HOST ?? "").trim() || options.host;
   options.servicesUrl = (env.MENU_SERVICES_URL ?? "").trim() || options.servicesUrl;
   options.schedulerUrl = (env.MENU_SCHEDULER_URL ?? "").trim() || options.schedulerUrl;
+  options.stateUrl = (env.MENU_STATE_URL ?? "").trim() || options.stateUrl;
   let help = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -33,6 +35,9 @@ function parseArgs(argv, env = process.env) {
       i++;
     } else if (arg === "--scheduler") {
       options.schedulerUrl = next().trim() || options.schedulerUrl;
+      i++;
+    } else if (arg === "--state") {
+      options.stateUrl = next().trim() || options.stateUrl;
       i++;
     } else if (arg === "--node") {
       options.nodeFile = next().trim() || options.nodeFile;
@@ -71,11 +76,13 @@ async function startMenu(overrides = {}) {
     host: options.host,
     servicesUrl: options.servicesUrl,
     schedulerUrl: options.schedulerUrl,
+    stateUrl: options.stateUrl,
     nodeFile: path.resolve(options.nodeFile)
   });
   if (!options.quiet) {
     console.log(`menu \u2014 the way in \xB7 ${api.url}`);
-    console.log(`  tree      /  \u2014 a row per service, the advert beside it, inputs on click`);
+    console.log(`  tree      /  \u2014 the node tree on top, a row per service below it`);
+    console.log(`  state     ${options.stateUrl} (the node tree's only source)`);
     console.log(`  reads     ${options.servicesUrl} (the catalog, every request)`);
     console.log(`  books     ${options.schedulerUrl} (POST /api/jobs \u2014 one job at a time)`);
     console.log("  note      nothing runs here: the Scheduler books, and today its runner is a dummy");

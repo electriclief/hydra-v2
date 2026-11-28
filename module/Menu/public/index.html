@@ -523,6 +523,20 @@
   .m-launch .line b { color: var(--text); }
 
   .notice { padding: 22px; color: var(--muted); font-size: 13px; }
+
+  /* ── the node tree: state parsed, at a glance ── */
+  .nodes { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .nodes > li { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: var(--panel); }
+  .nodes .node-top { display: flex; align-items: baseline; gap: 7px; font-size: 13px; flex-wrap: wrap; }
+  .nodes .ref { font-weight: 600; }
+  .nodes .chip { font: 11px/1.5 ui-monospace, Consolas, monospace; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .nodes .chip.up { color: #8fd18f; border-color: #2f5a3a; }
+  .nodes .chip.down { color: #e08a8a; border-color: #5a3030; }
+  .nodes .chip.stale { color: #e0c27a; border-color: #5a4d30; }
+  .nodes .sub { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .nodes .bar { display: inline-block; width: 72px; height: 5px; border-radius: 3px; background: #232936; vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .nodes .bar i { display: block; height: 100%; background: var(--accent); }
+  .nodes .counts { padding: 0 2px 6px; font-size: 12px; color: var(--muted); }
   .notice b { color: var(--text); }
 
   @media (max-width: 820px) {
@@ -563,6 +577,11 @@
 
   </svg>
 </button>
+    <section id="nodes" aria-label="The node tree">
+      <h2 class="tree-heading">The <b>tree</b></h2>
+      <p class="hint">every node, what it is running, what it is waiting as — parsed from State, never probed</p>
+      <div class="nodes" id="node-box"><div class="counts" id="node-counts">reading state…</div><ul class="nodes" id="node-list"></ul></div>
+    </section>
     <h1 class="tree-heading">Local AI <b>menu</b></h1>
     <p class="hint">Hover or ↑ ↓ to read an advert · <b>click</b> to open its inputs · <b>arrow</b> opens the models</p>
     <div class="scroll" id="scroll">
@@ -1674,6 +1693,91 @@
 
   tick();
   setInterval(tick, 5000);
+})();
+</script>
+
+<script>
+/* ── THE NODE TREE ────────────────────────────────────────────────────────────────────────────
+   The top of this pane is the tree the operator asked for: every node, up or gone, what it is
+   running, what it is waiting as, its progress and the age of that progress, and the services it
+   can switch to. It reads ONE call — this door's own /api/tree, a parse of State. No probing, no
+   Mirror, no per-module code: a node that publishes itself appears here, and one that dies pops. */
+(function () {
+  var counts = document.getElementById('node-counts');
+  var list = document.getElementById('node-list');
+  if (!counts || !list) return;
+  var busy = false;
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function ago(s) {
+    if (s == null || !isFinite(s)) return '';
+    if (s < 2) return 'just now';
+    if (s < 90) return Math.round(s) + 's ago';
+    if (s < 5400) return Math.round(s / 60) + 'm ago';
+    return Math.round(s / 3600) + 'h ago';
+  }
+
+  function row(n) {
+    var html = '<div class="node-top"><span class="ref">' + esc(n.ref) + '</span>' +
+      (n.self ? '<span class="chip">this node</span>' : '') +
+      '<span class="chip ' + (n.up ? (n.verdict === 'stale' ? 'stale' : 'up') : 'down') + '">' + (n.up ? (n.verdict === 'stale' ? 'STALE' : 'UP') : 'DOWN') + '</span>' +
+      '<span>' + esc(n.doing && n.doing.label || '') + '</span>' +
+      (n.heartbeatAgeS != null ? '<span class="chip">beat ' + ago(n.heartbeatAgeS) + '</span>' : '') +
+      '</div>';
+    var sub = [];
+    if (n.doing && n.doing.detail) sub.push(esc(n.doing.detail));
+    if (n.running && n.running.count) sub.push(n.running.count + ' running');
+    if (n.services && n.services.installed) sub.push(n.services.ready + '/' + n.services.installed + ' services ready');
+    if (sub.length) html += '<div class="sub">' + sub.join(' · ') + '</div>';
+    if (n.progress) {
+      var bar = n.progress.pct == null ? '' :
+        '<span class="bar"><i style="width:' + Math.max(0, Math.min(100, n.progress.pct)) + '%"></i></span>';
+      html += '<div class="sub">' + bar + esc(n.progress.label) +
+        (n.progress.pct == null ? '' : ' ' + n.progress.pct + '%') +
+        (n.progress.detail ? ' — ' + esc(n.progress.detail) : '') +
+        (n.progress.ageS == null ? '' : ' · updated ' + ago(n.progress.ageS)) + '</div>';
+    }
+    if (n.services && n.services.list && n.services.list.length) {
+      var shown = n.services.list.slice(0, 6);
+      var extra = n.services.list.length - shown.length;
+      html += '<div class="sub" title="' + esc(n.services.list.map(function (s) { return s.name; }).join(', ')) + '">services: ' +
+        shown.map(function (s) {
+          return '<b' + (s.ready ? ' style="color:#8fd18f"' : '') + '>' + esc(s.name) + (s.ready ? '*' : '') + '</b>';
+        }).join(' · ') + (extra > 0 ? ' · +' + extra + ' more' : '') + '</div>';
+    }
+    if (!n.up && n.seenAgeS != null) html += '<div class="sub">last checked ' + ago(n.seenAgeS) + (n.misses ? ' · ' + n.misses + ' misses' : '') + '</div>';
+    return '<li>' + html + '</li>';
+  }
+
+  function render(tree) {
+    if (!tree || !tree.ok) return;
+    if (!tree.nodes.length) {
+      counts.textContent = 'no state answered — the node tree is empty';
+      list.innerHTML = '';
+      return;
+    }
+    counts.textContent = tree.counts.up + '/' + tree.counts.nodes + ' nodes up · ' +
+      tree.counts.running + ' processes · ' + tree.counts.servicesReady + '/' + tree.counts.services + ' services ready';
+    list.innerHTML = tree.nodes.map(row).join('');
+  }
+
+  function poll() {
+    if (busy) return;
+    busy = true;
+    fetch('/api/tree', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (tree) { busy = false; render(tree); })
+      .catch(function (err) {
+        busy = false;
+        counts.textContent = 'the tree call failed: ' + String(err && err.message || err);
+      });
+  }
+
+  poll();
+  setInterval(function () { if (!document.hidden) poll(); }, 4000);
 })();
 </script>
 

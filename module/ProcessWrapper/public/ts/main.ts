@@ -153,8 +153,9 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     onRegistry: (registry) => { void stateBranch.pub?.commands(registry); },
   });
   // ── THE ROOT'S BRANCH IN STATE ─────────────────────────────────────────────
-  // pm.root names its parent rung (node.<ref>); the Store and every process life hang
-  // under it. Best-effort by design: a State that is down never blocks a launch.
+  // pm.root names its parent rung (node.<ref>); the Store, the summary and every process life
+  // hang under it. Best-effort by design: a State that is down never blocks a launch.
+  const bootedAt = Date.now();
   stateBranch.pub = createStatePublisher({
     stateUrl: full.publishState ? full.stateUrl : '',
     baseUrl: api.url,
@@ -164,16 +165,18 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
   void stateBranch.pub.root({
     port: api.port,
     host: full.host,
-    startedAt: Date.now(),
+    startedAt: bootedAt,
     argv: process.argv.slice(1),
     cwd: process.cwd(),
   });
   // The Store as it stands at boot (onRegistry fires again on every later save).
   void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
+  // One entry that answers "what is this node doing" without pulling twenty lives.
+  void stateBranch.pub.summary(wrapper.list(), bootedAt);
   // One entry per life: the spawn and every terminal state.
-  wrapper.on('spawn', (record) => { void stateBranch.pub?.process(record); });
-  wrapper.on('exit', (record) => { void stateBranch.pub?.process(record); });
-  wrapper.on('removed', ({ id }) => { void stateBranch.pub?.dropProcess(id); });
+  wrapper.on('spawn', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
+  wrapper.on('exit', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
+  wrapper.on('removed', ({ id }) => { void stateBranch.pub?.dropProcess(id); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
 
   let watch: SystemWatch | null = null;
   if (full.watch) {

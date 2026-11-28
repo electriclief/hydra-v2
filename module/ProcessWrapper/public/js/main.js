@@ -91,6 +91,7 @@ async function startWrapper(options = {}) {
       void stateBranch.pub?.commands(registry);
     }
   });
+  const bootedAt = Date.now();
   stateBranch.pub = createStatePublisher({
     stateUrl: full.publishState ? full.stateUrl : "",
     baseUrl: api.url,
@@ -100,19 +101,23 @@ async function startWrapper(options = {}) {
   void stateBranch.pub.root({
     port: api.port,
     host: full.host,
-    startedAt: Date.now(),
+    startedAt: bootedAt,
     argv: process.argv.slice(1),
     cwd: process.cwd()
   });
   void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
+  void stateBranch.pub.summary(wrapper.list(), bootedAt);
   wrapper.on("spawn", (record) => {
     void stateBranch.pub?.process(record);
+    void stateBranch.pub?.summary(wrapper.list(), bootedAt);
   });
   wrapper.on("exit", (record) => {
     void stateBranch.pub?.process(record);
+    void stateBranch.pub?.summary(wrapper.list(), bootedAt);
   });
   wrapper.on("removed", ({ id }) => {
     void stateBranch.pub?.dropProcess(id);
+    void stateBranch.pub?.summary(wrapper.list(), bootedAt);
   });
   let watch = null;
   if (full.watch) {

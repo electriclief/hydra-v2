@@ -123,6 +123,45 @@ function buildProcessRegistration(record, baseUrl) {
     update: { every: "2s", stream: streamUrlFor(baseUrl, record.id) }
   };
 }
+function buildSummaryRegistration(records, startedAt, baseUrl) {
+  const live = records.filter((r) => r.life === "running" || r.life === "starting");
+  return {
+    name: "pm.summary",
+    tier: "app",
+    parent: "pm.root",
+    content: {
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      pid: process.pid,
+      startedAt: new Date(startedAt).toISOString(),
+      uptimeS: Math.round((Date.now() - startedAt) / 1e3),
+      counts: {
+        lives: records.length,
+        running: live.length,
+        exited: records.filter((r) => r.life === "exited").length,
+        failed: records.filter((r) => r.life === "failed").length,
+        killed: records.filter((r) => r.life === "killed").length
+      },
+      // One row per life, small: a reader that wants the console pulls the streamUrl.
+      lives: records.slice().sort((a, b) => b.spawnedAt - a.spawnedAt).map((r) => ({
+        id: r.id,
+        name: r.name,
+        life: r.life,
+        pid: r.pid,
+        startedAt: new Date(r.spawnedAt).toISOString(),
+        ageS: Math.max(0, Math.round(((r.endedAt ?? Date.now()) - r.spawnedAt) / 1e3)),
+        chars: r.chars.stdout + r.chars.stderr,
+        streamUrl: streamUrlFor(baseUrl, r.id)
+      }))
+    },
+    render: {
+      kind: "table",
+      title: "The table",
+      fields: ["name", "life", "pid", "ageS", "chars"],
+      note: "what this root is running; one life per row, the console at streamUrl"
+    },
+    update: { every: "20s" }
+  };
+}
 function createStatePublisher(options) {
   const base = String(options.stateUrl || "").replace(/\/+$/, "");
   const enabled = base.length > 0;
@@ -132,21 +171,19 @@ function createStatePublisher(options) {
   const lastSent = /* @__PURE__ */ new Map();
   const warned = /* @__PURE__ */ new Set();
   const published = /* @__PURE__ */ new Set();
+  const current = /* @__PURE__ */ new Map();
   const pending = /* @__PURE__ */ new Map();
-  let retryTimer = null;
-  const scheduleRetry = () => {
-    if (retryTimer || !enabled) return;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      void (async () => {
-        for (const registration of Array.from(pending.values())) await post(registration, keyOf(registration));
-      })();
-    }, 5e3);
-    retryTimer.unref?.();
+  const heartbeatMs = Math.max(2e3, options.heartbeatMs ?? 2e4);
+  let tickTimer = null;
+  const tick = () => {
+    void (async () => {
+      for (const registration of Array.from(pending.values())) await post(registration, keyOf(registration));
+      for (const registration of Array.from(current.values())) await post(registration, keyOf(registration), true);
+    })();
   };
-  const post = async (registration, dedupeKey) => {
+  const post = async (registration, dedupeKey, force = false) => {
     if (!enabled) return;
-    if (lastSent.get(registration.name) === dedupeKey) return;
+    if (!force && lastSent.get(registration.name) === dedupeKey) return;
     try {
       const res = await fetch(`${base}/api/state/register`, {
         method: "POST",
@@ -157,11 +194,11 @@ function createStatePublisher(options) {
       if (!res.ok) throw new Error(`register answered ${res.status}`);
       lastSent.set(registration.name, dedupeKey);
       published.add(registration.name);
+      current.set(registration.name, registration);
       warned.delete(registration.name);
       pending.delete(registration.name);
     } catch (err) {
       pending.set(registration.name, registration);
-      scheduleRetry();
       if (!warned.has(registration.name)) {
         warned.add(registration.name);
         log(`[state] ${registration.name} not published yet: ${err.message}`);
@@ -186,13 +223,22 @@ function createStatePublisher(options) {
     const { at, ...rest } = reg.content;
     return JSON.stringify({ ...rest, tier: reg.tier, parent: reg.parent });
   };
+  if (enabled) {
+    tickTimer = setInterval(tick, heartbeatMs);
+    tickTimer.unref?.();
+  }
   return {
     enabled,
     async root(facts) {
-      await post(buildRootRegistration(facts, options.ref), keyOf(buildRootRegistration(facts, options.ref)));
+      const reg = buildRootRegistration(facts, options.ref);
+      await post(reg, keyOf(reg));
     },
     async commands(registry) {
       const reg = buildCommandsRegistration(registry);
+      await post(reg, keyOf(reg));
+    },
+    async summary(records, startedAt) {
+      const reg = buildSummaryRegistration(records, startedAt, options.baseUrl);
       await post(reg, keyOf(reg));
     },
     async process(record, baseUrl = options.baseUrl) {
@@ -207,12 +253,14 @@ function createStatePublisher(options) {
       await drop(`pm.processes.${segment(id)}`);
     },
     async close() {
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
+      if (tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
       }
       pending.clear();
-      for (const name of Array.from(published)) await drop(name);
+      const names = /* @__PURE__ */ new Set([...published, ...current.keys()]);
+      current.clear();
+      for (const name of names) await drop(name);
     }
   };
 }
@@ -273,6 +321,10 @@ async function runTests() {
   };
   const procReg = buildProcessRegistration(rec, "http://127.0.0.1:8125/");
   ok("a life is one entry under the root", procReg.name === "pm.processes.state-8127-002-219a" && procReg.parent === "pm.root");
+  const sum = buildSummaryRegistration([rec, { ...rec, id: "b-2", name: "b", life: "exited", endedAt: Date.now() }], Date.now() - 6e4, "http://127.0.0.1:8125");
+  const sumCounts = sum.content.counts;
+  ok("the summary counts every life", sum.name === "pm.summary" && sumCounts.lives === 2 && sumCounts.running === 1 && sumCounts.exited === 1, JSON.stringify(sumCounts));
+  ok("the summary carries one small row per life", Array.isArray(sum.content.lives) && sum.content.lives.length === 2 && sum.content.lives.every((l) => typeof l.streamUrl === "string" && typeof l.ageS === "number"));
   ok("a life names its stream absolutely", procReg.content.streamUrl === "http://127.0.0.1:8125/api/processes/state-8127-002-219a/stream");
   ok("a life carries the console render map", procReg.render.kind === "console" && procReg.render.stream === procReg.content.streamUrl);
   const seen = [];
@@ -318,6 +370,7 @@ export {
   buildCommandsRegistration,
   buildProcessRegistration,
   buildRootRegistration,
+  buildSummaryRegistration,
   createStatePublisher,
   readNodeRef,
   runTests,

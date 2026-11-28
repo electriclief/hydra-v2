@@ -153,6 +153,7 @@ class State {
   async dereferenceValues(content, mode, depth, maxLinks, hops, via) {
     const report = { mode, depth, seen: 0, resolved: 0, failed: 0, skipped: 0 };
     if (!content || typeof content !== "object") return { content, report };
+    if (isLinkValue(content)) return { content, report };
     let budget = maxLinks;
     const visited = /* @__PURE__ */ new WeakSet();
     const annotate = (link, extra) => {
@@ -646,6 +647,12 @@ async function runTests() {
   st.register("Ptr.Node", { kind: "link", to: "http://127.0.0.1:9" });
   const ptrOnly = await st.pull("Ptr.Node", { links: "only" });
   ok("an entry-level link answers as data under links:only", ptrOnly.ok === true && ptrOnly.content.kind === "link");
+  const ptrFollow = await st.pull("Ptr.Node");
+  ok(
+    "an entry-level link is the pointer, never annotated",
+    ptrFollow.ok === true && ptrFollow.content.ok === void 0 && ptrFollow.content.why === void 0 && ptrFollow.links === void 0,
+    JSON.stringify(ptrFollow).slice(0, 200)
+  );
   const behind = await st.pull("Ptr.Node.something", { links: "only" });
   ok("links:only does not walk a name behind a link", behind.ok === false && behind.code === "no_such_entry", JSON.stringify(behind));
   const failed = results.filter((r) => r.startsWith("FAIL"));

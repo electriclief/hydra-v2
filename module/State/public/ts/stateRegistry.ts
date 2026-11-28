@@ -433,6 +433,10 @@ export class State {
   ): Promise<{ content: unknown; report: LinkReport }> {
     const report: LinkReport = { mode, depth, seen: 0, resolved: 0, failed: 0, skipped: 0 };
     if (!content || typeof content !== 'object') return { content, report };
+    // An entry that IS a link is the pointer itself, not a value inside a directory: pulling it answers
+    // the pointer as data (a reader that wants the far side pulls a name behind it, which followLinks
+    // resolves). Annotating it here marked every node.<ref> link with why:'no_name'.
+    if (isLinkValue(content)) return { content, report };
     let budget = maxLinks;
     const visited = new WeakSet<object>();
 
@@ -1006,6 +1010,15 @@ export async function runTests(): Promise<void> {
   st.register('Ptr.Node', { kind: 'link', to: 'http://127.0.0.1:9' });
   const ptrOnly = await st.pull('Ptr.Node', { links: 'only' });
   ok('an entry-level link answers as data under links:only', ptrOnly.ok === true && (ptrOnly as { content: { kind: string } }).content.kind === 'link');
+  const ptrFollow = await st.pull('Ptr.Node');
+  ok(
+    'an entry-level link is the pointer, never annotated',
+    ptrFollow.ok === true &&
+      (ptrFollow as { content: { ok?: unknown } }).content.ok === undefined &&
+      (ptrFollow as { content: { why?: unknown } }).content.why === undefined &&
+      (ptrFollow as { links?: unknown }).links === undefined,
+    JSON.stringify(ptrFollow).slice(0, 200),
+  );
   const behind = await st.pull('Ptr.Node.something', { links: 'only' });
   ok('links:only does not walk a name behind a link', behind.ok === false && behind.code === 'no_such_entry', JSON.stringify(behind));
 

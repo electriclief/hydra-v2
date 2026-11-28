@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fetchRows } from "./catalog.js";
 import { readModels, readNodeConfig } from "./models.js";
 import { renderAdvert, renderInputs, renderNotice } from "./page.js";
+import { buildNodeTree, treeText } from "./nodeTree.js";
 const PUBLIC_DIR = path.resolve(fileURLToPath(new URL("../..", import.meta.url)), "public");
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -44,6 +45,15 @@ async function startApiServer(options) {
   let cache = null;
   const nodeFile = options.nodeFile ?? path.resolve("data/node.json");
   const modelsCacheFile = options.cacheFile ?? path.resolve("data/models-cache.json");
+  const stateUrl = (options.stateUrl ?? "http://127.0.0.1:8127").replace(/\/+$/, "");
+  const nodeTimeoutMs = options.nodeTimeoutMs ?? 1200;
+  let treeCache = null;
+  const readTree = async (force = false) => {
+    if (!force && treeCache && Date.now() - treeCache.at < 2e3) return treeCache;
+    const tree = await buildNodeTree({ stateUrl, timeoutMs: nodeTimeoutMs });
+    treeCache = { at: Date.now(), tree, text: treeText(tree) };
+    return treeCache;
+  };
   const readCatalog = async (force = false) => {
     if (!force && cache && Date.now() - cache.at < cacheMs) return cache;
     const out = await fetchRows({ servicesUrl });
@@ -92,6 +102,79 @@ async function startApiServer(options) {
         const cat = await readCatalog(url.searchParams.get("fresh") === "1");
         sendJson(res, 200, { ok: true, error: cat.error, services: cat.rows, schedulerUrl });
         return;
+      }
+      if (method === "GET" && (p === "/api/tree" || p === "/api/tree.txt")) {
+        const { tree, text } = await readTree(url.searchParams.get("fresh") === "1");
+        if (p === "/api/tree.txt") {
+          res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+          res.end(text + "\n");
+          return;
+        }
+        sendJson(res, 200, tree);
+        return;
+      }
+      if (p === "/mcp") {
+        if (method !== "POST") {
+          sendJson(res, 405, { jsonrpc: "2.0", id: null, error: { code: -32e3, message: "the MCP door is POST only" } });
+          return;
+        }
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        let msg = null;
+        try {
+          msg = JSON.parse(Buffer.concat(chunks).toString("utf8").trim() || "null");
+        } catch {
+          msg = null;
+        }
+        if (!msg || typeof msg !== "object") {
+          sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+          return;
+        }
+        const id = msg.id ?? null;
+        const reply = (result) => sendJson(res, 200, { jsonrpc: "2.0", id, result });
+        const refuse = (code, message) => sendJson(res, 200, { jsonrpc: "2.0", id, error: { code, message } });
+        switch (msg.method) {
+          case "initialize":
+            reply({ protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "menu", version: "0.1.0" } });
+            return;
+          case "notifications/initialized":
+            res.writeHead(202);
+            res.end();
+            return;
+          case "ping":
+            reply({});
+            return;
+          case "tools/list":
+            reply({
+              tools: [
+                {
+                  name: "node_tree",
+                  description: 'THE FLEET IN ONE CALL: every node on this LAN \u2014 up or gone, what it is running, what it is waiting as, its progress and how old that progress is, and the services it can switch to. Read from State, not probed. Use format:"text" for a compact human/LLM view, "json" for the same facts as objects.',
+                  inputSchema: {
+                    type: "object",
+                    properties: {
+                      format: { type: "string", enum: ["text", "json"], description: "text (default) is the compact tree; json carries every field." },
+                      fresh: { type: "boolean", description: "Bypass the 2 s cache." }
+                    }
+                  }
+                }
+              ]
+            });
+            return;
+          case "tools/call": {
+            if (msg.params?.name !== "node_tree") {
+              refuse(-32602, `unknown tool: ${String(msg.params?.name)} \u2014 tools/list names the one this door serves`);
+              return;
+            }
+            const args = msg.params?.arguments ?? {};
+            const { tree, text } = await readTree(args.fresh === true);
+            reply({ content: [{ type: "text", text: args.format === "json" ? JSON.stringify(tree, null, 2) : text }], isError: false });
+            return;
+          }
+          default:
+            refuse(-32601, `method not found: ${String(msg.method)} \u2014 initialize \xB7 tools/list \xB7 tools/call`);
+            return;
+        }
       }
       if (method === "GET" && (p.startsWith("/advert/") || p.startsWith("/inputs/"))) {
         const isAdvert = p.startsWith("/advert/");

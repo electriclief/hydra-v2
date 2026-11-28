@@ -31,15 +31,33 @@
 </header>
 
 <section id="summary">
-  <p class="lede">Menu is the page a person opens to find out what this box can make and to ask for one of it.
-  It draws one row per service from the Services catalog, shows that service's own advert beside the row, opens
-  its inputs page on click, and turns the filled form into a single booking on the Scheduler. It starts nothing,
-  stores nothing, and copies no description: the words a row shows are the words the service file already
-  says.</p>
+  <p class="lede">Menu is the page a person opens to find out what this box can make, and what every node on the LAN
+  is doing right now. At the top it draws the <b>node tree</b> — parsed from State, never probed — then one row per
+  service from the Services catalog, that service's own advert beside the row, its inputs page on click, and a single
+  booking on the Scheduler. It starts nothing, stores nothing, and copies no description: the words a row shows are
+  the words the service file already says.</p>
 </section>
 
 <section id="concepts">
   <h2>How it holds together</h2>
+  <p><b>The node tree is parsed from State, and that is the whole trick.</b> <code>nodeTree.ts</code> reads one
+  registry listing per node (<code>GET /api/state</code>), then pulls only the entries whose names are conventions:
+  <code>node.&lt;ref&gt;.id</code>, <code>.cycle</code> (the heartbeat that makes "up" mean something),
+  <code>.standby</code> or the Scheduler's <code>.idle</code> (what it is waiting as), <code>.scheduler</code>,
+  <code>.services</code> (what it can switch to) and <code>pm.summary</code> (one small row per process life).
+  Peers come from the <code>node.&lt;ref&gt;</code> link entries, so the tree is the LAN it can see; a peer that
+  does not answer costs one 1200 ms timeout and becomes <code>DOWN</code> with the observer's last word and its
+  missed ticks. Nothing here probes a door, reads <code>join.json</code> or knows a module's name — a node that
+  publishes itself appears, and one that dies pops. The same object is served as JSON
+  (<code>/api/tree</code>) and as plain lines (<code>/api/tree.txt</code>), and one MCP tool
+  (<code>node_tree</code> at <code>/mcp</code>) gives a small model the whole picture in one call: counts, every
+  node's doing, its progress and <em>how old that progress is</em>, and its services. The page polls it every 4 s
+  and never keeps a copy.</p>
+  <p><b>Progress is a dated claim, never an inference.</b> If a node publishes <code>node.&lt;ref&gt;.progress</code>
+  (<code>{label, pct, detail, at}</code>) that wins and is drawn with a bar; otherwise the tree says what the node
+  itself says — the Scheduler's live job counts, the standby mode, the idle-service booking — and carries that
+  entry's own <code>at</code> as the age. An idle node therefore reads <em>"idle, waiting · would run PearlPow
+  mining · after 1800s idle"</em> rather than pretending a door being up is work.</p>
   <p><b>The tree is a view, not a copy.</b> Every read goes out to Services (<code>:8128</code>):
   <code>GET /api/services</code> gives the list, then one <code>GET /api/services/&lt;name&gt;</code> per row
   gives the task, the declared <code>variables.input</code> fields, the models and the advert. The rows are
@@ -89,6 +107,7 @@
     <thead><tr><th>needs</th><th>from</th><th>required</th></tr></thead>
     <tbody>
       <tr><td>the catalog — <code>GET /api/services</code>, then one <code>/api/services/&lt;name&gt;</code> per row</td><td>Services, <code>:8128</code></td><td>yes — without it the door still serves, but the tree says the catalog is not answering</td></tr>
+      <tr><td>the node tree — one <code>GET /api/state</code> listing per node, then named pulls</td><td>State, <code>:8127</code>, and each peer's own State through its <code>node.&lt;ref&gt;</code> link</td><td>no — an empty registry draws an empty tree that says so</td></tr>
       <tr><td>booking — <code>POST /api/jobs</code>, <code>GET /api/jobs</code>, <code>POST /api/jobs/&lt;id&gt;/cancel</code>, <code>GET /api/queue</code></td><td>Scheduler, <code>:8132</code></td><td>to book only — every relay answers <code>502 upstream_down</code> when it is gone</td></tr>
       <tr><td>the LAN view — <code>GET /api/lan.json</code>, called by the browser</td><td>Mirror, <code>:8137</code></td><td>no — the LAN section says it is not answering</td></tr>
       <tr><td><code>public/index.html</code> — the tree page itself, read per request</td><td>its own folder</td><td>yes — without it <code>GET /</code> is a 500 notice</td></tr>
@@ -100,6 +119,8 @@
     <thead><tr><th>gives</th><th>to</th><th>shape</th></tr></thead>
     <tbody>
       <tr><td><code>GET /</code></td><td>a browser</td><td><code>index.html</code> from disk, <code>no-store</code></td></tr>
+      <tr><td><code>GET /api/tree</code> · <code>GET /api/tree.txt</code></td><td>the page, a script, a model</td><td><code>{ok, at, self, counts, nodes[]}</code> — each node carries <code>up, verdict, reason, doing, progress, running, services, beat, misses</code>; the <code>.txt</code> face is the same tree as plain lines</td></tr>
+      <tr><td><code>POST /mcp</code></td><td>an agent</td><td>MCP: <code>initialize</code> · <code>tools/list</code> · <code>tools/call</code> with one tool, <code>node_tree {format:"text"|"json"}</code></td></tr>
       <tr><td><code>GET /api/menu</code></td><td>the page</td><td><code>{ok, error, services[], schedulerUrl}</code> — rows carry <code>name, label, emoji, task, what, karma, fields[], models[], ok</code></td></tr>
       <tr><td><code>GET /advert/&lt;name&gt;</code> · <code>GET /inputs/&lt;name&gt;</code></td><td>a browser or an iframe</td><td>HTML: the service's own page, proxied from Services and wrapped (<code>?embed=1</code> drops the chrome)</td></tr>
       <tr><td><code>POST /api/run</code></td><td>the inputs form</td><td>relayed to Scheduler <code>POST /api/jobs</code>; status and body passed through</td></tr>
@@ -127,6 +148,7 @@
   "kind": "door",
   "needs": [
     { "name": "catalog", "from": "Services :8128", "required": true },
+    { "name": "state", "from": "State :8127 (and each peer's, via its node.<ref> link)", "required": false },
     { "name": "booking", "from": "Scheduler :8132", "required": false },
     { "name": "lan.json", "from": "Mirror :8137", "required": false },
     { "name": "index.html", "from": "Menu/public/index.html", "required": true },
@@ -134,6 +156,9 @@
   ],
   "gives": [
     { "name": "/", "to": "a browser", "kind": "http" },
+    { "name": "/api/tree", "to": "the page, a script, a model", "kind": "http" },
+    { "name": "/api/tree.txt", "to": "the page, a script, a model", "kind": "text" },
+    { "name": "/mcp", "to": "an agent (node_tree)", "kind": "mcp" },
     { "name": "/api/menu", "to": "the page", "kind": "http" },
     { "name": "/advert/<name>", "to": "a browser", "kind": "http" },
     { "name": "/inputs/<name>", "to": "a browser", "kind": "http" },

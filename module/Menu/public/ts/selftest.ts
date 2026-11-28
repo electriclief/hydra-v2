@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { fetchRows, lookFor } from './catalog.js';
 import { renderAdvert, renderInputs, renderNotice } from './page.js';
 import { startApiServer } from './apiServer.js';
+import { runTests as nodeTreeTests } from './nodeTree.js';
 
 let pass = 0;
 let fail = 0;
@@ -95,6 +96,11 @@ function stubScheduler(): Promise<{ url: string; last: { body: Record<string, un
 }
 
 export async function runTests(): Promise<void> {
+  // the tree's own parse runs first: a broken parser must fail this gate, not a manual read
+  const nt = await nodeTreeTests();
+  pass += nt.passed;
+  fail += nt.failed;
+
   // ── the label that appends to the name ──
   ok('text-generation reads LLM', lookFor('text-generation').label === 'LLM');
   ok('image-to-video reads Video', lookFor('image-to-video').label === 'Video');
@@ -241,6 +247,81 @@ export async function runTests(): Promise<void> {
     ok('the dead catalog is reported in the data the page reads',
       deadCat.services.length === 0 && String(deadCat.error).includes('127.0.0.1:1'), String(deadCat.error).slice(0, 70));
     await noCatalog.stop();
+
+    // ── the node tree: State parsed, served as JSON, as lines, and over MCP ──
+    {
+      const now = Date.now();
+      const at = (s: number): string => new Date(now - s * 1000).toISOString();
+      const entries: Record<string, unknown> = {
+        'node.123.id': { ref: '123', name: 'this box' },
+        'node.123.cycle': { cycle: 99, at: now - 2000 },
+        'node.123.scheduler': { at: at(5), queued: 0, running: 0, done: 7, failed: 0 },
+        'node.123.standby': { at: at(5), mode: 'idle', standby: 'PearlPow mining', grace: 1800 },
+        'node.123.services': { services: {
+          'llama-chat': { name: 'llama-chat', ready: true, what: 'a chat', provider: 'llamacpp', modes: ['switchable'] },
+          'yue-music': { name: 'yue-music', ready: false, what: 'music', provider: 'yue', modes: [] },
+        } },
+        'pm.summary': { at: at(3), counts: { lives: 1, running: 1 }, lives: [{ id: 'a', name: 'state-8127', life: 'running', pid: 1, ageS: 30, chars: 5 }] },
+        'node.ghost': { kind: 'link', to: 'http://127.0.0.1:1' },
+        'node.123.observed.ghost': { verdict: 'gone', reason: 'no answer', at: now - 60000, seenAt: at(60) },
+      };
+      const stub = http.createServer((req, res) => {
+        const u = new URL(req.url ?? '/', 'http://stub');
+        res.setHeader('content-type', 'application/json');
+        if (u.pathname === '/api/state') {
+          res.end(JSON.stringify({ ok: true, entries: Object.keys(entries).map((path) => ({ path, updatedAt: at(5) })) }));
+          return;
+        }
+        if (u.pathname === '/api/state/pull') {
+          const name = u.searchParams.get('name') ?? '';
+          if (!(name in entries)) { res.statusCode = 404; res.end(JSON.stringify({ ok: false, error: { code: 'no_such_entry' } })); return; }
+          res.end(JSON.stringify({ ok: true, name, content: entries[name], full: true, marks: {} }));
+          return;
+        }
+        res.statusCode = 404; res.end('{}');
+      });
+      await new Promise<void>((ready) => stub.listen(0, '127.0.0.1', () => ready()));
+      const stubUrl = `http://127.0.0.1:${(stub.address() as { port: number }).port}`;
+      const treeDoor = await startApiServer({ port: 0, host: '127.0.0.1', servicesUrl: 'http://127.0.0.1:1', schedulerUrl: scheduler.url, stateUrl: stubUrl, cacheMs: 0, nodeTimeoutMs: 250 });
+
+      const treeJson = (await (await fetch(treeDoor.url + '/api/tree')).json()) as {
+        ok: boolean; self: string; counts: { nodes: number; up: number; running: number }; nodes: Array<{ ref: string; up: boolean; doing: { label: string }; services: { ready: number; installed: number } }>;
+      };
+      ok('GET /api/tree parses State into nodes', treeJson.ok === true && treeJson.self === '123' && treeJson.counts.nodes === 2, JSON.stringify(treeJson.counts));
+      ok('the self node is up with what it runs and its services',
+        treeJson.nodes[0].up === true && treeJson.nodes[0].doing.label.length > 0 && treeJson.nodes[0].services.installed === 2 && treeJson.nodes[0].services.ready === 1,
+        JSON.stringify(treeJson.nodes[0]).slice(0, 160));
+      ok('a peer whose registry is dead is DOWN, not hidden', treeJson.nodes.some((n) => n.ref === 'ghost' && n.up === false));
+
+      const treeTxt = await (await fetch(treeDoor.url + '/api/tree.txt')).text();
+      ok('the tree has a plain-text face for a small model', treeTxt.includes('HYDRA TREE') && treeTxt.includes('1/2 nodes up') && treeTxt.includes('llama-chat*'), treeTxt.split('\n')[0]);
+
+      const init = await fetch(treeDoor.url + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) });
+      const initBody = (await init.json()) as { result?: { serverInfo?: { name: string } } };
+      ok('MCP initialize answers on the menu door', initBody.result?.serverInfo?.name === 'menu');
+
+      const listed = await fetch(treeDoor.url + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) });
+      const listedBody = (await listed.json()) as { result?: { tools?: Array<{ name: string; inputSchema?: { type?: string } }> } };
+      ok('MCP advertises node_tree with a schema',
+        listedBody.result?.tools?.length === 1 && listedBody.result.tools[0].name === 'node_tree' && listedBody.result.tools[0].inputSchema?.type === 'object');
+
+      const called = await fetch(treeDoor.url + '/mcp', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'node_tree', arguments: { format: 'text' } } }),
+      });
+      const calledBody = (await called.json()) as { result?: { content?: Array<{ text?: string }>; isError?: boolean } };
+      ok('MCP tools/call returns the tree as text', calledBody.result?.isError === false && String(calledBody.result.content?.[0].text).includes('HYDRA TREE'));
+
+      const noTool = await fetch(treeDoor.url + '/mcp', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'nope', arguments: {} } }),
+      });
+      const noToolBody = (await noTool.json()) as { error?: { message?: string } };
+      ok('an unknown tool is refused with the one it serves', String(noToolBody.error?.message).includes('tools/list'));
+
+      await treeDoor.stop();
+      await new Promise<void>((done) => stub.close(() => done()));
+    }
   } finally {
     await menu.stop();
     await services.stop();

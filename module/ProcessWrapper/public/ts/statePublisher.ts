@@ -30,6 +30,8 @@ export interface StatePublisherOptions {
   keepProcesses?: number;
   /** Register timeout (default 1500 ms). */
   timeoutMs?: number;
+  /** How often every current entry is re-registered (default 20000 ms) — the heartbeat that keeps ages honest. */
+  heartbeatMs?: number;
   /** Where a failure is said out loud (default console.log). */
   log?: (line: string) => void;
 }
@@ -57,6 +59,8 @@ export interface StatePublisher {
   readonly enabled: boolean;
   root(facts: RootFacts): Promise<void>;
   commands(registry: RegistryState): Promise<void>;
+  /** The one-entry answer to "what is this node doing": counts + every life, small enough to pull once. */
+  summary(records: ProcessRecord[], startedAt: number): Promise<void>;
   process(record: ProcessRecord, baseUrl?: string): Promise<void>;
   dropProcess(id: string): Promise<void>;
   /** Drop this root's own entries: a clean stop leaves no ghost in State. */
@@ -198,6 +202,49 @@ export function buildProcessRegistration(record: ProcessRecord, baseUrl: string)
   };
 }
 
+export function buildSummaryRegistration(records: ProcessRecord[], startedAt: number, baseUrl: string): StateRegistration {
+  const live = records.filter((r) => r.life === 'running' || r.life === 'starting');
+  return {
+    name: 'pm.summary',
+    tier: 'app',
+    parent: 'pm.root',
+    content: {
+      at: new Date().toISOString(),
+      pid: process.pid,
+      startedAt: new Date(startedAt).toISOString(),
+      uptimeS: Math.round((Date.now() - startedAt) / 1000),
+      counts: {
+        lives: records.length,
+        running: live.length,
+        exited: records.filter((r) => r.life === 'exited').length,
+        failed: records.filter((r) => r.life === 'failed').length,
+        killed: records.filter((r) => r.life === 'killed').length,
+      },
+      // One row per life, small: a reader that wants the console pulls the streamUrl.
+      lives: records
+        .slice()
+        .sort((a, b) => b.spawnedAt - a.spawnedAt)
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          life: r.life,
+          pid: r.pid,
+          startedAt: new Date(r.spawnedAt).toISOString(),
+          ageS: Math.max(0, Math.round(((r.endedAt ?? Date.now()) - r.spawnedAt) / 1000)),
+          chars: r.chars.stdout + r.chars.stderr,
+          streamUrl: streamUrlFor(baseUrl, r.id),
+        })),
+    },
+    render: {
+      kind: 'table',
+      title: 'The table',
+      fields: ['name', 'life', 'pid', 'ageS', 'chars'],
+      note: 'what this root is running; one life per row, the console at streamUrl',
+    },
+    update: { every: '20s' },
+  };
+}
+
 /** Build the publisher. Every failure is logged and swallowed: State being down never blocks a launch. */
 export function createStatePublisher(options: StatePublisherOptions): StatePublisher {
   const base = String(options.stateUrl || '').replace(/\/+$/, '');
@@ -208,25 +255,26 @@ export function createStatePublisher(options: StatePublisherOptions): StatePubli
   const lastSent = new Map<string, string>();
   const warned = new Set<string>();
   const published = new Set<string>();
-  /** Registrations that failed (State not up yet) — retried until they land. */
+  /** What this root currently holds in State — re-registered on the heartbeat. */
+  const current = new Map<string, StateRegistration>();
+  /** Registrations that failed (State not up yet) — retried on the same tick. */
   const pending = new Map<string, StateRegistration>();
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const heartbeatMs = Math.max(2000, options.heartbeatMs ?? 20000);
+  let tickTimer: ReturnType<typeof setInterval> | null = null;
 
-  const scheduleRetry = (): void => {
-    if (retryTimer || !enabled) return;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      void (async () => {
-        for (const registration of Array.from(pending.values())) await post(registration, keyOf(registration));
-      })();
-    }, 5000);
-    // never keep a stopping process alive for a retry
-    (retryTimer as { unref?: () => void }).unref?.();
+  const tick = (): void => {
+    void (async () => {
+      // 1. anything that has not landed yet, retried
+      for (const registration of Array.from(pending.values())) await post(registration, keyOf(registration));
+      // 2. the heartbeat: everything that has landed, re-registered so `at` stays fresh and a State
+      //    that restarted (it boots blank) gets the root's whole branch back without a PM restart.
+      for (const registration of Array.from(current.values())) await post(registration, keyOf(registration), true);
+    })();
   };
 
-  const post = async (registration: StateRegistration, dedupeKey: string): Promise<void> => {
+  const post = async (registration: StateRegistration, dedupeKey: string, force = false): Promise<void> => {
     if (!enabled) return;
-    if (lastSent.get(registration.name) === dedupeKey) return;
+    if (!force && lastSent.get(registration.name) === dedupeKey) return;
     try {
       const res = await fetch(`${base}/api/state/register`, {
         method: 'POST',
@@ -237,12 +285,12 @@ export function createStatePublisher(options: StatePublisherOptions): StatePubli
       if (!res.ok) throw new Error(`register answered ${res.status}`);
       lastSent.set(registration.name, dedupeKey);
       published.add(registration.name);
+      current.set(registration.name, registration);
       warned.delete(registration.name);
       pending.delete(registration.name);
     } catch (err) {
       // State comes up after the root on this box: a failed publish is retried, not lost.
       pending.set(registration.name, registration);
-      scheduleRetry();
       if (!warned.has(registration.name)) {
         warned.add(registration.name);
         log(`[state] ${registration.name} not published yet: ${(err as Error).message}`);
@@ -272,13 +320,24 @@ export function createStatePublisher(options: StatePublisherOptions): StatePubli
     return JSON.stringify({ ...rest, tier: reg.tier, parent: reg.parent });
   };
 
+  if (enabled) {
+    tickTimer = setInterval(tick, heartbeatMs);
+    // a heartbeat must never be the reason a stopping process stays alive
+    (tickTimer as unknown as { unref?: () => void }).unref?.();
+  }
+
   return {
     enabled,
     async root(facts) {
-      await post(buildRootRegistration(facts, options.ref), keyOf(buildRootRegistration(facts, options.ref)));
+      const reg = buildRootRegistration(facts, options.ref);
+      await post(reg, keyOf(reg));
     },
     async commands(registry) {
       const reg = buildCommandsRegistration(registry);
+      await post(reg, keyOf(reg));
+    },
+    async summary(records, startedAt) {
+      const reg = buildSummaryRegistration(records, startedAt, options.baseUrl);
       await post(reg, keyOf(reg));
     },
     async process(record, baseUrl = options.baseUrl) {
@@ -294,12 +353,14 @@ export function createStatePublisher(options: StatePublisherOptions): StatePubli
       await drop(`pm.processes.${segment(id)}`);
     },
     async close() {
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
+      if (tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
       }
       pending.clear();
-      for (const name of Array.from(published)) await drop(name);
+      const names = new Set<string>([...published, ...current.keys()]);
+      current.clear();
+      for (const name of names) await drop(name);
     },
   };
 }
@@ -345,6 +406,10 @@ export async function runTests(): Promise<void> {
   };
   const procReg = buildProcessRegistration(rec, 'http://127.0.0.1:8125/');
   ok('a life is one entry under the root', procReg.name === 'pm.processes.state-8127-002-219a' && procReg.parent === 'pm.root');
+  const sum = buildSummaryRegistration([rec, { ...rec, id: 'b-2', name: 'b', life: 'exited', endedAt: Date.now() }], Date.now() - 60000, 'http://127.0.0.1:8125');
+  const sumCounts = (sum.content as { counts: Record<string, number> }).counts;
+  ok('the summary counts every life', sum.name === 'pm.summary' && sumCounts.lives === 2 && sumCounts.running === 1 && sumCounts.exited === 1, JSON.stringify(sumCounts));
+  ok('the summary carries one small row per life', Array.isArray(sum.content.lives) && sum.content.lives.length === 2 && sum.content.lives.every((l: { streamUrl?: string; ageS?: number }) => typeof l.streamUrl === 'string' && typeof l.ageS === 'number'));
   ok('a life names its stream absolutely', procReg.content.streamUrl === 'http://127.0.0.1:8125/api/processes/state-8127-002-219a/stream');
   ok('a life carries the console render map', procReg.render.kind === 'console' && procReg.render.stream === procReg.content.streamUrl);
 
