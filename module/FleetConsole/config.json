@@ -1,0 +1,68 @@
+{
+  "host": "127.0.0.1",
+  "port": 8162,
+  "stateIntervalMs": 5000,
+  "logRing": 4000,
+  "ssh": "C:/Windows/System32/OpenSSH/ssh.exe",
+  "key": "C:/Users/User/.ssh/id_ed25519_echidna",
+  "cwd": "C:/Users/User",
+  "lanState": "http://127.0.0.1:8148",
+  "targets": [
+    {
+      "ref": "ReX",
+      "ip": "192.168.1.120",
+      "user": "user",
+      "apiPort": 60160,
+      "bat": "C:\\ProgramData\\Hydra\\run-rex.bat",
+      "stateName": "lan.node.ReX.miner",
+      "enabled": true
+    },
+    {
+      "ref": "robert",
+      "ip": "192.168.1.104",
+      "user": "User",
+      "apiPort": 60130,
+      "bat": "C:\\ProgramData\\Hydra\\run-robert.bat",
+      "stateName": "lan.node.robert.miner",
+      "enabled": true
+    },
+    {
+      "ref": "miner1-pearl",
+      "ip": "192.168.1.124",
+      "user": "User",
+      "apiPort": 60232,
+      "bat": "C:\\ProgramData\\Hydra\\run-miner1-pearl.bat",
+      "stateName": "lan.node.miner1.miner.pearl",
+      "enabled": true
+    },
+    {
+      "ref": "miner1-quantus",
+      "ip": "192.168.1.124",
+      "user": "User",
+      "apiPort": 60233,
+      "bat": "C:\\ProgramData\\Hydra\\run-miner1-quantus.bat",
+      "stateName": "lan.node.miner1.miner.quantus",
+      "enabled": false
+    },
+    {
+      "ref": "1660",
+      "ip": "192.168.1.149",
+      "user": "user",
+      "apiPort": 60231,
+      "bat": "C:\\ProgramData\\Hydra\\run-1660.bat",
+      "stateUrl": "http://192.168.1.149:8127",
+      "stateName": "node.1660.miner",
+      "enabled": true
+    },
+    {
+      "ref": "xpsw",
+      "ip": "192.168.1.142",
+      "user": "user",
+      "apiPort": 60151,
+      "bat": "C:\\ProgramData\\Hydra\\run-xpsw.bat",
+      "stateUrl": "http://192.168.1.142:8127",
+      "stateName": "node.xpsw.miner",
+      "enabled": true
+    }
+  ]
+}

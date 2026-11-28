@@ -332,6 +332,7 @@ async function publishLanState(lan, minerFor = () => null) {
   };
   const rows = lan.nodes || [];
   const up = rows.filter((n) => n.verdict === 'alive').length;
+  const lanUrl = `http://${selfIp() || '192.168.1.123'}:8148`;
   const jobs = [
     put('lan.fleet', {
       at: lan.at, schemaVersion: lan.schemaVersion ?? null,
@@ -342,6 +343,9 @@ async function publishLanState(lan, minerFor = () => null) {
   ];
   for (const n of rows) {
     const md = n.minerProbe || n.standby?.minerDetail || null;
+    // the node's own SERVICE publishes what its miner measured. Used when no third witness speaks: the child's own
+    // report is the recursion working (node state -> lan state), not a claim about being idle.
+    const nm = n.miner || null;
     // MinerState is the third witness: it reads every miner's own API and republishes into this box's State as
     // node.<ref>.miner. It outranks a node's self-report, because a box can report "idle" while its card hashes
     // (gtx-1660 did exactly that for a day), and it is the only witness for boxes with no State door at all.
@@ -352,6 +356,12 @@ async function publishLanState(lan, minerFor = () => null) {
       uptime_s: ms.miner_uptime_s ?? null, avg_find_time_s: ms.avg_find_time_s ?? null,
       rate_known: ms.rate_known !== false, pool_connected: ms.pool_connected ?? null, pool: ms.pool ?? null,
       readable: ms.readable !== false, why: ms.why ?? null, source: 'minerstate',
+    } : nm ? {
+      algo: nm.algo ?? null, rate: nm.rate ?? null, unit: nm.unit ?? null,
+      accepted: nm.accepted ?? null, rejected: nm.rejected ?? null,
+      uptime_s: nm.uptime ?? null, avg_find_time_s: null,
+      rate_known: true, pool_connected: null, pool: nm.pool ?? null,
+      readable: true, why: null, source: 'node', at: nm.at ?? null,
     } : md ? {
       algo: md.algo ?? md.label ?? null,
       rate: md.rate ?? null, unit: md.unit ?? null,
@@ -361,6 +371,8 @@ async function publishLanState(lan, minerFor = () => null) {
     jobs.push(put(`lan.node.${n.ref}`, {
       at: lan.at, ref: n.ref, name: n.name, ip: n.ip, role: n.role, verdict: n.verdict,
       services: (n.services || []).length,
+      // where this node sits: the tier above it is this LAN state
+      parent: lanUrl,
       miner,
     }));
   }
@@ -375,11 +387,14 @@ async function publishLanState(lan, minerFor = () => null) {
       || (n.ip ? `http://${n.ip}:8127` : null),
     verdict: n.verdict,
     at: lan.at,
+    // the ladder said from the top: every child names the tier it hangs under
+    parent: lanUrl,
   }));
   // one entry a screen can read in a single call: every miner on the LAN, newest reading first, keyed by ref
   const byRef = {};
   for (const n of rows) {
     const md = n.minerProbe || n.standby?.minerDetail || null;
+    const nm = n.miner || null;
     const ms = minerFor(n.ref) || null;
     byRef[n.ref] = ms ? {
       algo: ms.algo ?? null, rate: ms.hashrate ?? null, unit: null,
@@ -387,6 +402,12 @@ async function publishLanState(lan, minerFor = () => null) {
       avg_find_time_s: ms.avg_find_time_s ?? null, uptime_s: ms.miner_uptime_s ?? null,
       rate_known: ms.rate_known !== false, pool_connected: ms.pool_connected ?? null,
       pool: ms.pool ?? null, readable: ms.readable !== false, why: ms.why ?? null, source: 'minerstate', at: lan.at,
+    } : nm ? {
+      algo: nm.algo ?? null, rate: nm.rate ?? null, unit: nm.unit ?? null,
+      accepted: nm.accepted ?? null, rejected: nm.rejected ?? null,
+      avg_find_time_s: null, uptime_s: nm.uptime ?? null,
+      rate_known: true, pool_connected: null,
+      pool: nm.pool ?? null, readable: true, why: null, source: 'node', at: lan.at,
     } : md ? {
       algo: md.algo ?? md.label ?? null, rate: md.rate ?? null, unit: md.unit ?? null,
       accepted: md.accepted ?? null, rejected: md.rejected ?? null,
@@ -396,7 +417,7 @@ async function publishLanState(lan, minerFor = () => null) {
   jobs.push(put('lan.miners', { at: lan.at, count: Object.keys(byRef).length, byRef, source: 'Mirror' }));
 
   jobs.push(put('scope.self', {
-    tier: 'lan', ref: 'lan-1', url: `http://${selfIp() || '192.168.1.123'}:8148`,
+    tier: 'lan', ref: 'lan-1', url: lanUrl,
     parent: null, at: lan.at, source: 'Mirror', note: 'one per LAN; the node tier is below it',
   }));
   jobs.push(put('scope.children', children));

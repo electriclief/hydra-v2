@@ -89,6 +89,10 @@ const DOOR_TABLE = [
   // MinerState is the mining nodes' adapter into State: a node that runs no Hydra modules still answers "how many
   // shares?" through node.<ref>.miner. Declared here so a relaunch brings it back instead of leaving State stale.
   { key: 'minerstate', dir: 'MinerState', port: 8145, script: 'server/main.js' },
+  // LiteGraph is the operator's view of this whole table: every door as a node, real callers as edges, live health.
+  // It is a READER - it starts nothing - but it is a process like any other, so it is declared here rather than
+  // opened by hand and forgotten.
+  { key: 'litegraph', dir: 'LiteGraph', port: 8150, script: 'server/main.js' },
 ];
 
 // ── THE WATCHDOGS ARE PROCESSES TOO ────────────────────────────────────────────

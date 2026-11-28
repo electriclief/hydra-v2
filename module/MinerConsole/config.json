@@ -1,0 +1,23 @@
+{
+  "host": "127.0.0.1",
+  "port": 8161,
+  "apiPort": 60131,
+  "stateIntervalMs": 5000,
+  "stateUrl": "http://127.0.0.1:8127",
+  "stateName": "node.123.miner",
+  "logRing": 3000,
+  "miner": {
+    "exe": "C:/Users/User/AppData/Roaming/unmineable-miner-mfi/unminer-files/SRBMiner-MULTI.exe",
+    "cwd": "C:/Users/User/AppData/Roaming/unmineable-miner-mfi/unminer-files",
+    "args": [
+      "--pool", "stratum+tcp://pearlpow.unmineable.com:3333",
+      "--wallet", "leafdriving2.unmineable_miner_RX6800",
+      "--disable-cpu",
+      "--algorithm-gpu", "pearl",
+      "--api-enable",
+      "--api-port", "60131",
+      "--gpu-sensors-disable",
+      "--extended-log"
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "miner-console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Run a miner directly, stream its console to the browser, publish a tiny state object with one step of undo.",
+  "dependencies": {
+    "node-pty": "^1.1.0"
+  }
+}

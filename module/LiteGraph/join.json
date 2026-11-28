@@ -1,0 +1,8 @@
+{
+  "name": "LiteGraph",
+  "kind": "door",
+  "port": 8150,
+  "start": "\"%LOCALAPPDATA%\\hermes\\node\\node.exe\" server/main.js --port 8150 --host 0.0.0.0",
+  "wiredAtBoot": true,
+  "what": "The shelf, drawn: every door as a node, every real caller as an edge read out of the source, state branches and services as separate layers. It only reads - the shapes come from Join, State, Mirror, ProcessWrapper and each module's own join.json. It also carries /visionmap, a deliberately blank sheet the operator fills one named piece at a time."
+}

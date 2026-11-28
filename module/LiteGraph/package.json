@@ -1,0 +1,15 @@
+{
+  "name": "litegraph-door",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "server/main.js",
+  "description": "LiteGraph - the shelf drawn as a live graph: doors as nodes, real callers as edges, state branches and services as their own layers.",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node server/main.js --port 8150 --host 0.0.0.0",
+    "selftest": "node server/selftest.mjs"
+  }
+}

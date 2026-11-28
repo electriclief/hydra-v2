@@ -29,6 +29,7 @@ export function emptyNode(ref) {
     health: {},
     observed: {},
     standby: null,
+    miner: null,
     unusual: null,
     personality: null,
     // the shared conversation (thread + monitor): carried, never computed, exactly like standby
@@ -74,6 +75,8 @@ export function assemble(entries = [], refHint = null) {
     else if (rest[0] === 'personality') node.personality = content;
     // the Echidna host publishes the one conversation; every other node reads THIS branch to show the same talk
     else if (rest[0] === 'echidna') node.conversation = content;
+    // the node's own service publishes what its miner measured (service-owned, not a collector's opinion)
+    else if (rest[0] === 'miner') node.miner = content;
     else node.unknown[path] = content;
   }
 

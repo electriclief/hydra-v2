@@ -1,0 +1,7 @@
+{
+  "name": "fleet-console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The same console wrapper around every remote miner: ssh pty in, console out, tiny state up."
+}

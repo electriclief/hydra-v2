@@ -185,6 +185,8 @@ function view(node, verdict, at, cycle, extra = {}) {
     // WHAT THE CARD IS DOING, as its owner reported it. `ageS` is the honesty: a report older than the owner's
     // own poll interval is stale, and a screen must be able to say so instead of showing old news as current.
     standby: standbyOf(node?.standby, at) || standbyFromMiner(extra.minerProbe, at),
+    // the node's own service report, carried verbatim: what its miner measured, with its own `at`
+    miner: node?.miner || null,
     // is this machine behaving like itself (a LEARNED band, not a constant), and what does it call its agent
     unusual: node?.unusual
       ? { unusual: node.unusual.unusual === true, learning: node.unusual.learning === true,
