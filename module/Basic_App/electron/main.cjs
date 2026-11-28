@@ -91,6 +91,9 @@ const DOOR_TABLE = [
   // 8147, not 8145: TTS raises its own model server on 8145, so two doors on that port meant MinerState lost the
   // bind at boot and the miner rows silently disappeared. Mirror already reads MinerState at 8147.
   { key: 'minerstate', dir: 'MinerState', port: 8147, script: 'server/main.js' },
+  // HermesService is the fleet's hermes installer/readout: installs or updates Hermes on a node over SSH,
+  // starts its task, and publishes whether the brain is a local llama.cpp or a cloud provider.
+  { key: 'hermes', dir: 'HermesService', port: 8151, script: 'server/main.js' },
   // LiteGraph is the operator's view of this whole table: every door as a node, real callers as edges, live health.
   // It is a READER - it starts nothing - but it is a process like any other, so it is declared here rather than
   // opened by hand and forgotten.

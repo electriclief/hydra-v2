@@ -25,7 +25,7 @@ OUT_MODULES = DOCS / "modules"
 DOORS = [
     "Menu", "Services", "Scheduler", "State", "Event_Handler", "ProcessWrapper",
     "Join", "TrainOfThought", "SessionDiary", "Core", "Mirror", "ResourceManager",
-    "LiteGraph", "MinerState",
+    "LiteGraph", "MinerState", "HermesService",
 ]
 SHELL = ["Basic_App", "Electron_Wrapper"]
 EXTRA_PAGES = [

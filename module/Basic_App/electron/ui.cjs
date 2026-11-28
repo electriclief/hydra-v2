@@ -35,6 +35,7 @@ const CATALOG = [
   { name: 'State Resolver', path: 'localhost:8136', group: 'development', help: 'StateResolver' },
   { name: 'Mirror', path: 'localhost:8137', group: 'development', help: 'Mirror' },
   { name: 'Miners', path: 'localhost:8147', group: 'development', help: 'MinerState' },
+  { name: 'Hermes', path: 'localhost:8151', group: 'development', help: 'HermesService' },
   { name: 'LiteGraph', path: 'localhost:8150', group: 'development', help: 'LiteGraph' },
 ];
 

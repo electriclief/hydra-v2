@@ -1,0 +1,15 @@
+{
+  "port": 8151,
+  "stateUrl": "http://127.0.0.1:8127",
+  "repo": "https://github.com/NousResearch/hermes-agent.git",
+  "installDir": "C:/AI/hermes/hermes-agent",
+  "taskName": "hermes-service",
+  "sshKey": "C:/Users/User/.ssh/id_ed25519_echidna",
+  "cacheMs": 20000,
+  "nodes": [
+    { "ref": "robert",  "host": "192.168.1.104", "user": "User", "note": "Acer Nitro N50-600, RX 590" },
+    { "ref": "1660",    "host": "192.168.1.149", "user": "user", "note": "GTX 1660 SUPER" },
+    { "ref": "gvtx980", "host": "192.168.1.134", "user": "User", "note": "GTX 980 Ti" },
+    { "ref": "jims",    "host": "192.168.1.116", "user": "user", "note": "jims laptop, GTX 1050 2 GB" }
+  ]
+}
