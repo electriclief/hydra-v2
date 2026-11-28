@@ -1,0 +1,451 @@
+{
+  "version": 1,
+  "at": "2026-11-28T02:10:54.585Z",
+  "nodes": [
+    {
+      "id": "gpu-rx-6800",
+      "title": "AMD Radeon RX 6800",
+      "kind": "gpu",
+      "note": "",
+      "color": "blue",
+      "spec": {
+        "vendor": "AMD",
+        "arch": "RDNA 2 · Navi 21 XL",
+        "process": "7 nm (TSMC N7)",
+        "vramGb": 16,
+        "memoryType": "GDDR6",
+        "busWidth": "256-bit",
+        "bandwidthGbs": 512,
+        "infinityCacheMb": 128,
+        "computeUnits": 60,
+        "streamProcessors": 3840,
+        "rayAccelerators": 60,
+        "gameClockMhz": 1815,
+        "boostClockMhz": 2105,
+        "fp32Tflops": 16.17,
+        "fp16Tflops": 32.33,
+        "vulkan": true,
+        "cuda": false,
+        "rocm": true,
+        "fp16": true,
+        "driver": "AMD Adrenalin (Windows); TdrDelay 60 s",
+        "pcie": "PCIe 4.0 x16",
+        "tdpW": 250,
+        "psuW": 650,
+        "powerConnectors": "2x 8-pin",
+        "notes": "16 GB is the only number a scheduler reads; the rest are labels."
+      },
+      "x": 0,
+      "y": 0,
+      "w": 280,
+      "h": 100
+    },
+    {
+      "id": "pc-123",
+      "title": "Rig 123 — this box",
+      "kind": "pc",
+      "note": "",
+      "color": "cyan",
+      "spec": {
+        "hostname": "DESKTOP-QUCA6R5",
+        "role": "rig controller · network agent",
+        "os": "Windows 11 Pro (22000)",
+        "ip": "192.168.1.123",
+        "cpu": "Intel Xeon E5-2650 v2 @ 2.60 GHz",
+        "cores": 8,
+        "threads": 16,
+        "baseClockGhz": 2.6,
+        "tdpW": 95,
+        "ramGb": 32,
+        "ramType": "DDR3-1333",
+        "ramSticks": "4 × 8 GB (2× Kingston 99U5471-040.A)",
+        "storageTb": 4.74,
+        "drive1": "C: 240 GB SSD · 37 GB free (system)",
+        "drive2": "D: 1 TB · 731 GB free",
+        "drive3": "E: 500 GB SALVAGE · 303 GB free",
+        "drive4": "F: 1 TB · 858 GB free",
+        "drive5": "G: 2 TB · 2.0 TB free",
+        "notes": "E5-2650 v2 (Ivy Bridge-EP, 8C/16T). 32 GB across 4 sticks. H: 33 MB VTOYEFI is the Ventoy boot stick, not a drive."
+      },
+      "x": 420,
+      "y": -60,
+      "w": 340,
+      "h": 210
+    },
+    {
+      "id": "process-manager",
+      "title": "Process Manager / Resource Manager",
+      "kind": "pm",
+      "note": "",
+      "color": "amber",
+      "spec": {
+        "purpose": "root process · loads MAIN at boot, LAZY on demand, tracks every entry",
+        "main": "",
+        "command": "",
+        "cwd": "",
+        "maxParallel": "",
+        "notes": "MAIN = modules loaded on boot; LAZY = modules loaded on demand. Every entry — a module or a raw process like srbminer — is tracked by this node.",
+        "lazy": "",
+        "policy": "owns gpu, ram and drives · verifies requirements, allocates, runs"
+      },
+      "x": 420,
+      "y": 260,
+      "w": 340,
+      "h": 206
+    },
+    {
+      "id": "state-root",
+      "title": "State",
+      "kind": "state",
+      "note": "",
+      "color": "green",
+      "spec": {
+        "parent": "lan-state",
+        "children": "",
+        "kv": "",
+        "notes": "the root state branch: fed by the root process, one parent, many children, key/value pairs"
+      },
+      "x": 963,
+      "y": 318,
+      "w": 360,
+      "h": 190
+    },
+    {
+      "id": "module-litegraph",
+      "title": "LiteGraph",
+      "kind": "module",
+      "note": "",
+      "color": "violet",
+      "spec": {
+        "base": "http://127.0.0.1:8150",
+        "protocol": "http",
+        "port": 8150,
+        "version": "0.1",
+        "endpoints": "/health\n/api/map\n/api/visionmap\n/visionmap\n/",
+        "notes": "the door this sheet lives on · it serves the api this page reads"
+      },
+      "x": 542,
+      "y": 537,
+      "w": 300,
+      "h": 110
+    },
+    {
+      "id": "launch",
+      "title": "LAUNCH",
+      "kind": "launch",
+      "note": "",
+      "color": "white",
+      "spec": {
+        "purpose": "starts the stack",
+        "script": "",
+        "args": "",
+        "cwd": "",
+        "notes": "one output: the boot list. It is wired to MAIN and to the local Phoenix cycle.",
+        "modules": "",
+        "instructions": ""
+      },
+      "x": -346,
+      "y": 224,
+      "w": 280,
+      "h": 110
+    },
+    {
+      "id": "phoenix-local",
+      "title": "LOCAL Phoenix Cycle",
+      "kind": "phoenix",
+      "note": "",
+      "color": "red",
+      "spec": {
+        "what": "local update cycle",
+        "version": "",
+        "cadence": "",
+        "notes": "takes the launcher list and the state branch; stays local to this node"
+      },
+      "x": 900,
+      "y": -320,
+      "w": 300,
+      "h": 100
+    },
+    {
+      "id": "local-scheduler",
+      "title": "Local Scheduler",
+      "kind": "scheduler",
+      "note": "",
+      "color": "blue",
+      "spec": {
+        "what": "decides what runs next",
+        "cadence": "",
+        "notes": "takes the local phoenix cycle and the resource manager"
+      },
+      "x": 1308,
+      "y": -73,
+      "w": 300,
+      "h": 110
+    },
+    {
+      "id": "event-handler",
+      "title": "Event Handler",
+      "kind": "events",
+      "note": "",
+      "color": "cyan",
+      "spec": {
+        "events": "",
+        "notes": "the bus: phoenix ticks it, it pokes the modules. one input, one fan of pokes."
+      },
+      "x": -1,
+      "y": 416,
+      "w": 300,
+      "h": 110
+    },
+    {
+      "id": "service-mine-pearl",
+      "title": "mine pearl",
+      "kind": "service",
+      "note": "",
+      "color": "green",
+      "spec": {
+        "provider": "srbminer",
+        "command": "srbminer.exe",
+        "stream": "",
+        "interval": "",
+        "fields": "shares_total\nshares_per_min\nhashrate\nalgo\nlast_ping",
+        "notes": "Started by the process manager. Stdout is captured and streamed over the api; every interval a tiny snapshot goes to state, which keeps the one before it. The stream is plain enough for an electron view."
+      },
+      "x": 1035,
+      "y": 698,
+      "w": 320,
+      "h": 170
+    },
+    {
+      "id": "lan-state",
+      "title": "LAN State",
+      "kind": "lan",
+      "note": "",
+      "color": "grey",
+      "spec": {
+        "children": "123 · this node\nRobert · mining",
+        "kv": "robert.process=srbminer\nrobert.stream=console over api",
+        "notes": "the parent of this node's state: the lan tree. The display looks here first, finds Robert, then reads his process wrapper.",
+        "level": "lan"
+      },
+      "x": 945,
+      "y": 60,
+      "w": 360,
+      "h": 190
+    },
+    {
+      "id": "display",
+      "title": "Electron Display",
+      "kind": "view",
+      "note": "",
+      "color": "blue",
+      "spec": {
+        "what": "console of a process, on any node",
+        "notes": "checks the lan state, finds the node, lists its active processes, subscribes to the wrapper stream over the api — and shows it here."
+      },
+      "x": 1300,
+      "y": 600,
+      "w": 320,
+      "h": 130
+    },
+    {
+      "id": "echidna-123",
+      "title": "Echidna",
+      "kind": "echidna",
+      "note": "",
+      "color": "violet",
+      "spec": {
+        "agent": "hermes · 123",
+        "sessions": 0,
+        "diaries": 0,
+        "level": "local",
+        "notes": "this machine's agent: its own session manager and diaries, local only."
+      },
+      "x": 400,
+      "y": -320,
+      "w": 300,
+      "h": 110
+    },
+    {
+      "id": "echidna-lan",
+      "title": "LAN Echidna",
+      "kind": "echidna",
+      "note": "",
+      "color": "violet",
+      "spec": {
+        "agent": "hermes · lan",
+        "sessions": 0,
+        "diaries": 0,
+        "level": "lan",
+        "notes": "the lan-level agent: session manager and diaries above the per-node ones."
+      },
+      "x": 400,
+      "y": -560,
+      "w": 300,
+      "h": 110
+    },
+    {
+      "id": "phoenix-lan",
+      "title": "LAN Phoenix Cycle",
+      "kind": "phoenix",
+      "note": "",
+      "color": "red",
+      "spec": {
+        "what": "parent clock · triggers and may override",
+        "cadence": "10 min",
+        "level": "lan",
+        "notes": "the parent cycle clock. It triggers the local cycle and may override it; the lower level syncs to this one. 10 minutes is the default."
+      },
+      "x": 900,
+      "y": -560,
+      "w": 300,
+      "h": 100
+    },
+    {
+      "id": "scheduler-lan",
+      "title": "LAN Scheduler",
+      "kind": "scheduler",
+      "note": "",
+      "color": "blue",
+      "spec": {
+        "what": "schedules across the lan",
+        "cadence": "",
+        "level": "lan",
+        "notes": "appears as soon as there is a lan: the local scheduler syncs to it the way the local cycle syncs to the parent clock."
+      },
+      "x": 1240,
+      "y": -560,
+      "w": 300,
+      "h": 110
+    }
+  ],
+  "edges": [
+    {
+      "from": "gpu-rx-6800",
+      "to": "pc-123",
+      "label": "",
+      "port": 0
+    },
+    {
+      "from": "process-manager",
+      "to": "state-root",
+      "label": "",
+      "port": 3,
+      "outPort": 0
+    },
+    {
+      "from": "module-litegraph",
+      "to": "state-root",
+      "label": "",
+      "port": 1
+    },
+    {
+      "from": "launch",
+      "to": "process-manager",
+      "label": "",
+      "port": 0,
+      "outPort": 1
+    },
+    {
+      "from": "launch",
+      "to": "phoenix-local",
+      "label": "",
+      "port": 0,
+      "outPort": 0
+    },
+    {
+      "from": "state-root",
+      "to": "phoenix-local",
+      "label": "",
+      "port": 1
+    },
+    {
+      "from": "phoenix-local",
+      "to": "local-scheduler",
+      "label": "",
+      "port": 0
+    },
+    {
+      "from": "phoenix-local",
+      "to": "event-handler",
+      "label": "",
+      "port": 0
+    },
+    {
+      "from": "event-handler",
+      "to": "module-litegraph",
+      "label": "",
+      "port": 0
+    },
+    {
+      "from": "pc-123",
+      "to": "process-manager",
+      "label": "",
+      "port": 2,
+      "outPort": 0
+    },
+    {
+      "from": "process-manager",
+      "to": "local-scheduler",
+      "label": "",
+      "port": 1,
+      "outPort": 1
+    },
+    {
+      "from": "process-manager",
+      "to": "service-mine-pearl",
+      "label": "",
+      "port": 0,
+      "outPort": 2
+    },
+    {
+      "from": "service-mine-pearl",
+      "to": "state-root",
+      "label": "",
+      "port": 2,
+      "outPort": 1
+    },
+    {
+      "from": "lan-state",
+      "to": "state-root",
+      "label": "",
+      "port": 0,
+      "outPort": 0
+    },
+    {
+      "from": "service-mine-pearl",
+      "to": "display",
+      "label": "",
+      "port": 0,
+      "outPort": 0
+    },
+    {
+      "from": "echidna-lan",
+      "to": "echidna-123",
+      "label": "",
+      "port": 0,
+      "outPort": 0
+    },
+    {
+      "from": "phoenix-lan",
+      "to": "phoenix-local",
+      "label": "",
+      "port": 2,
+      "outPort": 0
+    },
+    {
+      "from": "scheduler-lan",
+      "to": "local-scheduler",
+      "label": "",
+      "port": 2,
+      "outPort": 0
+    },
+    {
+      "from": "phoenix-lan",
+      "to": "scheduler-lan",
+      "label": "",
+      "port": 0,
+      "outPort": 0
+    }
+  ]
+}

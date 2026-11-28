@@ -1,3 +1,5 @@
 node_modules/
 data/*.json
 data/*.jsonl
+# the vision map is the operator's drawing of the overhaul, not runtime state: it is versioned on purpose
+!data/visionmap.json
