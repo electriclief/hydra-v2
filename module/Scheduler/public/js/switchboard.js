@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 async function withDeadline(work, timeoutMs) {
@@ -230,6 +231,17 @@ function createSwitchboard(options) {
     }, 8e3);
     return ok === true;
   });
+  const listener = options.listener ?? ((port) => {
+    try {
+      const out = execFileSync("C:/Windows/System32/netstat.exe", ["-ano"], { encoding: "utf8", timeout: 8e3 });
+      for (const line of String(out).split(/\r?\n/)) {
+        const m = line.trim().match(/^TCP\s+\S+:([0-9]+)\s+\S+\s+LISTENING\s+([0-9]+)$/i);
+        if (m && Number(m[1]) === port) return Number(m[2]);
+      }
+    } catch {
+    }
+    return null;
+  });
   const lastOutput = options.output ?? (async (id) => {
     const text = await withDeadline(async (signal) => {
       const r = await fetch(`${pwUrl}/api/processes/${encodeURIComponent(id)}/output?limit=40`, { signal });
@@ -351,6 +363,13 @@ function createSwitchboard(options) {
       log(`[switch] ${wanted} already serving on :${plan.port} \u2014 intent recorded, nothing restarted`);
       return active;
     }
+    const foreignHolder = listener(plan.port);
+    if (foreignHolder) {
+      const ours = (await processes()).find((p) => String(p?.name ?? "") === rowName && ["running", "starting"].includes(String(p?.life ?? "")));
+      if (!ours) {
+        return failure("PORT_IN_USE", `:${plan.port} is already held by pid ${foreignHolder}, and not by a row this loop started`, intent, wanted);
+      }
+    }
     writeLease(wanted, intent.by ?? "switchboard");
     active = {
       ...active,
@@ -377,6 +396,13 @@ function createSwitchboard(options) {
       source: "switchboard"
     });
     await stopSwitchRows(wanted);
+    for (let i = 0; i < 10 && listener(plan.port); i++) await sleep(1e3);
+    const stillHeld = listener(plan.port);
+    if (stillHeld) {
+      clearLease();
+      await dropAt(options.stateUrl, `node.${options.ref}.progress`);
+      return failure("PORT_IN_USE", `:${plan.port} is still held by pid ${stillHeld} after the previous row stopped`, intent, wanted);
+    }
     log(`[switch] ${wanted} <- ${plan.launch}`);
     const rec = await launchRow({
       name: rowName,

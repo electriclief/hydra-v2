@@ -24,6 +24,7 @@
  *         (`module/Menu/data/node.json` -> `switch`), never a file in the source tree.
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -131,6 +132,9 @@ export interface SwitchboardOptions {
   kill?: (id: string) => Promise<boolean>;
   /** injectable for the gate: the last line a dead row said (why it died, without a four-minute wait). */
   output?: (id: string) => Promise<string>;
+  /** injectable for the gate: who is LISTENING on a port (pid), or null. A foreign server on our port must be
+   *  refused, not mistaken for the service this loop just started. */
+  listener?: (port: number) => number | null;
   /** injectable for the gate: HTTP liveness. */
   healthy?: (url: string) => Promise<boolean>;
   /** injectable for the gate: the State three verbs (pull/register/drop). */
@@ -421,6 +425,21 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     return ok === true;
   });
 
+  // Who holds a port. netstat is the same instrument runner-local uses: a server that survived a wrapper restart
+  // is an orphan with no record, and only the port itself knows.
+  const listener = options.listener ?? ((port: number) => {
+    try {
+      const out = execFileSync('C:/Windows/System32/netstat.exe', ['-ano'], { encoding: 'utf8', timeout: 8000 });
+      for (const line of String(out).split(/\r?\n/)) {
+        const m = line.trim().match(/^TCP\s+\S+:([0-9]+)\s+\S+\s+LISTENING\s+([0-9]+)$/i);
+        if (m && Number(m[1]) === port) return Number(m[2]);
+      }
+    } catch {
+      /* netstat unavailable: an unknown port holder is not permission to launch onto it */
+    }
+    return null;
+  });
+
   // The last thing a dead row said. A launch that exits on a quoting error must name that error, not time out.
   const lastOutput = options.output ?? (async (id: string) => {
     const text = await withDeadline(async (signal) => {
@@ -564,6 +583,17 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       return active;
     }
 
+    // A listening port that is NOT our own row is somebody else's server: launching onto it would either fail
+    // (port in use) or worse, health-check THEIR server and call it ours. Refuse and name the pid.
+    const foreignHolder = listener(plan.port);
+    if (foreignHolder) {
+      const ours = (await processes()).find((p: any) => String(p?.name ?? '') === rowName
+        && ['running', 'starting'].includes(String(p?.life ?? '')));
+      if (!ours) {
+        return failure('PORT_IN_USE', `:${plan.port} is already held by pid ${foreignHolder}, and not by a row this loop started`, intent, wanted);
+      }
+    }
+
     // 4. THE LEASE FIRST. The guard stops the miner and will not start it again while this exists.
     writeLease(wanted, intent.by ?? 'switchboard');
     active = {
@@ -595,6 +625,14 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     //    `shell:true` hands the filled launch to the platform shell, which is what knows how to quote a path with
     //    spaces; `cmd /c "prog" args` strips the first and last quote and fails with "is not recognized".
     await stopSwitchRows(wanted);
+    // the port must actually be free: a stopped row's listener can outlive the record by a second or two
+    for (let i = 0; i < 10 && listener(plan.port); i++) await sleep(1000);
+    const stillHeld = listener(plan.port);
+    if (stillHeld) {
+      clearLease();
+      await dropAt(options.stateUrl, `node.${options.ref}.progress`);
+      return failure('PORT_IN_USE', `:${plan.port} is still held by pid ${stillHeld} after the previous row stopped`, intent, wanted);
+    }
     log(`[switch] ${wanted} <- ${plan.launch}`);
     const rec = await launchRow({
       name: rowName,

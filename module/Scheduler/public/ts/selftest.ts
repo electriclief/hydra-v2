@@ -386,6 +386,7 @@ export async function runTests(): Promise<void> {
     const launches: any[] = [];
     const killed: string[] = [];
     const clock = { now: new Date('2026-01-02T03:04:05.000Z') };
+    const holder = { value: null as number | null };
     const leasePath = path.join(lab, 'data', 'standby', 'standby.pin');
     const board = createSwitchboard({
       root: lab,
@@ -403,6 +404,7 @@ export async function runTests(): Promise<void> {
       },
       kill: async (id) => { killed.push(id); rows = rows.filter((r) => r.id !== id); return true; },
       healthy: async () => up,
+      listener: () => holder.value,
       pull: async (name) => (entries.has(name) ? { ok: true, content: entries.get(name) } : null),
       register: async (name, content) => { entries.set(name, content); return true; },
       drop: async (name) => entries.delete(name),
@@ -448,6 +450,16 @@ export async function runTests(): Promise<void> {
     ok('a service that never answers /health is failed and its lease released',
       board.status().state === 'failed' && board.status().error?.code === 'API_SILENT'
       && !fs.existsSync(leasePath),
+      JSON.stringify(board.status()));
+
+    holder.value = 4242;
+    rows = [];
+    entries.set('node.lab.intent', { service: 'llama-chat', at: '2026-01-02T03:04:15.000Z', by: 'mcp' });
+    clock.now = new Date('2026-01-02T03:04:16.000Z');
+    await board.tick();
+    ok('a port somebody else holds is refused BY NAME, not launched onto',
+      board.status().state === 'failed' && board.status().error?.code === 'PORT_IN_USE'
+      && launches.length === 2 && !fs.existsSync(leasePath),
       JSON.stringify(board.status()));
 
     fs.rmSync(lab, { recursive: true, force: true });
