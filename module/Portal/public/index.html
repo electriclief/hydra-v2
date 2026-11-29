@@ -216,7 +216,9 @@
     <span class="sk">Source</span><b id="srcProvider">…</b><span class="sep">·</span><span class="su" id="srcUrl">…</span><span class="sep">·</span><b id="srcModel">…</b><span class="caret">▾</span>
   </div>
   <div class="hermes-head">
-    <span class="who">this session</span>
+    <div class="seg2" id="road" title="which road the phone takes">
+      <button data-r="desk" class="sel">desk</button><button data-r="v1">v1</button>
+    </div>
     <span id="src">attaching…</span>
   </div>
   <div id="chat"></div>
@@ -261,7 +263,7 @@
   const $ = id => document.getElementById(id);
   const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
   const state = { instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local',
-                  voice: localStorage.getItem('portal.voice') || 'session' };
+                  route: localStorage.getItem('portal.route') || 'desk' };
 
   /* ---------------------------------------------------------------- render helpers */
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -549,8 +551,41 @@
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
 
+  /** The V1 road: a request to the gateway, answered in ~2s, no queue and no desk turn to wait behind. */
+  async function askGateway(q){
+    state.busy = true; sendBtn.disabled = true; setLed('busy');
+    boardReset();
+    const sType = boardRow('typed on the phone → gateway'); boardDone(sType, 'v1 road');
+    const sRun = boardRow('gateway · hermes-agent');
+    addTurn('you', q); text.value = '';
+    const bubble = addTurn('me','');
+    bubble.t.innerHTML = '<div class="wait">the gateway is answering (v1 road)…</div>';
+    try{
+      const r = await (await fetch('api/say/gateway', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({text:q})})).json();
+      if(!r.ok){
+        bubble.t.innerHTML = '<div class="err">' + esc(r.reason || 'failed') + (r.detail ? ' — ' + esc(String(r.detail).slice(0,200)) : '') + '</div>';
+        boardDone(sRun, r.reason || 'failed'); setLed('bad');
+      } else {
+        bubble.t.innerHTML = md(r.answer);
+        bubble.setMeta((r.ms/1000).toFixed(1) + 's · gateway' + (r.tokens ? ' · ' + r.tokens + ' tok' : ''));
+        boardDone(sRun, (r.ms/1000).toFixed(1) + 's');
+        const sCond = boardRow('condensing response + html display');
+        loadPages().finally(() => boardDone(sCond));
+        if($('tts').checked){ const sSp = boardRow('speech rendering'); speakAnswer(r.answer).finally(() => boardDone(sSp)); }
+      }
+    }catch(e){
+      bubble.t.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; setLed('bad');
+    }finally{
+      state.busy = false; sendBtn.disabled = false; scroll(); loadPages();
+      if(!failedLed()) setLed('on');
+    }
+  }
+  const failedLed = () => $('led').classList.contains('bad');
+
   async function ask(q){
     if(state.busy) return;
+    if(state.route === 'v1') return askGateway(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
     syncOn();
@@ -698,7 +733,7 @@
       const r = await fetch('health', {cache:'no-store'});
       const d = await r.json();
       const busy = d && ((d.desk && d.desk.busy) || d.turn === 'running');
-      if(!state.busy && busy) syncOn('the desk is mid-turn — this page holds until both screens match');
+      if(!state.busy && busy && state.route !== 'v1') syncOn('the desk is mid-turn — this page holds until both screens match');
       else if(!state.busy) syncOff();
     }catch{}
   }
@@ -736,6 +771,19 @@
     await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({follow:'newest-cli'})});
     sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
   };
+  for (const b of $('road').querySelectorAll('button')) {
+    b.classList.toggle('sel', b.dataset.r === state.route);
+    b.addEventListener('click', () => {
+      state.route = b.dataset.r;
+      localStorage.setItem('portal.route', state.route);
+      if(state.route === 'v1') syncOff();
+      for (const x of $('road').querySelectorAll('button')) x.classList.toggle('sel', x === b);
+      addNote('<div class="tool"><span class="g">◉</span> ' + (state.route === 'v1'
+        ? 'v1 road — the gateway answers; no queue, not this transcript'
+        : 'desk road — the turn lands in this session') + '</div>');
+    });
+  }
+
   $('micBtn').onclick = () => {
     state.mode = state.mode==='local' ? 'phone' : 'local';
     localStorage.setItem('portal.mic', state.mode);

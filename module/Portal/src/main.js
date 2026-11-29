@@ -733,6 +733,32 @@ async function switchSource(model) {
 const pruned = (s) => (s ? String(s).replace(/\s+/g, ' ').slice(0, 300) : undefined);
 
 /**
+ * The V1 road: the gateway's own OpenAI-compatible endpoint, model `hermes-agent`, exactly what hermes_say.ps1 did on
+ * node 100. No child process and no transcript to queue behind — a request is a request. 2.08s measured on this box,
+ * against 8–11s for a CLI child, and it does not touch the desk's turn at all (which is the point: it never waits).
+ */
+async function gatewaySay(text) {
+  const t0 = Date.now();
+  const key = apiKey();
+  if (!key) return { ok: false, reason: 'no_key', detail: `API_SERVER_KEY is not in ${ENV_FILE}` };
+  const r = await j(`${GATEWAY}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model: 'hermes-agent', stream: false, messages: [{ role: 'user', content: text }] }),
+  }, 300000);
+  const body = r.body || {};
+  const answer = body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
+  if (!r.ok || !answer) {
+    const why = (body && (body.error && (body.error.message || body.error) || body.why || body.detail)) || `gateway answered ${r.status}`;
+    return { ok: false, reason: r.status ? 'gateway_refused' : 'gateway_unreachable', status: r.status,
+      detail: String(why).slice(0, 240), ms: Date.now() - t0 };
+  }
+  setDisplay('Gateway', answer, 'gateway');
+  return { ok: true, answer: String(answer), ms: Date.now() - t0, tokens: (body.usage || {}).total_tokens || null,
+           messageId: body.id || null, road: 'gateway', model: body.model || 'hermes-agent' };
+}
+
+/**
  * The text the session actually receives. The operator wants to see the phone speaking *inside* the desk
  * transcript, in a block he can recognise on sight, and he wants the turn to arrive as an ordinary prompt —
  * so the block is the prompt's first line, not a wrapper the agent has to be told about.
@@ -1005,6 +1031,14 @@ const server = http.createServer(async (req, res) => {
         at: m.created_at || m.at || m.timestamp || null,
       })).filter((t) => t.text && (t.role === 'user' || t.role === 'assistant'));
       return send(res, 200, { ok: r.ok, sessionId: inst.sessionId, short: inst.short, turns });
+    }
+
+    if (req.method === 'POST' && p === '/api/say/gateway') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      const out = await gatewaySay(text);
+      return send(res, out.ok ? 200 : 502, out);
     }
 
     if (req.method === 'POST' && p === '/api/say') {
