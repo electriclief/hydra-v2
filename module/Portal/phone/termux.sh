@@ -59,6 +59,38 @@ done
 RUN
 chmod +x "$HOME/portal/run-relay.sh"
 
+# ── relayup: the one word to type when the phone has been asleep ─────────────────────────────────────────────────────
+# Opening Termux already runs the keepalive in .bashrc, but the operator asked for a word he can type — and a button for
+# the home screen — so recovery is never a memory test.
+cat > "$PREFIX/bin/relayup" <<'UP'
+#!/data/data/com.termux/files/usr/bin/sh
+# Bring the mic relay (and sshd) up now. Safe to run any time: it never starts a second copy.
+termux-wake-lock >/dev/null 2>&1 || true
+pgrep -f sshd >/dev/null 2>&1 || sshd
+if pgrep -f run-relay.sh >/dev/null 2>&1; then
+  echo "supervisor already running"
+else
+  nohup "$HOME/portal/run-relay.sh" >/dev/null 2>&1 &
+  echo "supervisor started"
+fi
+i=0
+while [ $i -lt 8 ]; do
+  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:8765/?ping=1" 2>/dev/null; then
+    echo "relay up  →  open http://127.0.0.1:8765 on this phone"
+    exit 0
+  fi
+  i=$((i+1)); sleep 1
+done
+echo "relay did not answer after 8 s — see ~/portal/relay.log"
+exit 1
+UP
+chmod +x "$PREFIX/bin/relayup"
+
+# A one-tap button: Termux:Widget turns any script in ~/.shortcuts into a home-screen widget.
+mkdir -p "$HOME/.shortcuts"
+cp "$PREFIX/bin/relayup" "$HOME/.shortcuts/relayup"
+chmod +x "$HOME/.shortcuts/relayup"
+
 if pgrep -f "run-relay.sh" >/dev/null 2>&1; then
   echo "  supervisor already running"
 else
@@ -105,3 +137,7 @@ echo "so the page records audio and 123 transcribes it. The LAN address keeps wo
 echo
 echo "If Termux:Boot is not installed yet: install it from F-Droid and open it once — otherwise sshd and the relay live"
 echo "only as long as Termux does. The wake-lock notification is what keeps Android from freezing them."
+echo
+echo "When the phone has slept: open Termux and type   relayup   — or tap the Termux:Widget button (install Termux:Widget"
+echo "from F-Droid, then add its 1x1 widget; it runs ~/.shortcuts/relayup). The relay is supervised either way: it comes"
+echo "back on its own if it dies, and relayup never starts a second copy."
