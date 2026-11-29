@@ -59,6 +59,24 @@
   .page-body .line .k{color:var(--accent);font:600 10.5px/1.6 var(--mono);flex:0 0 auto}
   .page-body .line .v{min-width:0;word-break:break-word}
   .page-body .empty{color:var(--dim);font-style:italic}
+  /* the board: every stage of a run, with a timer that keeps moving while you watch */
+  #board{display:none;flex:0 1 auto;max-height:34vh;overflow:auto;border:1px solid var(--line);
+    border-radius:8px;background:#0c0e12;padding:2px 8px 6px}
+  #board.live{display:block}
+  #board .bh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+    font:600 9.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);
+    padding:6px 2px 5px;position:sticky;top:0;background:#0c0e12}
+  #board .bh b{color:var(--accent);letter-spacing:.14em}
+  #board .st{display:flex;align-items:baseline;gap:7px;padding:3px 2px;border-top:1px solid #171a20;
+    font:12px/1.35 var(--mono)}
+  #board .st i{color:var(--ok);font-style:normal;width:10px;flex:0 0 10px}
+  #board .st.live i{color:var(--accent);animation:pulse 1s infinite}
+  #board .st b{color:var(--ink);font-weight:500}
+  #board .st .tt{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;flex:0 0 auto}
+  #board .st.live .tt{color:var(--accent)}
+  #board .st .nt{color:var(--dim);font-size:10.5px;flex:1 1 100%;padding-left:17px}
+  @keyframes pulse{50%{opacity:.25}}
+  .who{color:var(--dim);font:600 9.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase}
   .display p{font-size:14.5px;line-height:1.5;margin:0 0 9px}
   .display p:last-child{margin-bottom:0}
   .linkchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
@@ -169,6 +187,8 @@
   <button id="chip" title="which instance"><b id="chipId">…</b></button>
 </header>
 
+<section id="board"></section>
+
 <section id="output">
   <div class="page-head"><h2 id="pageTitle">reading…</h2><span class="n" id="pageN">1/1</span></div>
   <div class="page-body" id="pageBody"><div class="empty">composing the page…</div></div>
@@ -179,9 +199,7 @@
     <span class="sk">Source</span><b id="srcProvider">…</b><span class="sep">·</span><span class="su" id="srcUrl">…</span><span class="sep">·</span><b id="srcModel">…</b><span class="caret">▾</span>
   </div>
   <div class="hermes-head">
-    <div class="seg2" id="voice" title="who answers — the session itself, or Echidna">
-      <button data-v="session" class="sel">session</button><button data-v="echidna">echidna</button>
-    </div>
+    <span class="who">this session</span>
     <span id="src">attaching…</span>
   </div>
   <div id="chat"></div>
@@ -425,32 +443,56 @@
 
   /* --------------------------------------------------------------- the turn */
 
-  /** Echidna answers on her own door: one turn of her own, in her own words. Slower (~20 s), much shorter. */
-  async function askEchidna(q){
-    state.busy = true; sendBtn.disabled = true; setLed('busy');
-    addTurn('you', q);
-    text.value = '';
-    const bubble = addTurn('me', '');
-    bubble.t.innerHTML = '<div class="wait">Echidna is reading the board…</div>';
-    const t0 = Date.now();
-    try{
-      const r = await (await fetch('api/say/echidna', {method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({text:q})})).json();
-      if(!r.ok){
-        bubble.t.innerHTML = '<div class="err">' + esc(r.reason || 'failed') + (r.detail ? ' — ' + esc(String(r.detail).slice(0,180)) : '') + '</div>';
-      } else {
-        bubble.t.innerHTML = md(r.answer);
-        bubble.setMeta(((r.ms||Date.now()-t0)/1000).toFixed(1) + 's · echidna');
-        speakAnswer(r.answer);
-      }
-    }catch(e){
-      bubble.t.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; setLed('bad');
-    }finally{
-      state.busy = false; sendBtn.disabled = false; scroll(); loadPages(); setLed('on');
-    }
+  /**
+   * The board: what the top of the screen is doing, stage by stage, with a timer that advances while you
+   * watch. A stage that is running says so; a stage that finished keeps its duration. Nothing here is a
+   * spinner — the numbers are the point.
+   */
+  const board = { rows: [], run: 0, timer: null, draw: boardDraw };
+  function boardReset(){
+    board.rows = []; board.run = Date.now(); board.draw();
+    if(!board.timer) board.timer = setInterval(board.draw, 200);
+  }
+  function boardRow(label){
+    const r = { label, label0: label, t0: performance.now(), t1: null, note: '' };
+    board.rows.push(r); board.draw(); return r;
+  }
+  function boardDone(r, note){ if(!r) return; r.t1 = performance.now(); if(note) r.note = note; board.draw(); }
+  function boardNote(r, note){ if(!r) return; r.note = note; board.draw(); }
+  function boardDraw(){
+    const el = $('board'); if(!el) return;
+    if(!board.rows.length){ el.innerHTML = ''; el.classList.remove('live'); return; }
+    el.classList.add('live');
+    const total = ((Date.now() - board.run) / 1000).toFixed(1);
+    el.innerHTML = '<div class="bh"><b>portal run</b><span>' + board.rows.length + ' stages · ' + total + 's</span></div>'
+      + board.rows.map(r => {
+          const end = r.t1 == null ? performance.now() : r.t1;
+          const secs = ((end - r.t0) / 1000).toFixed(1);
+          const live = r.t1 == null;
+          return '<div class="st' + (live ? ' live' : '') + '"><i>' + (live ? '●' : '✓') + '</i><b>' + esc(r.label0) + '</b>'
+            + '<span class="tt">' + secs + 's</span>' + (r.note ? '<span class="nt">' + esc(r.note) + '</span>' : '') + '</div>';
+        }).join('');
   }
 
-  /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. */
+  const NL = String.fromCharCode(10);
+
+  function frames(buf, onFrame){
+    let i;
+    while((i=buf.indexOf(NL+NL))>-1){
+      const block=buf.slice(0,i); buf=buf.slice(i+2);
+      if(!block.trim()||block.startsWith(':')) continue;
+      let ev='message'; const data=[];
+      for(const line of block.split(NL)){
+        if(line.startsWith('event:')) ev=line.slice(6).trim();
+        else if(line.startsWith('data:')) data.push(line.slice(5).replace(/^ /,''));
+      }
+      let o={}; try{ o=JSON.parse(data.join(NL)||'{}'); }catch{}
+      onFrame(ev,o);
+    }
+    return buf;
+  }
+
+  /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. Returns when done speaking. */
   async function speakAnswer(final){
     if(!$('tts').checked || !final) return;
     const speech = String(final).replace(/[#*`|>]/g,' ').slice(0,1200);
@@ -472,33 +514,19 @@
     const u = new SpeechSynthesisUtterance(speech); u.rate = 1.02;
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
-  function frames(buf, onFrame){
-    let i;
-    while((i=buf.indexOf('\n\n'))>-1){
-      const block=buf.slice(0,i); buf=buf.slice(i+2);
-      if(!block.trim()||block.startsWith(':')) continue;
-      let ev='message'; const data=[];
-      for(const line of block.split('\n')){
-        if(line.startsWith('event:')) ev=line.slice(6).trim();
-        else if(line.startsWith('data:')) data.push(line.slice(5).replace(/^ /,''));
-      }
-      let o={}; try{ o=JSON.parse(data.join('\n')||'{}'); }catch{}
-      onFrame(ev,o);
-    }
-    return buf;
-  }
 
   async function ask(q){
     if(state.busy) return;
-    if(state.voice === 'echidna') return askEchidna(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
+    boardReset();
+    const sType = boardRow('typed on the phone → session'); boardDone(sType);
+    boardNote(sType, 'COMMUNICATION PORTAL HAS TYPED');
+    const sThink = boardRow('desk thinking');
     addTurn('you', q);
     text.value = '';
     const bubble = addTurn('me','');
     bubble.t.innerHTML = '<div class="wait">a CLI turn on the desk session — starting…</div>';
     let draft='', t0=Date.now(), toolEl=null, failed=false;
-
-    const speak = (final) => { speakAnswer(final); };
 
     try{
       const res = await fetch('api/say/stream', {method:'POST', headers:{'content-type':'application/json'},
@@ -522,6 +550,7 @@
           }
           else if(ev==='fail'){
             failed = true;
+            boardDone(sThink, (d.reason||'failed'));
             const e=document.createElement('div'); e.className='err';
             e.textContent = 'could not answer · ' + (d.reason||'failed') + (d.detail ? ' — ' + String(d.detail).slice(0,220) : '');
             bubble.t.innerHTML=''; bubble.t.appendChild(e);
@@ -532,7 +561,13 @@
               bubble.setMeta((((d.ms||Date.now()-t0)/1000).toFixed(1)) + 's'
                 + (d.usage && d.usage.output_tokens ? ' · ' + d.usage.output_tokens + ' tok' : '')
                 + ' · ' + esc(String(d.sessionId||'').slice(0,14)) + '…');
-              speak(final);
+              boardDone(sThink, ((d.ms||Date.now()-t0)/1000).toFixed(1) + 's on the desk');
+              const sCond = boardRow('condensing response + html display');
+              loadPages().finally(() => boardDone(sCond));
+              if($('tts').checked){
+                const sSp = boardRow('speech rendering');
+                speakAnswer(final).finally(() => boardDone(sSp));
+              }
             } else if(!failed){
               const e=document.createElement('div'); e.className='err'; e.textContent='the instance answered with nothing.';
               bubble.t.innerHTML=''; bubble.t.appendChild(e);
@@ -654,19 +689,6 @@
     await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({follow:'newest-cli'})});
     sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
   };
-  /* who answers: the session itself, or Echidna (her own door, her own words) */
-  for (const b of $('voice').querySelectorAll('button')) {
-    b.classList.toggle('sel', b.dataset.v === state.voice);
-    b.addEventListener('click', () => {
-      state.voice = b.dataset.v;
-      localStorage.setItem('portal.voice', state.voice);
-      for (const x of $('voice').querySelectorAll('button')) x.classList.toggle('sel', x === b);
-      addNote('<div class="tool"><span class="g">◉</span> ' + (state.voice === 'echidna'
-        ? 'answering as Echidna — the summary, in her words'
-        : 'answering as the session itself') + '</div>');
-    });
-  }
-
   $('micBtn').onclick = () => {
     state.mode = state.mode==='local' ? 'phone' : 'local';
     localStorage.setItem('portal.mic', state.mode);

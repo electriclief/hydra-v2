@@ -51,7 +51,6 @@ const RESOLVER = String(process.env.PORTAL_RESOLVER || 'http://127.0.0.1:8136').
 const STATE = String(process.env.PORTAL_STATE || 'http://127.0.0.1:8127').replace(/\/$/, '');
 const MIRROR = String(process.env.PORTAL_MIRROR || 'http://127.0.0.1:8137').replace(/\/$/, '');
 const TOT = String(process.env.PORTAL_TOT || 'http://127.0.0.1:8135').replace(/\/$/, '');
-const ECHIDNA = String(process.env.PORTAL_ECHIDNA || 'http://127.0.0.1:8138').replace(/\/$/, '');
 const TTS_PORT = Number(process.env.PORTAL_TTS_PORT || 8144);
 const HERMES_BIN = process.env.PORTAL_HERMES || path.join(HERMES_HOME, 'hermes-agent/.hermes/bin/hermes.exe');
 const WHISPER_BIN = process.env.PORTAL_WHISPER || 'C:/AI/speech/stage/whisper/Release/whisper-cli.exe';
@@ -239,6 +238,14 @@ function runTurn(sessionId, text, onDelta) {
       return resolve({ ok: false, reason: 'spawn_failed', detail: e.message, ms: Date.now() - t0 });
     }
     activeTurn = { sessionId, startedAt: t0, child };
+    /* A turn on this session can only run when the desk is between turns: it queues behind whatever the desk is
+       doing. Say so while it waits instead of leaving a still screen — and do not queue forever. */
+    const capMs = Number(process.env.PORTAL_TURN_MS || 300000);
+    const cap = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      resolve({ ok: false, reason: 'desk_busy', ms: Date.now() - t0, text: '',
+        detail: `the desk did not free up within ${Math.round(capMs / 1000)}s — close the desk's current turn, or ask again` });
+    }, capMs);
     let out = '';
     let errOut = '';
     let result = null;
@@ -269,6 +276,7 @@ function runTurn(sessionId, text, onDelta) {
     child.on('error', (e) => { errOut += '\n' + e.message; });
     child.on('close', async (code) => {
       clearTimeout(killer);
+      clearTimeout(cap);
       activeTurn = null;
       await fsp.unlink(qfile).catch(() => {});
       const ms = Date.now() - t0;
@@ -369,7 +377,7 @@ async function streamSay(res, text) {
   const frame = (ev, data) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch {} };
   const hb = setInterval(() => { try { res.write(': keepalive\n\n'); } catch {} }, 10000);
   const done = (payload) => {
-    clearInterval(hb);
+    clearInterval(hb); clearInterval(noteTimer);
     frame('done', { ...payload, ms: Date.now() - t0 });
     try { res.end(); } catch {}
   };
@@ -380,6 +388,13 @@ async function streamSay(res, text) {
     return done({ text: '', status: 'failed' });
   }
   frame('meta', { phase: 'spawned', note: 'a CLI turn on the desk session; the process start is the slow part' });
+
+  /* The desk answers one turn at a time. While it is busy this turn waits, and a still screen would read as a hang,
+     so say what is happening, every dozen seconds, in the same channel a note uses. */
+  noteTimer = setInterval(() => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    frame('note', { text: `waiting on the desk — it is mid-turn (${s}s); this message is queued behind it` });
+  }, 12000);
 
   let r;
   try {
@@ -708,67 +723,15 @@ async function switchSource(model) {
 
 const pruned = (s) => (s ? String(s).replace(/\s+/g, ' ').slice(0, 300) : undefined);
 
-/* --------------------------------------------------------------- echidna */
-
-const ECHIDNA_CANDIDATES = [
-  process.env.PORTAL_ECHIDNA,
-  'http://127.0.0.1:8138',
-  'http://192.168.1.123:8138',
-].filter(Boolean).map((s) => String(s).replace(/\/$/, ''));
-
-/** Which Echidna door answers? Loopback first (the door runs on this box), the LAN address as the fallback. */
-async function echidnaDoor() {
-  for (const base of ECHIDNA_CANDIDATES) {
-    const h = await j(`${base}/health`, {}, 3000);
-    if (h.ok && h.body && String(h.body.door || '') === 'echidna') {
-      return { base, busy: !!h.body.busy, session: h.body.session || null };
-    }
-  }
-  return null;
-}
-
 /**
- * The other voice on this page. The raw session answers as the agent; Echidna answers as the woman who keeps it simple —
- * her own door (:8138) already runs the agent bound to her, with the monitor board in front of her, so the portal asks
- * her rather than impersonating her. `POST /api/say` answers `{ok, turns[]}`: the last turn with role "echidna" is the
- * reply, and her transcript keeps it.
- *
- * Failures are reported with what actually happened — the address that answered /health, whether she said she was busy,
- * and the transport error — because "unreachable" with no cause is a dead end for whoever is holding the phone.
+ * The text the session actually receives. The operator wants to see the phone speaking *inside* the desk
+ * transcript, in a block he can recognise on sight, and he wants the turn to arrive as an ordinary prompt —
+ * so the block is the prompt's first line, not a wrapper the agent has to be told about.
  */
-async function askEchidna(text) {
-  const t0 = Date.now();
-  const door = await echidnaDoor();
-  if (!door) {
-    return { ok: false, reason: 'echidna_unreachable', ms: Date.now() - t0,
-      detail: `no Echidna door answered /health at ${ECHIDNA_CANDIDATES.join(' or ')}` };
-  }
-  let r = await j(`${door.base}/api/say`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text }),
-  }, 300000);
-  if (r.status === 0) {   // one retry on a transport failure, then report the real cause
-    await sleep(1500);
-    r = await j(`${door.base}/api/say`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
-    }, 300000);
-  }
-  const turns = (r.ok && r.body && Array.isArray(r.body.turns)) ? r.body.turns : [];
-  const mine = turns.filter((t) => (t.role || '') === 'echidna').pop();
-  if (r.status === 0) {
-    const why = (r.body && (r.body.detail || r.body.why)) || 'transport failure';
-    return { ok: false, reason: 'echidna_unreachable', ms: Date.now() - t0,
-      detail: `${door.base} answered /health but not the turn: ${why}${door.busy ? ' (she reported busy)' : ''}` };
-  }
-  if (!r.ok || !mine || !mine.text) {
-    const body = r.body && typeof r.body === 'object' ? (r.body.error || r.body.why || r.body.detail) : String(r.body || '').slice(0, 160);
-    return { ok: false, reason: door.busy ? 'echidna_busy' : 'echidna_refused', ms: Date.now() - t0, status: r.status,
-      detail: `${door.base} answered ${r.status}${body ? ': ' + body : ''}${door.busy ? ' (she is mid-turn)' : ''}` };
-  }
-  return { ok: true, answer: String(mine.text), ms: Date.now() - t0, at: mine.at || null, turns: turns.length, door: door.base };
+function portalPrompt(text) {
+  return `COMMUNICATION PORTAL HAS TYPED: ${text}\n\n`
+       + `(this turn came from the phone page on :${PORT}, not from the desk keyboard. Answer fully here — `
+       + `the transcript is the record — and the portal will carry a short summary of it back to the phone.)`;
 }
 
 /* --------------------------------------------------------------- tts */
@@ -899,7 +862,6 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/health') {
       const inst = await resolveInstance();
       const g = await j(`${GATEWAY}/health`, {}, 4000);
-      const ech = await echidnaDoor();
       return send(res, 200, {
         ok: true,
         door: 'portal',
@@ -907,7 +869,6 @@ const server = http.createServer(async (req, res) => {
         transport: 'cli-resume',
         instance: { sessionId: inst.sessionId, short: inst.short, source: inst.source, from: inst.from, follow: inst.follow },
         gateway: { ok: g.ok, detail: g.ok ? `${GATEWAY} (${g.body.version || 'hermes'})` : `${GATEWAY} — ${g.body.detail || g.status}` },
-        echidna: ech ? { ok: true, door: ech.base, busy: ech.busy } : { ok: false, tried: ECHIDNA_CANDIDATES },
         cli: { bin: HERMES_BIN, exists: fs.existsSync(HERMES_BIN) },
         stt: { ok: sttAvailable(), engine: 'whisper.cpp', model: path.basename(WHISPER_MODEL), bin: WHISPER_BIN },
         turn: activeTurn ? 'running' : 'idle',
@@ -934,12 +895,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && p === '/api/say/echidna') {
-      const body = await readJson(req);
-      const text = String(body.text || '').trim();
-      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
-      const out = await askEchidna(text);
-      if (out.ok) setDisplay('Echidna', out.answer, 'echidna');
-      return send(res, out.ok ? 200 : 502, out);
+      return send(res, 410, { ok: false, reason: 'gone',
+        detail: 'the operator killed this route: the portal talks to this session, not to Echidna\'s door' });
     }
 
     if (req.method === 'GET' && p === '/api/tts') {
@@ -1019,7 +976,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
-      const out = await say(text);
+      const out = await say(portalPrompt(text));
       return send(res, out.ok ? 200 : 502, out);
     }
 
@@ -1027,7 +984,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
-      return streamSay(res, text);
+      return streamSay(res, portalPrompt(text));
     }
 
     if (req.method === 'POST' && p === '/api/tell') {

@@ -98,7 +98,7 @@
         <tr><td><code>GET /api/sessions</code></td><td>the pickable list, newest first</td></tr>
         <tr><td><code>GET /api/conversation?limit=N</code></td><td><code>{turns:[{role,text,at}]}</code> from the pinned session</td></tr>
         <tr><td><code>POST /api/say</code></td><td><code>{text}</code> → <code>{ok,answer,status,usage,ms,sessionId,told?}</code></td></tr>
-        <tr><td><code>POST /api/say/echidna</code></td><td><code>{text}</code> → <code>{ok,answer,ms}</code> — her own door (:8138 <code>/api/say</code>), the woman keeping it simple, not an impersonation</td></tr>
+        <tr><td><code>POST /api/say/echidna</code></td><td>410 gone — the operator killed this route; the portal talks to this session, never to a second agent</td></tr>
         <tr><td><code>GET /api/tts</code></td><td>which node answered the TTS door, and every candidate it tried with the reason</td></tr>
         <tr><td><code>POST /api/tts</code></td><td><code>{text}</code> → audio/wav from a LAN node's own TTS door (<code>x-portal-tts</code>: which node spoke); 503 <code>no_tts_door</code> when none answers</td></tr>
         <tr><td><code>POST /api/say/stream</code></td><td>SSE: <code>turn</code>, <code>delta</code>, <code>tool</code>, <code>note</code>, <code>done</code>, <code>fail</code></td></tr>
