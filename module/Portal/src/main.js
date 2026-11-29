@@ -1687,11 +1687,14 @@ const server = http.createServer(async (req, res) => {
       if (!text) return send(res, 400, { ok: false, error: 'nothing to type' });
       if (!fs.existsSync(DESKKEYS)) return send(res, 503, { ok: false, error: 'deskkeys.exe is not built' });
       const inst = await resolveInstance(true);
-      if (deskBusy(inst.sessionId).busy) return send(res, 409, { ok: false, busy: true, error: 'the desk is mid-turn' });
-      const r = await typeIntoDesk(text);
+      const ip0 = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+      if (deskBusy(inst.sessionId).busy) { log('desk', ip0, 'refused: desk mid-turn'); return send(res, 409, { ok: false, busy: true, error: 'the desk is mid-turn' }); }
+      /* Nothing is inferred, summarised or answered here. The line is typed, marked, and left for the desk. */
+      const line = '[From Portal] ' + text;
+      const r = await typeIntoDesk(line);
       const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
       log('desk', ip, r.code === 0 ? 'typed' : ('refused code ' + r.code), JSON.stringify(r.out.slice(0, 90)));
-      return send(res, r.code === 0 ? 200 : 503, { ok: r.code === 0, code: r.code, out: r.out, text });
+      return send(res, r.code === 0 ? 200 : 503, { ok: r.code === 0, code: r.code, out: r.out, text, line });
     }
 
     /* Is the desk road available, and is the desk free right now? */
