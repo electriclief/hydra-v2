@@ -1460,6 +1460,7 @@ const server = http.createServer(async (req, res) => {
         build: BUILD,
         voice: TTS_VOICE,
         desk: deskBusy(inst.sessionId),
+        deskkeys: fs.existsSync(DESKKEYS),
         key: apiKey() ? 'present' : 'missing',
         at: new Date().toISOString(),
       });
