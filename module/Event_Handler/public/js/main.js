@@ -71,6 +71,18 @@ async function startWrapper(options = {}) {
   handler.register("version.pull", () => callJoin("/api/version/pull"), {
     description: "Fast-forward this node to origin/main and publish node.<ref>.version; refuses on a dirty tree or a conflict."
   });
+  // ── upkeep failures, on the palette ─────────────────────────────────────────────────────────────────────────────────
+  // The Phoenix Cycle already puts a card on Echidna's board for every failed entry, and asks her for one turn when the
+  // entry declares a repair. This event is not a second delivery path — it is the RECORD: anything watching the palette
+  // (a person, an agent over MCP, another node) can see that upkeep failed without reading the controller's files, and
+  // the log says when. It deliberately does not duplicate the card.
+  handler.register("phoenix.entry.failed", (payload) => {
+    const p = payload || {};
+    return { ok: true, noted: true, id: p.id ?? null, owner: p.owner ?? null,
+             outcome: p.outcome ?? null, fixable: Boolean(p.fix) };
+  }, {
+    description: "A Phoenix Cycle entry failed. Payload {id, owner, outcome, detail, fix}. Recorded here; the board card and any agent turn are raised by the controller."
+  });
   const api = await startApiServer({
     handler,
     port: full.port,
