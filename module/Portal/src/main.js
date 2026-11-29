@@ -1430,6 +1430,176 @@ async function followDeskTurns() {
   } finally { watching = false; }
 }
 
+/* ---------------------------------------------------------------- the session cycle
+ * The policy lives in Phoenix Cycle entries; the measurements and the hands live here, because this door already reads
+ * the conversation store read-only and already knows how to type into the desk.
+ *
+ *   status   how full the conversation is, and how many times it has been compressed
+ *   debt     over the line and the desk is free → type the wrap-up line, carrier return included
+ *   advance  sort → seed → launch, each step idempotent and receipted in the Store (:8160)
+ *
+ * Nothing here launches an agent unless `--cycle-auto` is passed: an unattended oneshot that writes diaries and
+ * memories is a decision for the operator, not a side effect of a beat.
+ */
+const CONTEXT_MAX = Number(argOf('context-max', process.env.PORTAL_CONTEXT_MAX || 120000)) || 120000;
+const CYCLE_AUTO = process.argv.includes('--cycle-auto');
+const STORE_URL = String(argOf('store', process.env.PORTAL_STORE || 'http://127.0.0.1:8160')).replace(/\/$/, '');
+const CYCLE_LINE = '[Phoenix Cycle] Alert: Context Full — Wrap it up and prepare a handoff for a clean context session';
+
+async function storePut(coll, key, doc) {
+  try {
+    const r = await fetch(`${STORE_URL}/v1/${encodeURIComponent(coll)}/${encodeURIComponent(key)}`, {
+      method: 'PUT', headers: { 'content-type': 'application/json', 'x-store-by': 'portal' },
+      body: JSON.stringify(doc), signal: AbortSignal.timeout(5000)
+    });
+    return r.ok ? await r.json() : { ok: false, status: r.status };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+
+async function storeGet(coll, key) {
+  try {
+    const r = await fetch(`${STORE_URL}/v1/${encodeURIComponent(coll)}/${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(5000) });
+    if (r.status === 404) return null;
+    const j = await r.json();
+    return j && j.doc ? j.doc : null;
+  } catch { return null; }
+}
+
+/** How full is this conversation, and how often has it already been compressed? */
+function pressure(sessionId) {
+  if (!sessionId) return { ok: false, why: 'no session' };
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(process.env.LOCALAPPDATA || 'C:/Users/User/AppData/Local', 'hermes', 'state.db'), { readOnly: true });
+    const compressions = Number(db.prepare("select count(*) c from messages where session_id = ? and _compressed_summary = 1").get(sessionId).c) || 0;
+    const activeChars = Number(db.prepare("select sum(length(coalesce(content,''))) c from messages where session_id = ? and active = 1").get(sessionId).c) || 0;
+    const turns = Number(db.prepare("select count(*) c from messages where session_id = ? and active = 1 and role in ('user','assistant')").get(sessionId).c) || 0;
+    db.close();
+    const tokens = Math.round(activeChars / 4);
+    return { ok: true, session: sessionId.slice(6, 16), compressions, activeChars, turns, tokens,
+             contextMax: CONTEXT_MAX, pct: Math.round((tokens / CONTEXT_MAX) * 1000) / 1000 };
+  } catch (e) { return { ok: false, why: String(e.message || e) }; }
+}
+
+async function cycleStatus() {
+  const inst = await resolveInstance(true);
+  const pr = pressure(inst.sessionId);
+  const short = inst.short;
+  const [debt, sort, seeded, launched] = await Promise.all([
+    storeGet('cycle.' + short, 'debt'), storeGet('cycle.' + short, 'sorted'),
+    storeGet('cycle.' + short, 'seeded'), storeGet('cycle.' + short, 'launched')
+  ]);
+  const busy = deskBusy(inst.sessionId).busy;
+  const over = pr.ok && pr.compressions >= 2 && pr.pct >= 0.75;
+  return { ok: true, door: 'portal-cycle', auto: CYCLE_AUTO, busy, over, pressure: pr,
+           steps: { debt: debt || null, sorted: sort || null, seeded: seeded || null, launched: launched || null },
+           next: !over ? (pr.ok ? 'under the line' : 'no measurements')
+                 : busy ? 'over the line, desk busy — will not inject mid-turn'
+                 : !debt ? 'raise the handoff'
+                 : !sort ? 'sort (diary + memories)'
+                 : !seeded ? 'seed' : !launched ? 'launch' : 'done' };
+}
+
+async function cycleDebt(force) {
+  const inst = await resolveInstance(true);
+  const pr = pressure(inst.sessionId);
+  const short = inst.short;
+  if (!pr.ok) return { ok: false, why: pr.why };
+  if (deskBusy(inst.sessionId).busy) return { ok: false, skipped: 'desk mid-turn — never inject into a running turn', pressure: pr };
+  if (!force && !(pr.compressions >= 2 && pr.pct >= 0.75)) {
+    return { ok: true, raised: false, why: `under the line (compressions ${pr.compressions}/2, context ${Math.round(pr.pct * 100)}%)`, pressure: pr };
+  }
+  const typed = await typeIntoDesk(CYCLE_LINE);
+  if (typed.code !== 0) return { ok: false, raised: false, error: typed.out || ('injector exit ' + typed.code), pressure: pr };
+  const doc = { at: new Date().toISOString(), line: CYCLE_LINE, pressure: pr, injected: typed.out };
+  await storePut('cycle.' + short, 'debt', doc);
+  log('cycle debt raised', short, `compressions ${pr.compressions}`, `context ${Math.round(pr.pct * 100)}%`);
+  return { ok: true, raised: true, line: CYCLE_LINE, pressure: pr, stored: 'cycle.' + short + '/debt' };
+}
+
+/** One step per call, in order, each answering "not mine yet" until the step before it has landed. */
+async function cycleAdvance(force) {
+  const st = await cycleStatus();
+  const short = st.pressure && st.pressure.ok ? st.pressure.session : null;
+  if (!short) return { ok: false, why: 'no session' };
+  const steps = st.steps;
+  if (!steps.debt) return { ok: true, step: 'waiting', why: 'no handoff owed' };
+  if (!CYCLE_AUTO && !force) return { ok: true, step: 'dry', would: st.next, note: 'pass ?force=1 or start the door with --cycle-auto to act' };
+
+  if (!steps.sorted) {
+    /* The sort: one capped oneshot that reads the ended talk, writes the diary and puts facts in the Store. */
+    const prompt = [
+      'Phoenix Cycle: the conversation that just ended is being sorted. Do exactly this, then stop.',
+      `1. Write the session diary: POST http://127.0.0.1:8134/api/diary/${short} {"force":true}.`,
+      '2. Read the last 40 turns of that session from the conversation store and extract at most 8 durable facts about',
+      '   the people involved and the work — one fact per memory_put call to http://127.0.0.1:8160/v1/user.<name>/fact.<hash>',
+      '   with {"text","kind","at","source"} where kind is preference, family, project or decision.',
+      '3. Write one handoff document to http://127.0.0.1:8160/v1/session.' + short + '/handoff with',
+      '   {"summary","open","next"}.',
+      'Change nothing else. No code, no commits, no doors. Finish with one line: sorted.'
+    ].join('\n');
+    const launched = await launchAgent(prompt, `cycle-sort-${short}`);
+    if (!launched.ok) return { ok: false, step: 'sort', error: launched.error };
+    await storePut('cycle.' + short, 'sorted', { at: new Date().toISOString(), pid: launched.pid, row: launched.row, prompt });
+    return { ok: true, step: 'sort', launched: launched.row };
+  }
+
+  if (!steps.seeded) {
+    const brief = await buildSeedBrief();
+    await storePut('cycle.' + short, 'seeded', { at: new Date().toISOString(), brief });
+    return { ok: true, step: 'seed', brief };
+  }
+
+  if (!steps.launched) {
+    const prompt = steps.seeded.brief + '\n\nYou are the new session. Read the handoff at ' +
+      `http://127.0.0.1:8160/v1/session.${short}/handoff, then pick up the work it names.`;
+    const launched = await launchAgent(prompt, `cycle-live-${short}`);
+    if (!launched.ok) return { ok: false, step: 'launch', error: launched.error };
+    await storePut('cycle.' + short, 'launched', { at: new Date().toISOString(), pid: launched.pid, row: launched.row });
+    return { ok: true, step: 'launch', launched: launched.row };
+  }
+
+  return { ok: true, step: 'done', note: 'the cycle for this conversation is complete' };
+}
+
+/** A small brief: counts, per-node verdicts, upkeep drift. Deliberately under a few hundred tokens. */
+async function buildSeedBrief() {
+  const bits = [];
+  try {
+    const st = await (await fetch(`${STATE}/api/state/pull?name=node.123.billboard`, { signal: AbortSignal.timeout(2500) })).json();
+    if (st && st.content) bits.push('State: ' + JSON.stringify(st.content).slice(0, 220));
+  } catch {}
+  try {
+    const lan = await (await fetch('http://127.0.0.1:8137/api/lan.json', { signal: AbortSignal.timeout(4000) })).json();
+    const c = lan.counts || {};
+    const verdicts = (lan.nodes || []).filter((n) => n.verdict && n.verdict !== 'alive')
+      .map((n) => `${n.ref}:${n.verdict}`).slice(0, 6).join(' ');
+    bits.push(`LAN: ${c.alive}/${c.nodes} up, ${c.services ?? '?'} services. Not alive — ${verdicts || 'none'}.`);
+  } catch { bits.push('LAN: mirror not answering.'); }
+  try {
+    const cy = await (await fetch('http://127.0.0.1:8161/entries', { signal: AbortSignal.timeout(3000) })).json();
+    const drift = (cy.rows || []).filter((r) => r.drift && r.drift !== 'in sync').map((r) => r.id);
+    bits.push(`Upkeep: ${cy.count ?? '?'} entries${drift.length ? ', drifting: ' + drift.slice(0, 4).join(', ') : ', all in sync'}.`);
+  } catch { bits.push('Upkeep: the phoenix cycle is not answering.'); }
+  return '[Phoenix Cycle] Clean context. Hydra basics:\n' + bits.join('\n');
+}
+
+/** Launches are ProcessWrapper rows — visible in the app with a close button, never a bare detached child. */
+async function launchAgent(prompt, name) {
+  try {
+    const r = await fetch('http://127.0.0.1:8125/api/processes', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, tag: 'phoenix-cycle', command: HERMES_BIN, args: ['chat', '-q', prompt, '--oneshot', '-Q'], cwd: path.join(__dirname, '..') }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const j = await r.json().catch(() => ({}));
+    const p = j.process || j;
+    if (!r.ok) return { ok: false, error: j.error || ('spawn http ' + r.status) };
+    log('cycle launched', name, p.id || '');
+    return { ok: true, pid: p.pid, row: p.id };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+
 /* -------------------------------------------------------------------- router */
 
 const server = http.createServer(async (req, res) => {
@@ -1687,6 +1857,22 @@ const server = http.createServer(async (req, res) => {
       return res.end(src);
     }
 
+    /* The session cycle, as the Phoenix Cycle entries drive it. */
+    if (req.method === 'GET' && p === '/api/cycle/status') return send(res, 200, await cycleStatus());
+    /* GET is the shape a Phoenix Cycle entry can ask for: action.http is a URL, method defaults GET, and an entry
+       cannot send a body. Both refuse to act unless the door was started with --cycle-auto (or ?force=1 is asked for
+       by hand), so a beat can measure without ever spending an agent turn. */
+    if ((req.method === 'POST' || req.method === 'GET') && p === '/api/cycle/debt') {
+      const body = req.method === 'POST' ? await readJson(req) : null;
+      const force = Boolean((body && body.force) || u.searchParams.get('force') === '1');
+      return send(res, 200, await cycleDebt(force));
+    }
+    if ((req.method === 'POST' || req.method === 'GET') && p === '/api/cycle/advance') {
+      const body = req.method === 'POST' ? await readJson(req) : null;
+      const force = Boolean((body && body.force) || u.searchParams.get('force') === '1');
+      return send(res, 200, await cycleAdvance(force));
+    }
+
     /* The one road that reaches THIS conversation: type it into the desk terminal, carriage return included. */
     if (req.method === 'POST' && p === '/api/desk') {
       const body = await readJson(req);
@@ -1710,7 +1896,9 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, built: fs.existsSync(DESKKEYS), busy: deskBusy(inst.sessionId).busy, session: inst.short || null });
     }
 
-    /* What the voice did on the device that asked. A page that says nothing and a page that is broken look identical
+    
+
+/* What the voice did on the device that asked. A page that says nothing and a page that is broken look identical
      * from here until this exists. */
     if (req.method === 'POST' && p === '/api/voice') {
       const body = await readJson(req);

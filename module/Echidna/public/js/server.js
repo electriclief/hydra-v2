@@ -257,6 +257,7 @@ function createServer(options) {
       if (p === "/api/billboard" && method === "GET") {
         const tot = (process.env.ECHIDNA_TOT ?? "http://127.0.0.1:8135").replace(/\/$/, "");
         const phoenix = (process.env.ECHIDNA_PHOENIX ?? "http://127.0.0.1:8146").replace(/\/$/, "");
+        const cycle = (process.env.ECHIDNA_CYCLE ?? "http://127.0.0.1:8161").replace(/\/$/, "");
         const j = async (url2) => {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 2e3);
@@ -269,10 +270,11 @@ function createServer(options) {
             return { ok: false, error: error.message };
           }
         };
-        const [brief, health, entries] = await Promise.all([
+        const [brief, health, desired, entries] = await Promise.all([
           j(`${tot}/api/brief`),
           j(`${phoenix}/health`),
-          j(`${phoenix}/api/entries`)
+          j(`${cycle}/health`),
+          j(`${cycle}/entries`)
         ]);
         const pages = [];
         const bullets = Array.isArray(brief?.bullets) ? brief.bullets : [];
@@ -284,8 +286,8 @@ function createServer(options) {
           title: brief?.ok ? "where the work stands" : "the train of thought is not answering",
           lines: [
             brief?.ok ? `${bullets.length} open intentions \xB7 ${active.length} active \xB7 ${blocked.length} blocked` : `checked ${tot} \xB7 ${brief?.error ?? "no answer"}`,
-            health?.ok ? `upkeep: ${health.entries} registered \xB7 next cycle in ${Math.round((health.nextBeatInMs ?? 0) / 6e4)} min` : `phoenix is not answering at ${phoenix}`,
-            ...(entries?.rows ?? []).slice(0, 2).map((r) => `${r.id} \u2014 last ${r.last?.outcome ?? "never run"}`)
+            desired?.ok ? `upkeep: ${desired.desired} entries \xB7 ${(entries?.rows ?? []).filter((r) => r.drift && r.drift !== "in sync").length} drifting \xB7 ${health?.beats ?? "?"} beats` : `the phoenix cycle is not answering at ${cycle}`,
+            ...(entries?.rows ?? []).slice(0, 2).map((r) => `${r.id} \u2014 ${r.drift ?? "engine only"} \xB7 last ${r.last?.outcome ?? "never run"}`)
           ],
           buttons: []
         });

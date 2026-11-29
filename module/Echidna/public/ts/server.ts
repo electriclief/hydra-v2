@@ -359,6 +359,9 @@ export function createServer(options: ServerOptions): http.Server {
       if (p === '/api/billboard' && method === 'GET') {
         const tot = (process.env.ECHIDNA_TOT ?? 'http://127.0.0.1:8135').replace(/\/$/, '');
         const phoenix = (process.env.ECHIDNA_PHOENIX ?? 'http://127.0.0.1:8146').replace(/\/$/, '');
+        /* The CONTROLLER is what a person should see: entries as desired, and whether the engine has drifted. The engine
+           itself is only asked for its beat count. */
+        const cycle = (process.env.ECHIDNA_CYCLE ?? 'http://127.0.0.1:8161').replace(/\/$/, '');
         const j = async (url: string): Promise<any> => {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 2000);
@@ -371,10 +374,11 @@ export function createServer(options: ServerOptions): http.Server {
             return { ok: false, error: (error as Error).message };
           }
         };
-        const [brief, health, entries] = await Promise.all([
+        const [brief, health, desired, entries] = await Promise.all([
           j(`${tot}/api/brief`),
           j(`${phoenix}/health`),
-          j(`${phoenix}/api/entries`),
+          j(`${cycle}/health`),
+          j(`${cycle}/entries`),
         ]);
         const pages: unknown[] = [];
         const bullets: Array<{ ref: string; state: string; title: string }> = Array.isArray(brief?.bullets) ? brief.bullets : [];
@@ -387,8 +391,10 @@ export function createServer(options: ServerOptions): http.Server {
           title: brief?.ok ? 'where the work stands' : 'the train of thought is not answering',
           lines: [
             brief?.ok ? `${bullets.length} open intentions · ${active.length} active · ${blocked.length} blocked` : `checked ${tot} · ${brief?.error ?? 'no answer'}`,
-            health?.ok ? `upkeep: ${health.entries} registered · next cycle in ${Math.round((health.nextBeatInMs ?? 0) / 60000)} min` : `phoenix is not answering at ${phoenix}`,
-            ...(entries?.rows ?? []).slice(0, 2).map((r: any) => `${r.id} — last ${r.last?.outcome ?? 'never run'}`),
+            desired?.ok
+              ? `upkeep: ${desired.desired} entries · ${(entries?.rows ?? []).filter((r: any) => r.drift && r.drift !== 'in sync').length} drifting · ${health?.beats ?? '?'} beats`
+              : `the phoenix cycle is not answering at ${cycle}`,
+            ...(entries?.rows ?? []).slice(0, 2).map((r: any) => `${r.id} — ${r.drift ?? 'engine only'} · last ${r.last?.outcome ?? 'never run'}`),
           ],
           buttons: [],
         });

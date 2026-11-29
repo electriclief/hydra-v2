@@ -1,5 +1,48 @@
 {
   "version": 1,
-  "rev": 4,
-  "entries": {}
+  "rev": 6,
+  "entries": {
+    "session.debt": {
+      "id": "session.debt",
+      "owner": "operator",
+      "kind": "code",
+      "title": "session context debt",
+      "trigger": {
+        "every": "10m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8888/api/cycle/debt",
+        "timeoutMs": 8000
+      },
+      "lease_s": 30,
+      "fix": {
+        "http": "http://127.0.0.1:8888/api/cycle/status"
+      },
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-11-29T13:25:45.874Z",
+      "by": "operator"
+    },
+    "session.advance": {
+      "id": "session.advance",
+      "owner": "operator",
+      "kind": "code",
+      "title": "session handoff steps",
+      "trigger": {
+        "every": "10m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8888/api/cycle/advance",
+        "timeoutMs": 10000
+      },
+      "lease_s": 40,
+      "fix": {
+        "http": "http://127.0.0.1:8888/api/cycle/status"
+      },
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-11-29T13:25:45.887Z",
+      "by": "operator"
+    }
+  }
 }

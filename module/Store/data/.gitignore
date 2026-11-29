@@ -1,0 +1,4 @@
+# the store is a live database, not source
+store.db
+store.db-wal
+store.db-shm
