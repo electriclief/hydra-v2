@@ -279,6 +279,9 @@
   const $ = id => document.getElementById(id);
   const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
   const trusted = (() => { try { return window.isSecureContext || /^(localhost|127\.0\.0\.1)$/.test(location.hostname); } catch(e){ return false; } })();
+  /* The same page on the same phone, reached through the Termux relay: localhost is an origin Chrome trusts, so the
+     microphone exists there and nowhere else on this LAN. Keeping the path means a name stays a name. */
+  const relayHref = (() => { try { return 'http://127.0.0.1:8765' + location.pathname + location.search; } catch(e){ return 'http://127.0.0.1:8765/'; } })();
   const state = { lastAsk: '', instance:null, busy:false, pages:[], page:0,
     mode: trusted ? 'local' : (localStorage.getItem('portal.mic') || 'local'),
                   persona: (localStorage.getItem('portal.persona') || (localStorage.getItem('portal.route') === 'v1' ? 'agent' : 'echidna')) };
@@ -959,12 +962,16 @@
 
   async function startLocal(){
     if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      voiceLog('mic: no mediaDevices (insecure origin)');
-      addNote('<div class="err">no microphone on this page: Chrome only gives a page the mic on a secure origin (https, or localhost). '
-        + 'This one is plain http on the LAN, so the API is not there at all.</div>'
-        + '<div class="tool"><span class="g">·</span> fix without any TLS: chrome://flags/#unsafely-treat-insecure-origin-as-secure → add '
-        + 'http://192.168.1.123:8888 → Relaunch. Or tap the keyboard’s own mic and let Android do the dictating — '
-        + 'it types into this box and the page never needs the API.</div>');
+      voiceLog('mic: no mediaDevices on ' + location.host + ' (insecure origin)');
+      addNote('<div class="err">no microphone on this page: Chrome gives a page the mic only on a secure origin, and '
+        + esc(location.host) + ' is plain http.</div>'
+        + '<div class="tool"><span class="g">→</span> <a class="relay" href="' + esc(relayHref) + '">Open the same page at '
+        + '127.0.0.1:8765</a> — that is the relay on this phone, a localhost origin, so the mic works there and the answer '
+        + 'still comes from this box.</div>'
+        + '<div class="tool"><span class="g">·</span> if the relay is not answering, open Termux once and run: '
+        + '<code>curl -s http://192.168.1.123:8888/termux.sh | sh</code></div>'
+        + '<div class="tool"><span class="g">·</span> or tap the keyboard’s own mic and let Android dictate — that types into '
+        + 'this box and the page never needs the API.</div>');
       return;
     }
     let stream;
@@ -1010,6 +1017,9 @@
   }
 
   function startPhone(){
+    if(!trusted){ voiceLog('mic: recogniser skipped (insecure origin)');
+      addNote('<div class="tool"><span class="g">·</span> the handset recogniser also needs a secure origin, so it cannot work on '
+        + esc(location.host) + ' — <a class="relay" href="' + esc(relayHref) + '">use 127.0.0.1:8765</a>.</div>'); return; }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if(!SR){ addNote('<div class="err">no recogniser in this browser — switch the mic to local</div>'); return; }
     recognition = new SR(); recognition.lang='en-US'; recognition.interimResults=true; recognition.continuous=false;

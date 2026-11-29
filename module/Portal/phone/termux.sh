@@ -38,14 +38,59 @@ else
   sleep 1
 fi
 
-echo "→ boot script (needs the Termux:Boot app to fire)"
+# ── the relay ───────────────────────────────────────────────────────────────────────────────────────────────────────
+# Chrome gives a page the microphone only on a secure origin. This LAN has no TLS, so the legal origin is localhost:
+# the relay serves the portal at http://127.0.0.1:8765 on this handset and forwards every request to 123:8888.
+echo "→ the mic relay"
+command -v python >/dev/null 2>&1 || pkg install -y python
+mkdir -p "$HOME/portal"
+curl -fsS "$DOOR/proxy.py" -o "$HOME/portal/proxy.py"
+[ -s "$HOME/portal/proxy.py" ] || { echo "could not fetch proxy.py from $DOOR"; exit 1; }
+
+cat > "$HOME/portal/run-relay.sh" <<'RUN'
+#!/data/data/com.termux/files/usr/bin/sh
+# One relay, supervised: it comes back two seconds after it dies, and there is never a second copy fighting for the port.
+termux-wake-lock >/dev/null 2>&1 || true
+while true; do
+  if pgrep -f "python.*portal/proxy.py" >/dev/null 2>&1; then sleep 5; continue; fi
+  python "$HOME/portal/proxy.py" >> "$HOME/portal/relay.log" 2>&1
+  sleep 2
+done
+RUN
+chmod +x "$HOME/portal/run-relay.sh"
+
+if pgrep -f "run-relay.sh" >/dev/null 2>&1; then
+  echo "  supervisor already running"
+else
+  nohup "$HOME/portal/run-relay.sh" >/dev/null 2>&1 &
+  sleep 2
+fi
+curl -fsS -m 4 -o /dev/null "http://127.0.0.1:8765/?ping=1" && echo "  relay answers on 127.0.0.1:8765" || echo "  relay not answering yet — see ~/portal/relay.log"
+
+echo "→ boot scripts (they only fire if the Termux:Boot app is installed)"
 mkdir -p "$HOME/.termux/boot"
 cat > "$HOME/.termux/boot/10-sshd" <<'BOOT'
 #!/data/data/com.termux/files/usr/bin/sh
 # start sshd at boot; harmless if it is already up
 pgrep -f sshd >/dev/null 2>&1 || sshd
 BOOT
-chmod +x "$HOME/.termux/boot/10-sshd"
+cat > "$HOME/.termux/boot/20-relay" <<'BOOT'
+#!/data/data/com.termux/files/usr/bin/sh
+# the mic relay, under its supervisor, with a wake-lock so a sleeping screen does not stop it
+termux-wake-lock >/dev/null 2>&1 || true
+pgrep -f run-relay.sh >/dev/null 2>&1 || nohup "$HOME/portal/run-relay.sh" >/dev/null 2>&1 &
+BOOT
+chmod +x "$HOME/.termux/boot/10-sshd" "$HOME/.termux/boot/20-relay"
+
+# The fallback that needs no extra app: opening a Termux shell by hand puts both back.
+if ! grep -q "portal-relay-keepalive" "$HOME/.bashrc" 2>/dev/null; then
+  cat >> "$HOME/.bashrc" <<'RC'
+
+# portal-relay-keepalive — opening a shell is the fallback when Termux:Boot is not installed
+pgrep -f sshd >/dev/null 2>&1 || sshd
+pgrep -f run-relay.sh >/dev/null 2>&1 || nohup "$HOME/portal/run-relay.sh" >/dev/null 2>&1 &
+RC
+fi
 
 IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')"
 
@@ -55,5 +100,8 @@ echo
 echo "user: $(whoami)"
 echo "host: ${IP:-?}   port: 8022"
 echo
-echo "If Termux:Boot is not installed yet: install it from F-Droid and open it once — otherwise sshd"
-echo "only lives as long as Termux does. Keep Termux alive with the wakelock notification."
+echo "Open http://127.0.0.1:8765 on this phone and allow the microphone once: localhost is an origin Chrome trusts,"
+echo "so the page records audio and 123 transcribes it. The LAN address keeps working for everything else."
+echo
+echo "If Termux:Boot is not installed yet: install it from F-Droid and open it once — otherwise sshd and the relay live"
+echo "only as long as Termux does. The wake-lock notification is what keeps Android from freezing them."
