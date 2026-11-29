@@ -480,7 +480,8 @@
       const h = await (await fetch('health', {cache:'no-store'})).json();
       if(h && h.build){
         if(pageBuild === null) pageBuild = h.build;
-        else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page */ location.reload(); return; }
+        else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page — but never mid-turn, where a reload looks exactly like a crash */
+          if(!state.busy){ location.reload(); return; } pageBuild = h.build; }
         const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
         const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice;
       }

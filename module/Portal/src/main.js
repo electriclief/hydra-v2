@@ -923,6 +923,21 @@ async function condense(answer) {
   };
 }
 
+
+/**
+ * How the cast name is said out loud: "eh-kid-nuh". Kokoro reads the written form as "etch-id-na", and the operator
+ * hears his own assistant misnamed every time. The page keeps the spelling; only the audio gets the pronunciation.
+ */
+function speakable(text) {
+  return String(text)
+    .replace(/\bEchidna'?s\b/gi, "Eh-kid-nuh's")
+    .replace(/\bEchidna\b/gi, 'Eh-kid-nuh')
+    .replace(/\bTTS\b/g, 'T T S')
+    .replace(/\bSTT\b/g, 'S T T')
+    .replace(/:\s?(\d{4})\b/g, ' port $1')
+    .replace(/\bapi\/[a-z/]+/gi, 'API call');
+}
+
 /* --------------------------------------------------------------- tts */
 
 /**
