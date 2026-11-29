@@ -1299,6 +1299,19 @@ function lastAssistant(sessionId) {
   } catch { return null; }
 }
 
+/** The last turns of any session, read from the store — a named user's chat pane has nothing to do with the desk. */
+function readTurns(sessionId, limit) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(process.env.LOCALAPPDATA || 'C:/Users/User/AppData/Local', 'hermes', 'state.db'), { readOnly: true });
+    const rows = db.prepare(`select role, content, timestamp from messages
+                              where session_id = ? and role in ('user','assistant') and length(coalesce(content,'')) > 0
+                              order by rowid desc limit ?`).all(sessionId, limit);
+    db.close();
+    return rows.reverse().map((m) => ({ role: m.role, text: String(m.content || ''), at: m.timestamp }));
+  } catch { return []; }
+}
+
 function lastUserMessage(sessionId, beforeRowid) {
   try {
     const { DatabaseSync } = require('node:sqlite');
@@ -1372,6 +1385,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/instance') {
+      const who = userOf(u);
+      if (who) {
+        const rec = loadUsers()[who.toLowerCase()] || {};
+        return send(res, 200, {
+          ok: true, user: who, sessionId: rec.sessionId || null,
+          short: rec.sessionId ? rec.sessionId.slice(6, 16) : 'new',
+          source: 'portal-user', from: 'name in the path', turn: 'idle',
+        });
+      }
       const inst = await resolveInstance(true);
       return send(res, 200, { ok: true, ...inst, turn: activeTurn ? 'running' : 'idle' });
     }
@@ -1455,17 +1477,28 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/conversation') {
+      const who = userOf(u);
+      if (who) {
+        const rec = loadUsers()[who.toLowerCase()];
+        if (!rec || !rec.sessionId) return send(res, 200, { ok: false, why: 'no_session_yet', user: who, turns: [] });
+        const turns = readTurns(rec.sessionId, Math.min(Number(u.searchParams.get('limit') || 200), 500));
+        return send(res, 200, { ok: true, user: who, sessionId: rec.sessionId, short: rec.sessionId.slice(6, 16), turns });
+      }
       const inst = await resolveInstance();
       if (!inst.sessionId) return send(res, 200, { ok: false, why: 'no_instance', turns: [] });
       const limit = Math.min(Number(u.searchParams.get('limit') || 200), 500);
-      const r = await gw(`/api/sessions/${encodeURIComponent(inst.sessionId)}/messages?limit=${limit}&order=latest`, {}, 20000);
-      const rows = (r.ok && (r.body.data || [])) || [];
-      const turns = rows.map((m) => ({
-        role: m.role || m.type || 'unknown',
-        text: typeof m.content === 'string' ? m.content : flatten(m.content),
-        at: m.created_at || m.at || m.timestamp || null,
-      })).filter((t) => t.text && (t.role === 'user' || t.role === 'assistant'));
-      return send(res, 200, { ok: r.ok, sessionId: inst.sessionId, short: inst.short, turns });
+      /* the store is the record; the gateway's message feed is a convenience that sometimes is not there at all */
+      let turns = readTurns(inst.sessionId, limit);
+      if (!turns.length) {
+        const r = await gw(`/api/sessions/${encodeURIComponent(inst.sessionId)}/messages?limit=${limit}&order=latest`, {}, 20000);
+        const rows = (r.ok && (r.body.data || [])) || [];
+        turns = rows.map((m) => ({
+          role: m.role || m.type || 'unknown',
+          text: typeof m.content === 'string' ? m.content : flatten(m.content),
+          at: m.created_at || m.at || m.timestamp || null,
+        })).filter((t) => t.text && (t.role === 'user' || t.role === 'assistant'));
+      }
+      return send(res, 200, { ok: true, sessionId: inst.sessionId, short: inst.short, turns });
     }
 
     if (req.method === 'POST' && p === '/api/condense') {
