@@ -808,104 +808,119 @@ function envValue(re) {
   } catch { return null; }
 }
 
-function heuristicTiers(text) {
-  const clean = String(text || '').replace(/\[Agent:[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+function heuristicSpoken(text) {
+  const clean = String(text || '').replace(/\[Agent:[^\]]*\]/g, '').replace(/`+/g, '').replace(/\s+/g, ' ').trim();
   const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
-  const spoken = sentences.slice(0, 2).join(' ').slice(0, 320) || clean.slice(0, 200);
-  const words = clean.split(/\s+/);
-  let bite = words.slice(0, 7).join(' ');
-  bite = bite.replace(/[.,;:]$/, '');
-  bite = bite.replace(/\s+(the|a|an|of|on|in|to|for|and|or|that|which|with|is|are)$/i, '');
-  if (bite.split(/\s+/).length > 7) bite = bite.split(/\s+/).slice(0, 6).join(' ');
-  if (!bite) bite = 'no answer';
-  const icon = /min(e|ing)|hash|gpu/i.test(clean) ? '⛏️'
-    : /error|fail|refus|dead|offline|missing/i.test(clean) ? '⚠️'
-    : /portal|phone|page/i.test(clean) ? '📱'
-    : /node|fleet|lan/i.test(clean) ? '🖧'
-    : /ok|done|work|live|ready/i.test(clean) ? '✅'
-    : /hydra|portal|shelf|node/i.test(clean) ? '🐍' : '•';
-  return { spoken, bite, icon };
+  return (sentences.slice(0, 2).join(' ') || clean.slice(0, 240)).slice(0, 320);
 }
 
-async function condense(text) {
-  const t0 = Date.now();
-  const fb = heuristicTiers(text);
+function heuristicBite(spoken) {
+  const words = String(spoken || '').replace(/[.,;:!?]+$/g, '').split(/\s+/).filter(Boolean);
+  let bite = words.slice(0, 7).join(' ')
+    .replace(/[,;:]$/, '')
+    .replace(/\s+(the|a|an|of|on|in|to|for|and|or|that|which|with|is|are|was|has|have|it|you|your)$/i, '');
+  return (bite || 'no answer').slice(0, 60);
+}
+
+function heuristicIcon(spoken) {
+  const t = String(spoken || '');
+  if (/min(e|ing)|hash|gpu/i.test(t)) return '⛏️';
+  if (/error|fail|refus|dead|offline|missing|blocked/i.test(t)) return '⚠️';
+  if (/portal|phone|page/i.test(t)) return '📱';
+  if (/voice|speak|said|hear|audio/i.test(t)) return '🎙️';
+  if (/hydra|shelf|node|fleet/i.test(t)) return '🐍';
+  if (/ok|done|work|live|ready/i.test(t)) return '✅';
+  return '🐍';
+}
+
+/** One small call to the desk's own model, strict JSON out, no prose tolerated. */
+async function llmJSON(system, user, maxTokens) {
   const cfg = readModelConfig();
   const base = String(cfg.baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '');
   const key = envValue(/^DEEPSEEK_API_KEY=/m) || envValue(/^OPENAI_API_KEY=/m);
-  if (!key || !cfg.default) return { ok: true, ...fb, by: 'fallback', why: 'no provider key/model for a model-written tier', ms: Date.now() - t0 };
-  const r = await j(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: cfg.default,
-      temperature: 0.3,
-      max_tokens: 1200,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: 'Condense one answer into two different smaller forms and reply with JSON only: '
-          + '{"spoken":"...","bite":"...","icon":"..."}. '
-          + 'spoken: at most two short sentences of plain, warm, wise-woman English, written to be read aloud. '
-          + 'bite: at most six words, concrete and lower case, no final punctuation — a card someone glances at, and it must '
-          + 'say the same thing as spoken, only smaller: the same claim, not a different one. icon: exactly one emoji that fits.' },
-        { role: 'user', content: String(text).slice(0, 6000) },
-      ],
-    }),
-  }, 45000);
-  const body = r.body || {};
-  let parsed = null;
-  const raw = body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
-  if (raw) { try { parsed = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); if (m) { try { parsed = JSON.parse(m[0]); } catch {} } } }
-  if (!parsed || !parsed.spoken) {
-    const r2 = await j(`${base}/chat/completions`, {
+  if (!key || !cfg.default) return { ok: false, why: 'no provider key/model' };
+  for (const budget of [maxTokens, maxTokens * 2]) {
+    const r = await j(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: cfg.default, temperature: 0.2, max_tokens: 2400,
+        model: cfg.default, temperature: 0.3, max_tokens: budget,
         response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: 'Reply with one line of JSON and nothing else: {"spoken":"...","bite":"...","icon":"..."}' },
-          { role: 'user', content: String(text).slice(0, 4000) },
-        ],
+        messages: [{ role: 'system', content: system }, { role: 'user', content: String(user).slice(0, 6000) }],
       }),
     }, 60000);
-    const raw2 = r2.body && r2.body.choices && r2.body.choices[0] && r2.body.choices[0].message && r2.body.choices[0].message.content;
-    if (raw2) { const m = String(raw2).match(/\{[\s\S]*\}/); if (m) { try { parsed = JSON.parse(m[0]); } catch {} } }
+    const raw = r.body && r.body.choices && r.body.choices[0] && r.body.choices[0].message
+      && r.body.choices[0].message.content;
+    if (raw) {
+      const m = String(raw).match(/\{[\s\S]*\}/);
+      if (m) { try { return { ok: true, body: JSON.parse(m[0]) }; } catch {} }
+    }
+    if (r.ok) continue;                     /* a transport failure will not improve with a bigger budget */
   }
-  if (!parsed || !parsed.spoken) return { ok: true, ...fb, by: 'fallback', why: r.ok ? 'model did not return json (twice)' : `model answered ${r.status}`, ms: Date.now() - t0 };
-  /* The model is asked for six words and keeps handing back a sentence. Enforce the budget here rather than trusting
-     the instruction: cut at a word boundary, drop a dangling preposition, and fall back to the local cut if that fails. */
-  let bite = String(parsed.bite || fb.bite).replace(/\s+/g, ' ').trim();
-  if (bite.split(' ').length > 7) {
-    bite = bite.split(' ').slice(0, 7).join(' ')
-      .replace(/[,;:]$/, '')
-      .replace(/\s+(the|a|an|of|on|in|to|for|and|or|that|which|with|is|are|was|has|have|it)$/i, '');
+  return { ok: false, why: 'the model did not return json' };
+}
+
+/**
+ * THE CHAIN — this is the whole design, in order:
+ *
+ *   LLM_response                       tier 1: the answer, untouched, in the transcript
+ *     Tier2_summary(LLM_response)      tier 2: two sentences written to be read aloud
+ *       Tier3_summary(Tier2_summary)   tier 3: six words and one emoji, computed from TIER 2 and nothing else
+ *
+ * Tier 3 is a post-process of tier 2, not a sibling of it. Feeding the bite from the full answer let the two drift
+ * apart — a card saying something the voice never said — so the stage takes the spoken line as its only input, and
+ * what the page shows is by construction a compression of what she said out loud.
+ */
+async function tier2(answer) {
+  const t0 = Date.now();
+  const r = await llmJSON(
+    'You condense one answer into what a person would actually say out loud. Reply with JSON only: {"spoken":"..."}. '
+    + 'HARD LIMIT: 35 words, at most two sentences. Plain, warm, wise-woman English. No lists, no markdown, no '
+    + 'parentheses, no chaining clauses with commas — if it needs a comma to hold together, it is too long. Keep the '
+    + 'one number or name that matters most; drop the rest. Never invent anything the answer did not say.',
+    answer, 900);
+  if (r.ok && r.body && r.body.spoken) {
+    let spoken = String(r.body.spoken).replace(/\s+/g, ' ').trim();
+    const sentences = spoken.split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 2);
+    spoken = sentences.join(' ');
+    const words = spoken.split(' ');
+    if (words.length > 40) spoken = words.slice(0, 40).join(' ').replace(/[,;:]$/, '') + '.';
+    return { ok: true, spoken: spoken.slice(0, 400), by: 'model', ms: Date.now() - t0 };
   }
-  if (!bite) bite = fb.bite;
+  return { ok: true, spoken: heuristicSpoken(answer), by: 'fallback', why: r.why, ms: Date.now() - t0 };
+}
+
+async function tier3(spoken) {
+  const t0 = Date.now();
+  const r = await llmJSON(
+    'You turn one spoken sentence into a card someone glances at. Reply with JSON only: '
+    + '{"bite":"...","icon":"..."}. bite: at most six words, lower case, no final punctuation, and it must state '
+    + 'the same claim as the sentence you were given — smaller, not different. icon: exactly one emoji that fits.',
+    spoken, 900);
+  const b = (r.ok && r.body) || {};
   return {
     ok: true,
-    spoken: String(parsed.spoken).slice(0, 400),
-    bite: bite.slice(0, 60),
-    icon: String(parsed.icon || fb.icon).slice(0, 8),
-    by: 'model', ms: Date.now() - t0,
+    bite: b.bite ? String(b.bite).replace(/\s+/g, ' ').trim().slice(0, 60) : heuristicBite(spoken),
+    icon: b.icon ? String(b.icon).slice(0, 8) : heuristicIcon(spoken),
+    by: b.bite ? 'model' : 'fallback', why: r.why, ms: Date.now() - t0,
   };
 }
 
-
-/**
- * How the cast name is said out loud: "eh-kid-nuh". Kokoro reads the written form as "etch-id-na" or worse, and the
- * operator hears his own assistant misnamed every time she says anything. The page keeps the spelling; only the
- * audio gets the pronunciation.
- */
-function speakable(text) {
-  return String(text)
-    .replace(/\bEchidna'?s\b/gi, 'Eh-kid-nuh\'s')
-    .replace(/\bEchidna\b/gi, 'Eh-kid-nuh')
-    .replace(/\bHydra\b/g, 'Hydra')
-    .replace(/\bTTS\b/g, 'T T S')
-    .replace(/\bSTT\b/g, 'S T T')
-    .replace(/:\s?(\d{4})\b/g, ' port $1')
-    .replace(/\bapi\/[a-z/]+/gi, 'API call');
+/** The pipeline the operator drew, executed in that order and returning every stage. */
+async function condense(answer) {
+  const t0 = Date.now();
+  const t2 = await tier2(answer);
+  const t3 = await tier3(t2.spoken);
+  return {
+    ok: true,
+    spoken: t2.spoken,
+    bite: t3.bite,
+    icon: t3.icon,
+    by: t2.by === 'model' && t3.by === 'model' ? 'model' : `${t2.by}+${t3.by}`,
+    why: t2.why || t3.why || null,
+    ms: Date.now() - t0,
+    chain: { tier2: t2.ms, tier3: t3.ms },
+  };
 }
 
 /* --------------------------------------------------------------- tts */
