@@ -169,6 +169,16 @@
   html::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 6px; border: 2px solid #0d1117; }
   html::-webkit-scrollbar-thumb:hover { background: #6b7280; }
 
+  /* A BOUNDED LIST WITH A REAL BAR. Chromium's bar on this box is an overlay that only fades in while scrolling, so the
+     bar is styled explicitly (::-webkit-scrollbar, 10 px, solid thumb) — styling it is what turns it into a classic bar
+     that is always drawn. The tree is bounded by max-height so there is something to scroll, and the column around it
+     stays visible. */
+  .tree {
+    max-height: 62vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
   .node { margin: 3px 0; }
 
   /* ── what each node is doing, on one line ──────────────────────────────
@@ -569,9 +579,9 @@
   @media (max-width: 820px) {
     body { overflow: auto; }
     .wrap { grid-template-columns: 1fr; height: auto; }
-    /* No viewport-height cap on the tree: inside the app's tab pane 44vh is two rows. The page scrolls (body
-       overflow:auto below) and the tree is as tall as its nodes. */
-    .tree { max-height: none; }
+    /* The tree stays bounded here too (62vh, not 44vh): inside the app's tab pane the point is to have a bar you can
+       grab, and an unbounded tree in a short pane is the dead end this whole change is about. */
+    .tree { max-height: 62vh; }
     .stage { height: 70vh; }
   }
 
@@ -1813,6 +1823,7 @@
   setInterval(function () { if (!document.hidden) poll(); }, 4000);
 })();
 </script>
+
 
 </body>
 </html>
