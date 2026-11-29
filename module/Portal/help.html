@@ -100,7 +100,9 @@
         <tr><td><code>POST /api/say</code></td><td><code>{text}</code> → <code>{ok,answer,status,usage,ms,sessionId,told?}</code></td></tr>
         <tr><td><code>POST /api/say/echidna</code></td><td>410 gone — the operator killed this route; the portal talks to this session, never to a second agent</td></tr>
         <tr><td><code>GET /api/tts</code></td><td>which node answered the TTS door, and every candidate it tried with the reason</td></tr>
-        <tr><td><code>POST /api/tts</code></td><td><code>{text}</code> → audio/wav from a LAN node's own TTS door (<code>x-portal-tts</code>: which node spoke); 503 <code>no_tts_door</code> when none answers</td></tr>
+        <tr><td><code>POST /api/tts</code></td><td><code>{text,voice?}</code> → audio/wav from a LAN node's own TTS door (<code>x-portal-tts</code>: which node spoke, <code>x-portal-voice</code>: which voice — default <code>kate</code>, kokoro af_bella); a cast name or a raw kokoro id both work; 503 <code>no_tts_door</code> when none answers</td></tr>
+        <tr><td><code>POST /api/say/gateway</code></td><td><code>{text}</code> → <code>{ok,answer,ms,tokens}</code> from the box's own gateway (<code>/v1/chat/completions</code>, model <code>hermes-agent</code>) — the v1 road: no child process, no queue, and not this transcript</td></tr>
+        <tr><td><code>POST /api/condense</code></td><td><code>{text}</code> → <code>{spoken,bite,icon,by}</code> — tier 2 (read aloud) and tier 3 (one emoji, six words) for the display page; <code>by</code> says whether the model wrote them or the local cut fell back</td></tr>
         <tr><td><code>POST /api/say/stream</code></td><td>SSE: <code>turn</code>, <code>delta</code>, <code>tool</code>, <code>note</code>, <code>done</code>, <code>fail</code></td></tr>
         <tr><td><code>POST /api/stt</code></td><td>raw audio body → <code>{ok,text,engine,ms}</code></td></tr>
         <tr><td><code>POST /api/tell</code></td><td><code>{text}</code> → Tell Mom by hand</td></tr>
@@ -118,7 +120,7 @@
   "port": 8888,
   "kind": "door",
   "needs": ["hermes-gateway:8642", "api_server_key", "whisper-cli", "ggml-tiny.en", "ffmpeg", "tellmom:8139", "state:8127", "resolver:8136"],
-  "gives": ["page:/", "health", "api/instance", "api/instance/attach", "api/sessions", "api/conversation", "api/say", "api/say/stream", "api/stt", "api/tell", "state:node.<ref>.portal"]
+  "gives": ["page:/", "health", "api/instance", "api/instance/attach", "api/sessions", "api/conversation", "api/say", "api/say/stream", "api/say/gateway", "api/condense", "api/stt", "api/tts", "api/tell", "state:node.<ref>.portal"]
 }
     </script>
     <p class="note">If this page and the code disagree, the code is right and this page is a bug.</p>
