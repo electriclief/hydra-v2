@@ -1027,6 +1027,13 @@
     } catch (e) { /* a dropped pull is not an error worth a note */ }
     streamTimer = setTimeout(streamTick, 400);
   }
+  if (streamBtn) streamBtn.ondblclick = async () => {   /* double-tap to change the phone */
+    const url = prompt('Phone microphone stream URL', state.micSource || 'http://192.168.1.138:8080/audio.wav');
+    if (!url) return;
+    const r = await fetch('api/mic/source', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+    const d = await r.json();
+    if (d.ok) { state.micSource = d.source; streamStop('phone set: ' + d.source); }
+  };
   if (streamBtn) streamBtn.onclick = async () => {
     if (streamOn) { streamStop(); return; }
     if (!state.micSource) {
