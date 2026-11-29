@@ -135,6 +135,8 @@ export interface SwitchboardOptions {
   /** injectable for the gate: who is LISTENING on a port (pid), or null. A foreign server on our port must be
    *  refused, not mistaken for the service this loop just started. */
   listener?: (port: number) => number | null;
+  /** injectable for the gate: stop one pid (the server a killed shell row left behind). */
+  killPid?: (pid: number) => boolean;
   /** injectable for the gate: HTTP liveness. */
   healthy?: (url: string) => Promise<boolean>;
   /** injectable for the gate: the State three verbs (pull/register/drop). */
@@ -440,6 +442,17 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     return null;
   });
 
+  // A row is the SHELL that started the server; stopping the row stops the shell, and the server it spawned can
+  // survive as an orphan with the port still in its hands. This is the sweep that ends it.
+  const killPid = options.killPid ?? ((pid: number) => {
+    try {
+      execFileSync('C:/Windows/System32/taskkill.exe', ['/F', '/PID', String(pid)], { timeout: 8000 });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   // The last thing a dead row said. A launch that exits on a quoting error must name that error, not time out.
   const lastOutput = options.output ?? (async (id: string) => {
     const text = await withDeadline(async (signal) => {
@@ -502,8 +515,21 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       return p?.life === 'running' || p?.life === 'starting';
     });
     let killed = 0;
+    // the ports of the rows being stopped, so what they leave behind can be found by the port itself
+    const ports = new Set<number>();
     for (const p of mine) {
+      const svc = String(p?.name ?? '').replace(/:agent$/, '');
+      const port = Number(profile.services?.[svc]?.port ?? 0);
+      if (port) ports.add(port);
       if (await killRow(String(p.id))) killed += 1;
+    }
+    if (active.port && ['serving', 'loading'].includes(active.state)) ports.add(Number(active.port));
+    for (const port of ports) {
+      const pid = listener(port);
+      if (pid && killPid(pid)) {
+        killed += 1;
+        log(`[switch] :${port} was still held by pid ${pid} after its row stopped — swept`);
+      }
     }
     return killed;
   }
@@ -624,7 +650,7 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     // 5. one model at a time, then raise this one — visible in ProcessWrapper, with a close button.
     //    `shell:true` hands the filled launch to the platform shell, which is what knows how to quote a path with
     //    spaces; `cmd /c "prog" args` strips the first and last quote and fails with "is not recognized".
-    await stopSwitchRows(wanted);
+    await stopSwitchRows(null);
     // the port must actually be free: a stopped row's listener can outlive the record by a second or two
     for (let i = 0; i < 10 && listener(plan.port); i++) await sleep(1000);
     const stillHeld = listener(plan.port);
@@ -672,6 +698,8 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     }
     if (!ready) {
       await killRow(rec.id);
+      const orphan = listener(plan.port);
+      if (orphan) killPid(orphan);
       clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
       return failure(died ? 'CRASHED' : 'API_SILENT',

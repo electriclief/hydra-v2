@@ -385,6 +385,7 @@ export async function runTests(): Promise<void> {
     let up = true;
     const launches: any[] = [];
     const killed: string[] = [];
+    const pidKills: number[] = [];
     const clock = { now: new Date('2026-01-02T03:04:05.000Z') };
     const holder = { value: null as number | null };
     const leasePath = path.join(lab, 'data', 'standby', 'standby.pin');
@@ -405,6 +406,7 @@ export async function runTests(): Promise<void> {
       kill: async (id) => { killed.push(id); rows = rows.filter((r) => r.id !== id); return true; },
       healthy: async () => up,
       listener: () => holder.value,
+      killPid: (pid) => { pidKills.push(pid); return true; },
       pull: async (name) => (entries.has(name) ? { ok: true, content: entries.get(name) } : null),
       register: async (name, content) => { entries.set(name, content); return true; },
       drop: async (name) => entries.delete(name),
@@ -430,8 +432,11 @@ export async function runTests(): Promise<void> {
 
     entries.set('node.lab.intent', { service: 'idle-mining', at: '2026-01-02T03:04:09.000Z', by: 'mcp' });
     clock.now = new Date('2026-01-02T03:04:10.000Z');
+    holder.value = 9999;   // the server the dead shell row left holding the port
     await board.tick();
+    holder.value = null;
     ok('handing back stops the service row', killed.includes('r1'), JSON.stringify(killed));
+    ok('and sweeps the orphan the row left on the port', pidKills.includes(9999), JSON.stringify(pidKills));
     ok('the lease is released so the miner may return', !fs.existsSync(leasePath));
     ok('the node says the Idle Service holds it', board.status().service === 'idle-mining' && board.status().state === 'idle');
 

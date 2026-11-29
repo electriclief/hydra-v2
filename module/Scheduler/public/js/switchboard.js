@@ -242,6 +242,14 @@ function createSwitchboard(options) {
     }
     return null;
   });
+  const killPid = options.killPid ?? ((pid) => {
+    try {
+      execFileSync("C:/Windows/System32/taskkill.exe", ["/F", "/PID", String(pid)], { timeout: 8e3 });
+      return true;
+    } catch {
+      return false;
+    }
+  });
   const lastOutput = options.output ?? (async (id) => {
     const text = await withDeadline(async (signal) => {
       const r = await fetch(`${pwUrl}/api/processes/${encodeURIComponent(id)}/output?limit=40`, { signal });
@@ -295,8 +303,20 @@ function createSwitchboard(options) {
       return p?.life === "running" || p?.life === "starting";
     });
     let killed = 0;
+    const ports = /* @__PURE__ */ new Set();
     for (const p of mine) {
+      const svc = String(p?.name ?? "").replace(/:agent$/, "");
+      const port = Number(profile.services?.[svc]?.port ?? 0);
+      if (port) ports.add(port);
       if (await killRow(String(p.id))) killed += 1;
+    }
+    if (active.port && ["serving", "loading"].includes(active.state)) ports.add(Number(active.port));
+    for (const port of ports) {
+      const pid = listener(port);
+      if (pid && killPid(pid)) {
+        killed += 1;
+        log(`[switch] :${port} was still held by pid ${pid} after its row stopped \u2014 swept`);
+      }
     }
     return killed;
   }
@@ -395,7 +415,7 @@ function createSwitchboard(options) {
       at: active.at,
       source: "switchboard"
     });
-    await stopSwitchRows(wanted);
+    await stopSwitchRows(null);
     for (let i = 0; i < 10 && listener(plan.port); i++) await sleep(1e3);
     const stillHeld = listener(plan.port);
     if (stillHeld) {
@@ -445,6 +465,8 @@ function createSwitchboard(options) {
     }
     if (!ready) {
       await killRow(rec.id);
+      const orphan = listener(plan.port);
+      if (orphan) killPid(orphan);
       clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
       return failure(

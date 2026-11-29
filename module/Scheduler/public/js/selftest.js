@@ -369,6 +369,7 @@ async function runTests() {
     let up = true;
     const launches = [];
     const killed = [];
+    const pidKills = [];
     const clock = { now: /* @__PURE__ */ new Date("2026-01-02T03:04:05.000Z") };
     const holder = { value: null };
     const leasePath = path.join(lab, "data", "standby", "standby.pin");
@@ -393,6 +394,10 @@ async function runTests() {
       },
       healthy: async () => up,
       listener: () => holder.value,
+      killPid: (pid) => {
+        pidKills.push(pid);
+        return true;
+      },
       pull: async (name) => entries.has(name) ? { ok: true, content: entries.get(name) } : null,
       register: async (name, content) => {
         entries.set(name, content);
@@ -427,8 +432,11 @@ async function runTests() {
     ok("and the node reports it serving", board.status().state === "serving" && board.status().port === 8099, JSON.stringify(board.status()));
     entries.set("node.lab.intent", { service: "idle-mining", at: "2026-01-02T03:04:09.000Z", by: "mcp" });
     clock.now = /* @__PURE__ */ new Date("2026-01-02T03:04:10.000Z");
+    holder.value = 9999;
     await board.tick();
+    holder.value = null;
     ok("handing back stops the service row", killed.includes("r1"), JSON.stringify(killed));
+    ok("and sweeps the orphan the row left on the port", pidKills.includes(9999), JSON.stringify(pidKills));
     ok("the lease is released so the miner may return", !fs.existsSync(leasePath));
     ok("the node says the Idle Service holds it", board.status().service === "idle-mining" && board.status().state === "idle");
     entries.set("node.lab.intent", { service: "nope", at: "2026-01-02T03:04:11.000Z", by: "mcp" });
