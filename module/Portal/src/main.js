@@ -1406,21 +1406,28 @@ function lastUserMessage(sessionId, beforeRowid) {
 }
 
 let watching = false;
+let FOLLOWED_ID = 0;   /* the newest desk answer already carried to the phone, by row id */
 async function followDeskTurns() {
   if (watching) return;
   watching = true;
   try {
     const inst = await resolveInstance();
     const row = inst.sessionId ? lastAssistant(inst.sessionId) : null;
-    if (!row) return;
-    const said = Number(row.timestamp) || 0;
-    const shown = DISPLAY && DISPLAY.at ? Date.parse(DISPLAY.at) / 1000 : 0;
-    if (said <= shown + 1) return;
-    const asked = lastUserMessage(inst.sessionId, row.rowid);
+    if (!row) { log('display watch', 'no assistant turn in the store'); return; }
+    /* Row id, not a clock: DISPLAY.at moves every time the standing page refreshes, so comparing against it made every
+       answer look "already shown" the moment the furniture updated — which is why the phone went quiet. */
+    /* node:sqlite collapses `rowid` into `id` when both are selected — asking for row.rowid silently gave NaN. */
+    const id = Number(row.id);
+    if (!FOLLOWED_ID) { FOLLOWED_ID = id; log('display watch', 'starting after', String(row.id)); return; }
+    if (id <= FOLLOWED_ID) return;
+    FOLLOWED_ID = id;
+    const asked = lastUserMessage(inst.sessionId, id);
     const c = await condense(row.content, asked);
     setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon, said: row.id });
-    log('display follows the desk', String(row.id), c.by);
-  } catch { /* a poll that fails is not news */ } finally { watching = false; }
+    log('display follows the desk', String(row.id), c.by, c.ms + 'ms', c.spoken.slice(0, 60));
+  } catch (e) {
+    log('display watch failed', String(e && (e.message || e)).slice(0, 140));
+  } finally { watching = false; }
 }
 
 /* -------------------------------------------------------------------- router */

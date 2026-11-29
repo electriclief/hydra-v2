@@ -518,6 +518,8 @@
       if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }
       if(spokenAt !== p0.at){
         spokenAt = p0.at;
+        /* Furniture is not conversation: "60 active, 5 waiting" is not read aloud every time the board refreshes. */
+        if(String(p0.voice || '') !== 'condensed') return;
         /* This page spoke a moment ago: the display line for that same answer is the same answer twice. */
         if(Date.now() - saidAt < 25000) return;
         unlockAudio();
