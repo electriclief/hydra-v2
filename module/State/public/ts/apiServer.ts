@@ -213,10 +213,14 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
       const tier = typeof input.tier === 'string' && input.tier.trim() ? input.tier.trim() : undefined;
       const parent = typeof input.parent === 'string' && input.parent.trim() ? input.parent.trim() : undefined;
       try {
-        const entry = state.register(name, input.content, { serving, render: input.render, update: input.update, tier, parent });
+        const owner = typeof input.owner === 'string' && input.owner.trim() ? input.owner.trim() : undefined;
+        const takeover = input.takeover === true;
+        const entry = state.register(name, input.content, { serving, render: input.render, update: input.update, tier, parent, owner, takeover });
         sendJson(res, 200, { ok: true, entry });
       } catch (err) {
-        sendError(res, 400, 'bad_name', err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.startsWith('not_owner')) sendError(res, 409, 'not_owner', msg.replace(/^not_owner:\s*/, ''));
+        else sendError(res, 400, 'bad_name', msg);
       }
       return;
     }

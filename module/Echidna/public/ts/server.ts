@@ -199,6 +199,8 @@ export function createServer(options: ServerOptions): http.Server {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           name: `node.${options.nodeRef}.echidna`,
+          owner: "echidna",
+          owner: "echidna",
           content: {
             at: new Date().toISOString(),
             host: options.nodeRef,

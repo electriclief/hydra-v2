@@ -123,6 +123,7 @@ function createServer(options) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           name: `node.${options.nodeRef}.echidna`,
+          owner: "echidna",
           content: {
             at: (/* @__PURE__ */ new Date()).toISOString(),
             host: options.nodeRef,

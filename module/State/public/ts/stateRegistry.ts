@@ -72,6 +72,18 @@ export interface RegisterOptions {
    * behind a link). A tree read walks up through it.
    */
   parent?: string;
+  /**
+   * WHO OWNS THIS BRANCH — a name, not a credential. The first registration that declares one claims the branch; every
+   * later write must declare the same owner, or it is refused. This is not security (anyone may lie): it is the board's
+   * rule that a branch belongs to its writer, so one module cannot clobber another's by accident, and a reader can see
+   * whose branch it is reading.
+   */
+  owner?: string;
+  /**
+   * A declared hand-over: a different owner may take the branch, and the moment is recorded on the entry. Without it a
+   * mismatch is refused — the escape hatch is explicit so it shows up in a log instead of happening silently.
+   */
+  takeover?: boolean;
 }
 
 /** What the registry knows about one entry — the SHAPE, never the contents (those are pulled). */
@@ -86,6 +98,8 @@ export interface StateEntryInfo {
   tier: string | null;
   /** The entry (or name behind a link) this one hangs under, or null. */
   parent: string | null;
+  /** Whose branch this is, or null when nobody has claimed it. */
+  owner: string | null;
   /** Top-level keys of the content (or its kind when not a plain object). */
   shape: string[];
   hasRender: boolean;
@@ -334,8 +348,19 @@ export class State {
     const serving: Record<string, string> = { ...(options.serving ?? {}) };
     const normalized: Slot['options'] = { serving, alive: options.alive, pull: options.pull, render: options.render, update: options.update, tier: options.tier, parent: options.parent };
     const now = new Date().toISOString();
+    const owner = typeof options.owner === 'string' && options.owner.trim() ? options.owner.trim() : undefined;
+    normalized.owner = owner;
     const slot = this.entries.get(path);
     if (slot) {
+      /* A branch belongs to whoever claimed it. An entry that predates the rule has no owner and the first writer that
+         declares one adopts it; after that a different name is refused until someone says takeover. */
+      const held = slot.options.owner;
+      if (held && owner !== held && options.takeover !== true) {
+        throw new Error(`not_owner: ${path} belongs to ${held} — write it as ${held}, or pass takeover:true to take it`);
+      }
+      if (held && options.takeover === true && owner !== held) {
+        this.emit({ t: now, kind: 'taken', path });
+      }
       if (this.sameHand(slot, content, normalized)) return this.infoOf(slot);
       slot.content = content;
       slot.options = normalized;
@@ -351,10 +376,17 @@ export class State {
   }
 
   /** The explicit death hand — remove an entry (unique suffix resolves like a pull). */
-  drop(name: string): boolean {
+  drop(name: string, options: { owner?: string; takeover?: boolean } = {}): boolean {
     this.pruneDead();
     const res = this.resolvePath(typeof name === 'string' ? name.trim() : '');
     if (!res.hit) return false;
+    /* Removing a branch is writing to it: the owner, or a declared takeover, and nobody else. */
+    const slot = this.entries.get(res.hit);
+    const held = slot?.options.owner;
+    const by = typeof options.owner === 'string' && options.owner.trim() ? options.owner.trim() : undefined;
+    if (held && by !== held && options.takeover !== true) {
+      throw new Error(`not_owner: ${res.hit} belongs to ${held} — drop it as ${held}, or pass takeover:true to take it`);
+    }
     const existed = this.entries.delete(res.hit);
     if (existed) this.emit({ t: new Date().toISOString(), kind: 'dropped', path: res.hit, reason: 'explicit' });
     return existed;
@@ -784,6 +816,7 @@ export class State {
       updatedAt: slot.updatedAt,
       hasRecipe: this.recipeOf(slot) !== null,
       serving: { ...slot.options.serving },
+      owner: typeof slot.options.owner === 'string' && slot.options.owner ? slot.options.owner : null,
       tier: typeof slot.options.tier === 'string' && slot.options.tier ? slot.options.tier : null,
       parent: typeof slot.options.parent === 'string' && slot.options.parent ? slot.options.parent : null,
       shape,

@@ -67,8 +67,17 @@ class State {
     const serving = { ...options.serving ?? {} };
     const normalized = { serving, alive: options.alive, pull: options.pull, render: options.render, update: options.update, tier: options.tier, parent: options.parent };
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    const owner = typeof options.owner === "string" && options.owner.trim() ? options.owner.trim() : void 0;
+    normalized.owner = owner;
     const slot = this.entries.get(path);
     if (slot) {
+      const held = slot.options.owner;
+      if (held && owner !== held && options.takeover !== true) {
+        throw new Error(`not_owner: ${path} belongs to ${held} \u2014 write it as ${held}, or pass takeover:true to take it`);
+      }
+      if (held && options.takeover === true && owner !== held) {
+        this.emit({ t: now, kind: "taken", path });
+      }
       if (this.sameHand(slot, content, normalized)) return this.infoOf(slot);
       slot.content = content;
       slot.options = normalized;
@@ -83,10 +92,16 @@ class State {
     return this.infoOf(live);
   }
   /** The explicit death hand — remove an entry (unique suffix resolves like a pull). */
-  drop(name) {
+  drop(name, options = {}) {
     this.pruneDead();
     const res = this.resolvePath(typeof name === "string" ? name.trim() : "");
     if (!res.hit) return false;
+    const slot = this.entries.get(res.hit);
+    const held = slot?.options.owner;
+    const by = typeof options.owner === "string" && options.owner.trim() ? options.owner.trim() : void 0;
+    if (held && by !== held && options.takeover !== true) {
+      throw new Error(`not_owner: ${res.hit} belongs to ${held} \u2014 drop it as ${held}, or pass takeover:true to take it`);
+    }
     const existed = this.entries.delete(res.hit);
     if (existed) this.emit({ t: (/* @__PURE__ */ new Date()).toISOString(), kind: "dropped", path: res.hit, reason: "explicit" });
     return existed;
@@ -460,6 +475,7 @@ class State {
       updatedAt: slot.updatedAt,
       hasRecipe: this.recipeOf(slot) !== null,
       serving: { ...slot.options.serving },
+      owner: typeof slot.options.owner === "string" && slot.options.owner ? slot.options.owner : null,
       tier: typeof slot.options.tier === "string" && slot.options.tier ? slot.options.tier : null,
       parent: typeof slot.options.parent === "string" && slot.options.parent ? slot.options.parent : null,
       shape,
