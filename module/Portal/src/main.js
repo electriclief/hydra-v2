@@ -503,7 +503,7 @@ function pullMic(url, secs) {
 
 /** Whisper-tiny mishears the household's names, and the names are the whole point of the conversation. */
 const NAME_FIXES = [
-  [/\b(a kidna|a kidney|eh kidna|echidna|ekidna|i kidna)\b/gi, 'Echidna'],
+  [/\b(a\.?\s?kidna|a kidney|a\. kidney|eh kidna|echidna|ekidna|i kidna|kidna)\b/gi, 'Echidna'],
   [/\b(hydra|hider|he dra)\b/gi, 'Hydra'],
   [/\b(sophion|sofa on|sophie on|so fee on)\b/gi, 'Sophion'],
   [/\b(kate|katie|cade)\b/gi, 'Kate'],
