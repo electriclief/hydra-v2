@@ -13,6 +13,7 @@ import {
   sessionFileName,
   toIndexRow
 } from "./render.js";
+import { readLinks, servingMap } from "./links.js";
 class DiaryStore {
   file;
   data;
@@ -112,11 +113,15 @@ class Site {
     const rows = [];
     let pages = 0;
     let withDiary = 0;
+    const serving = servingMap(readLinks(this.options.dataDir));
     for (const card of cards) {
       const diary = this.data.diary(card.id);
       const seances = this.data.seancesFor(card.id);
       if (diary) withDiary += 1;
-      rows.push(toIndexRow(card, diary, seances));
+      const row = toIndexRow(card, diary, seances);
+      const serves = serving.get(card.id);
+      if (serves && serves.length) row.serving = serves;
+      rows.push(row);
       const pageStamp = card.lastActivityAt ? card.lastActivityAt * 1e3 : card.startedAt ? card.startedAt * 1e3 : Date.now();
       this.write(
         sessionFileName(card.ref),

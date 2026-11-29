@@ -468,7 +468,7 @@ const JS = `(function(){
       if(state.diary && !row.hasDiary) return false;
       if(state.pinned && !row.pinned) return false;
       if(!state.q) return true;
-      var hay = [row.title, row.goal, row.source, row.ref, row.id, (row.tools||[]).join(" ")].join(" ").toLowerCase();
+      var hay = [row.title, row.goal, row.source, row.ref, row.id, (row.tools||[]).join(" "), (row.serving||[]).join(" ")].join(" ").toLowerCase();
       return state.q.split(/\\s+/).filter(Boolean).every(function(part){ return hay.indexOf(part.toLowerCase()) !== -1; });
     }
 
@@ -485,7 +485,9 @@ const JS = `(function(){
           '<td class="c-num">' + row.toolCalls + '</td>' +
           '<td class="c-num">' + (row.files || 0) + '</td>' +
           '<td class="c-num">' + money(row.costUsd) + '</td>' +
-          '<td class="c-ref">' + esc(row.ref) + '</td></tr>';
+          '<td class="c-ref">' + esc(row.ref) +
+            ((row.serving && row.serving.length) ? ' <span class="badge diary" title="announced when this session started">serving ' + esc(row.serving.join(', ')) + '</span>' : '') +
+            '</td></tr>';
       }).join("");
       tbody.innerHTML = html;
       empty.hidden = state.view.length > 0;

@@ -1552,7 +1552,8 @@ async function cycleAdvance(force) {
 
   if (!steps.launched) {
     const prompt = steps.seeded.brief + '\n\nYou are the new session. Read the handoff at ' +
-      `http://127.0.0.1:8160/v1/session.${short}/handoff, then pick up the work it names.`;
+      `http://127.0.0.1:8160/v1/session.${short}/handoff, choose exactly one ref from the frontier above, announce it with ` +
+      '`node scripts/session-start.mjs --session <your id> --take <ref>` from C:/AI/hydra-local, then work that ref and nothing else.';
     const launched = await launchAgent(prompt, `cycle-live-${short}`);
     if (!launched.ok) return { ok: false, step: 'launch', error: launched.error };
     await storePut('cycle.' + short, 'launched', { at: new Date().toISOString(), pid: launched.pid, row: launched.row });
@@ -1576,6 +1577,14 @@ async function buildSeedBrief() {
       .map((n) => `${n.ref}:${n.verdict}`).slice(0, 6).join(' ');
     bits.push(`LAN: ${c.alive}/${c.nodes} up, ${c.services ?? '?'} services. Not alive — ${verdicts || 'none'}.`);
   } catch { bits.push('LAN: mirror not answering.'); }
+  try {
+    const fr = await (await fetch('http://127.0.0.1:8135/api/frontier.json', { signal: AbortSignal.timeout(4000) })).json();
+    const f = fr.frontier || {};
+    const c = f.counts || {};
+    const up = (f.takeUp || []).slice(0, 3).map((n) => `${n.ref} ${n.title}`).join(' · ');
+    bits.push(`Frontier: ${c.active ?? '?'} active, ${c.parked ?? '?'} waiting, ${c.blocked ?? '?'} blocked, ${c.done ?? '?'} done.` +
+      (up ? ` Take up: ${up}.` : '') + ' Full brief: http://127.0.0.1:8135/api/frontier.md');
+  } catch { bits.push('Frontier: the train of thought is not answering — work from the board instead.'); }
   try {
     const cy = await (await fetch('http://127.0.0.1:8161/entries', { signal: AbortSignal.timeout(3000) })).json();
     const drift = (cy.rows || []).filter((r) => r.drift && r.drift !== 'in sync').map((r) => r.id);
@@ -1859,6 +1868,8 @@ const server = http.createServer(async (req, res) => {
 
     /* The session cycle, as the Phoenix Cycle entries drive it. */
     if (req.method === 'GET' && p === '/api/cycle/status') return send(res, 200, await cycleStatus());
+    /* What a new session would be handed, verbatim and read-only — so the brief can be judged before it is used. */
+    if (req.method === 'GET' && p === '/api/cycle/seed') return send(res, 200, { ok: true, brief: await buildSeedBrief() });
     /* GET is the shape a Phoenix Cycle entry can ask for: action.http is a URL, method defaults GET, and an entry
        cannot send a body. Both refuse to act unless the door was started with --cycle-auto (or ?force=1 is asked for
        by hand), so a beat can measure without ever spending an agent turn. */

@@ -21,6 +21,7 @@ import {
   sessionFileName,
   toIndexRow,
 } from './render.js';
+import { readLinks, servingMap } from './links.js';
 import type { Card, Diary, DiaryData, IndexRow, Seance, SiteStats } from './types.js';
 
 export interface SiteOptions {
@@ -158,11 +159,18 @@ export class Site {
     let pages = 0;
     let withDiary = 0;
 
+    /* Which intention each session announced it was serving (session-links.jsonl). The API already joins this; the
+       built page carried the rows without it, so the badge never appeared on the static index. */
+    const serving = servingMap(readLinks(this.options.dataDir));
+
     for (const card of cards) {
       const diary = this.data.diary(card.id);
       const seances = this.data.seancesFor(card.id);
       if (diary) withDiary += 1;
-      rows.push(toIndexRow(card, diary, seances));
+      const row = toIndexRow(card, diary, seances) as any;
+      const serves = serving.get(card.id);
+      if (serves && serves.length) row.serving = serves;
+      rows.push(row);
       // Per-page stamp = that session's own last movement (startedAt/lastActivityAt are epoch
       // SECONDS, generatedAt is milliseconds). Stable while the session is idle, so an idle
       // page is byte-identical between scans and write() skips it.
