@@ -62,6 +62,14 @@ const MAX_AUDIO_BYTES = 30 * 1024 * 1024;
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), '[portal]', ...a);
 
+/* A phone must never see the door vanish because one request threw: log it and keep serving the page. */
+process.on('uncaughtException', (e) => {
+  try { log('uncaught', (e && (e.stack || e.message)) ? String(e.stack || e.message).split('\n').slice(0, 2).join(' | ') : String(e)); } catch {}
+});
+process.on('unhandledRejection', (e) => {
+  try { log('unhandled', (e && (e.stack || e.message)) ? String(e.stack || e.message).split('\n').slice(0, 2).join(' | ') : String(e)); } catch {}
+});
+
 /* ------------------------------------------------------------------ helpers */
 
 const j = async (url, opts = {}, timeout = 30000) => {
@@ -376,6 +384,7 @@ async function streamSay(res, text) {
   });
   const frame = (ev, data) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch {} };
   const hb = setInterval(() => { try { res.write(': keepalive\n\n'); } catch {} }, 10000);
+  let noteTimer = null;
   const done = (payload) => {
     clearInterval(hb); clearInterval(noteTimer);
     frame('done', { ...payload, ms: Date.now() - t0 });
