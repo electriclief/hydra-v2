@@ -56,6 +56,8 @@ export interface MonitorCard {
   audio?: string;
   /** buttons someone can tap to answer, when the card is asking something */
   options?: string[];
+  /** goal only: one number, when the goal is measurable — {done, total} plus the fraction, never a sentence */
+  progress?: { done: number; total: number; pct: number };
 }
 
 export interface MonitorState {
@@ -569,11 +571,31 @@ export function createServer(options: ServerOptions): http.Server {
           return;
         }
         const kind = (['question', 'output', 'goal', 'note', 'speaker'].includes(String(body.kind)) ? String(body.kind) : 'note') as MonitorCard['kind'];
+        /* A goal that can be counted says so as a number. Accept 0..1, 0..100, or {done,total} — all normalised to
+           {done,total,pct} on the card, so a renderer never has to guess what "progress" meant. */
+        let progress: MonitorCard['progress'] | undefined;
+        const raw = body.progress as unknown;
+        if (raw != null) {
+          let done = NaN;
+          let total = NaN;
+          if (typeof raw === 'number') {
+            if (raw > 0 && raw <= 1) { done = raw; total = 1; }
+            else if (raw > 1 && raw <= 100) { done = raw; total = 100; }
+          } else if (raw && typeof raw === 'object') {
+            const o = raw as Record<string, unknown>;
+            done = Number(o.done);
+            total = Number(o.total);
+          }
+          if (Number.isFinite(done) && Number.isFinite(total) && total > 0) {
+            progress = { done, total, pct: Math.max(0, Math.min(100, Math.round((done / total) * 100))) };
+          }
+        }
         pushCard({
           kind,
           title,
           text,
           at: new Date().toISOString(),
+          ...(progress ? { progress } : {}),
           ...(body.character ? { character: String(body.character) } : {}),
           ...(body.audio ? { audio: String(body.audio) } : {}),
           ...(Array.isArray(body.options) ? { options: body.options.map(String) } : {}),

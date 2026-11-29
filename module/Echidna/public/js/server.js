@@ -445,11 +445,28 @@ function createServer(options) {
           return;
         }
         const kind = ["question", "output", "goal", "note", "speaker"].includes(String(body.kind)) ? String(body.kind) : "note";
+        let progress;
+        const raw = body.progress;
+        if (raw != null) {
+          let done = NaN;
+          let total = NaN;
+          if (typeof raw === "number") {
+            if (raw > 0 && raw <= 1) { done = raw; total = 1; }
+            else if (raw > 1 && raw <= 100) { done = raw; total = 100; }
+          } else if (raw && typeof raw === "object") {
+            done = Number(raw.done);
+            total = Number(raw.total);
+          }
+          if (Number.isFinite(done) && Number.isFinite(total) && total > 0) {
+            progress = { done, total, pct: Math.max(0, Math.min(100, Math.round(done / total * 100))) };
+          }
+        }
         pushCard({
           kind,
           title,
           text,
           at: (/* @__PURE__ */ new Date()).toISOString(),
+          ...progress ? { progress } : {},
           ...body.character ? { character: String(body.character) } : {},
           ...body.audio ? { audio: String(body.audio) } : {},
           ...Array.isArray(body.options) ? { options: body.options.map(String) } : {}
