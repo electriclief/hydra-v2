@@ -504,6 +504,8 @@
       seenDisplayAt = p0.at;
       state.pages = d.pages; state.count = d.count || d.pages.length;
       if(state.page === 0) drawPage();
+      /* A standing page (counts, "choose one") is furniture, not speech: she should not read the furniture. */
+      if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }
       if(state.persona === 'echidna' && spokenAt !== p0.at){
         spokenAt = p0.at;
         unlockAudio();
