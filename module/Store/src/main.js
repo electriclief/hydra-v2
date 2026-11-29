@@ -1,0 +1,316 @@
+#!/usr/bin/env node
+/**
+ * Store — the document store. One SQLite file, addressed by collection and key.
+ *
+ * You never write SQL here. The surface is documents:
+ *
+ *   PUT    /v1/<coll>/<key>      the body IS the document (or {doc:{...}})
+ *   GET    /v1/<coll>/<key>      the document, plus its rev and timestamps
+ *   DELETE /v1/<coll>/<key>      tombstone — kept, marked, never silently lost
+ *   LIST   /v1/<coll>?prefix=&limit=&sort=
+ *   FIND   /v1/<coll>?where=kind:preference,tag:x
+ *   SEARCH /v1/search?q=&coll=   FTS5, ranked, with snippets
+ *   EXPORT /v1/export?coll=      JSONL, one document per line (git and `less` can read it)
+ *   POST   /mcp                  JSON-RPC: initialize → tools/list → tools/call
+ *
+ * Under it: three tables and an FTS index. Collections are created by writing to them. A collection is a namespace,
+ * not a schema — a fact document and a profile document can live side by side and share nothing.
+ *
+ *   node src/main.js --port 8160 --host 0.0.0.0
+ */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+
+const HERE = __dirname;
+const ROOT = path.resolve(HERE, '..');
+const DATA = path.join(ROOT, 'data');
+fs.mkdirSync(DATA, { recursive: true });
+const DB_FILE = path.join(DATA, 'store.db');
+
+function argOf(name, fallback) {
+  const i = process.argv.indexOf(name);
+  return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+const PORT = Number(argOf('--port', process.env.STORE_PORT || 8160));
+const HOST = argOf('--host', '0.0.0.0');
+const started = new Date().toISOString();
+let puts = 0, gets = 0, searches = 0;
+
+const db = new DatabaseSync(DB_FILE);
+db.exec(`
+  pragma journal_mode = wal;
+  pragma synchronous = normal;
+  create table if not exists docs (
+    coll       text not null,
+    key        text not null,
+    json       text not null,
+    rev        integer not null default 1,
+    created_at real not null,
+    updated_at real not null,
+    deleted    integer not null default 0,
+    hash       text,
+    by         text,
+    primary key (coll, key)
+  );
+  create table if not exists collections (name text primary key, docs integer not null default 0, updated_at real);
+  create index if not exists docs_coll on docs (coll, deleted);
+  create virtual table if not exists docs_fts using fts5 (coll, key, body, tokenize = 'unicode61');
+`);
+
+function log(...a) { console.log(new Date().toISOString().slice(11, 19), ...a); }
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+const nowS = () => Date.now() / 1000;
+
+function tidyColl(coll, key) {
+  if (!coll || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(coll)) throw new Error('collection must be a dotted slug');
+  if (!key || key.length > 200) throw new Error('key is required (200 chars max)');
+}
+
+function put(coll, key, doc, by) {
+  tidyColl(coll, key);
+  const at = nowS();
+  const json = JSON.stringify(doc === undefined ? null : doc);
+  const row = db.prepare('select rowid, created_at, rev from docs where coll = ? and key = ?').get(coll, key);
+  const rev = row ? Number(row.rev) + 1 : 1;
+  const created = row ? Number(row.created_at) : at;
+  db.prepare(`insert into docs (coll, key, json, rev, created_at, updated_at, deleted, hash, by)
+              values (?, ?, ?, ?, ?, ?, 0, ?, ?)
+              on conflict (coll, key) do update set
+                json = excluded.json, rev = excluded.rev, updated_at = excluded.updated_at,
+                deleted = 0, hash = excluded.hash, by = excluded.by`)
+    .run(coll, key, json, rev, created, at, sha(json), String(by || '').slice(0, 60));
+  const rid = db.prepare('select rowid from docs where coll = ? and key = ?').get(coll, key).rowid;
+  db.prepare('delete from docs_fts where rowid = ?').run(rid);
+  db.prepare('insert into docs_fts (rowid, coll, key, body) values (?, ?, ?, ?)').run(rid, coll, key, json);
+  db.prepare(`insert into collections (name, docs, updated_at) values (?, 1, ?)
+              on conflict (name) do update set docs = (select count(*) from docs where coll = ? and deleted = 0),
+                                               updated_at = excluded.updated_at`).run(coll, at, coll);
+  puts += 1;
+  return { ok: true, coll, key, rev, created_at: created, updated_at: at, bytes: Buffer.byteLength(json) };
+}
+
+function get(coll, key) {
+  tidyColl(coll, key);
+  gets += 1;
+  const row = db.prepare('select json, rev, created_at, updated_at, deleted, hash, by from docs where coll = ? and key = ?').get(coll, key);
+  if (!row) return null;
+  if (Number(row.deleted) === 1) return { coll, key, deleted: true, rev: Number(row.rev), updated_at: Number(row.updated_at) };
+  return { coll, key, doc: JSON.parse(row.json), rev: Number(row.rev), created_at: Number(row.created_at),
+           updated_at: Number(row.updated_at), hash: row.hash, by: row.by || null };
+}
+
+function forget(coll, key, by) {
+  tidyColl(coll, key);
+  const row = db.prepare('select rev from docs where coll = ? and key = ?').get(coll, key);
+  if (!row) return null;
+  db.prepare('update docs set deleted = 1, updated_at = ?, rev = rev + 1, by = ? where coll = ? and key = ?')
+    .run(nowS(), String(by || '').slice(0, 60), coll, key);
+  db.prepare('delete from docs_fts where rowid = (select rowid from docs where coll = ? and key = ?)').run(coll, key);
+  db.prepare('update collections set docs = (select count(*) from docs where coll = ? and deleted = 0) where name = ?').run(coll, coll);
+  return { ok: true, coll, key, deleted: true };
+}
+
+function list(coll, { prefix = '', limit = 50, sort = '-updated', where = '' } = {}) {
+  tidyColl(coll, 'list');
+  const lim = Math.max(1, Math.min(500, Number(limit) || 50));
+  const order = sort === 'updated' ? 'updated_at asc' : sort === 'key' ? 'key asc' : 'updated_at desc';
+  const rows = db.prepare(`select key, json, rev, created_at, updated_at, hash, by from docs
+                             where coll = ? and deleted = 0 and key like ? order by ${order} limit ?`)
+    .all(coll, prefix ? prefix.replace(/[%_]/g, (m) => '\\' + m) + '%' : '%', lim);
+  let out = rows.map((r) => ({ key: r.key, doc: JSON.parse(r.json), rev: Number(r.rev),
+                               updated_at: Number(r.updated_at), hash: r.hash, by: r.by || null }));
+  if (where) {
+    const tests = where.split(',').map((t) => t.split(':')).filter((p) => p.length === 2).map(([k, v]) => [k.trim(), v.trim()]);
+    out = out.filter((r) => tests.every(([k, v]) => String(r.doc && r.doc[k]).toLowerCase() === v.toLowerCase()));
+  }
+  return { ok: true, coll, count: out.length, docs: out };
+}
+
+function search(q, coll = '') {
+  searches += 1;
+  const text = String(q || '').trim();
+  if (!text) return { ok: true, count: 0, hits: [] };
+  const safe = text.replace(/["*^:()\-]/g, ' ').split(/\s+/).filter(Boolean).map((t) => `"${t}"*`).join(' OR ');
+  try {
+    const rows = db.prepare(`select coll, key, snippet(docs_fts, 2, '[', ']', '…', 14) as snip, bm25(docs_fts) as score
+                               from docs_fts where docs_fts match ? and (? = '' or coll = ?)
+                               order by score limit 40`).all(safe, coll, coll);
+    return { ok: true, q: text, count: rows.length,
+             hits: rows.map((r) => ({ coll: r.coll, key: r.key, score: Math.round(Number(r.score) * 1000) / 1000, snippet: r.snip })) };
+  } catch (e) {
+    return { ok: false, error: 'search: ' + e.message };
+  }
+}
+
+function exportJsonl(coll) {
+  tidyColl(coll, 'export');
+  const rows = db.prepare('select key, json, rev, created_at, updated_at, deleted from docs where coll = ? order by key').all(coll);
+  return rows.map((r) => JSON.stringify({ coll, key: r.key, rev: Number(r.rev), created_at: Number(r.created_at),
+                                          updated_at: Number(r.updated_at), deleted: Number(r.deleted),
+                                          doc: JSON.parse(r.json) })).join('\n') + (rows.length ? '\n' : '');
+}
+
+function snapshot() {
+  const docs = db.prepare('select count(*) c from docs where deleted = 0').get().c;
+  const tombs = db.prepare('select count(*) c from docs where deleted = 1').get().c;
+  const colls = db.prepare('select name, docs, updated_at from collections order by name').all();
+  let bytes = 0;
+  for (const f of [DB_FILE, DB_FILE + '-wal']) { try { bytes += fs.statSync(f).size; } catch {} }
+  return { ok: true, door: 'store', port: PORT, db: DB_FILE, bytes, docs: Number(docs), tombstones: Number(tombs),
+           collections: colls.map((c) => ({ name: c.name, docs: Number(c.docs), updated_at: Number(c.updated_at) })),
+           puts, gets, searches, started, at: new Date().toISOString() };
+}
+
+/* ------------------------------------------------------------------ MCP */
+
+const TOOLS = [
+  {
+    name: 'memory_put',
+    description: 'STORE one document — a fact, a profile, a handoff, a receipt — under a collection and key. Collections are namespaces (user.sophion, session.abc123, cycle.run42), not schemas. Putting the same key again bumps rev and replaces the document; created_at is kept.',
+    inputSchema: { type: 'object', properties: {
+      coll: { type: 'string', description: 'Collection, dotted slug — e.g. user.sophion.' },
+      key: { type: 'string', description: 'Key inside the collection — e.g. profile, or fact.9f2c.' },
+      doc: { type: 'object', description: 'The document. Any JSON object: {"text": "...", "at": "...", "source": "..."}.' },
+      by: { type: 'string', description: 'Who wrote it (optional, recorded).' } },
+      required: ['coll', 'key', 'doc'] },
+    run: (a) => put(String(a.coll), String(a.key), a.doc, a.by)
+  },
+  {
+    name: 'memory_get',
+    description: 'READ one document by collection and key. A tombstoned key comes back marked deleted rather than missing, so a forgotten thing is never confused with a thing that never existed.',
+    inputSchema: { type: 'object', properties: { coll: { type: 'string' }, key: { type: 'string' } }, required: ['coll', 'key'] },
+    run: (a) => get(String(a.coll), String(a.key)) || { ok: false, error: 'no such document' }
+  },
+  {
+    name: 'memory_list',
+    description: 'LIST a collection, newest-updated first by default. Use prefix to walk one family of keys (prefix "fact." gives every fact). sort: -updated (default), updated, key.',
+    inputSchema: { type: 'object', properties: {
+      coll: { type: 'string' }, prefix: { type: 'string' }, limit: { type: 'number' },
+      sort: { type: 'string', enum: ['-updated', 'updated', 'key'] }, where: { type: 'string', description: 'field:value pairs, comma separated' } },
+      required: ['coll'] },
+    run: (a) => list(String(a.coll), { prefix: a.prefix || '', limit: a.limit, sort: a.sort || '-updated', where: a.where || '' })
+  },
+  {
+    name: 'memory_search',
+    description: 'FULL-TEXT search across documents (SQLite FTS5, ranked, with snippets). Use this to answer "what do we know about X" before asking a person. Omit coll to search everything.',
+    inputSchema: { type: 'object', properties: { q: { type: 'string' }, coll: { type: 'string' } }, required: ['q'] },
+    run: (a) => search(String(a.q), a.coll ? String(a.coll) : '')
+  },
+  {
+    name: 'memory_forget',
+    description: 'TOMBSTONE a document — it stops appearing in list/search but stays on disk with its rev, so a deletion is auditable. Nothing is ever hard-deleted by an agent.',
+    inputSchema: { type: 'object', properties: { coll: { type: 'string' }, key: { type: 'string' }, by: { type: 'string' } }, required: ['coll', 'key'] },
+    run: (a) => forget(String(a.coll), String(a.key), a.by) || { ok: false, error: 'no such document' }
+  }
+];
+
+const INSTRUCTIONS = [
+  'Store — the durable document store. Collections are namespaces, keys are documents.',
+  'Write with memory_put, read with memory_get, walk a family with memory_list (prefix), find things you do not know the key of with memory_search, retire with memory_forget (tombstone).',
+  'Memories about a person live under user.<name>.profile and user.<name>.fact.<id>. A session handoff lives under session.<short>.handoff.'
+].join('\n');
+
+function mcpCall(msg) {
+  const id = msg.id ?? null;
+  const ok = (result) => ({ jsonrpc: '2.0', id, result });
+  const fail = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+  const tool = String(msg.params?.name || '');
+  const args = msg.params?.arguments || {};
+  switch (msg.method) {
+    case 'initialize':
+      return ok({ protocolVersion: '2025-06-18', capabilities: { tools: {} },
+                  serverInfo: { name: 'store', version: '0.1.0' }, instructions: INSTRUCTIONS });
+    case 'notifications/initialized': return null;
+    case 'ping': return ok({});
+    case 'tools/list': return ok({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+    case 'tools/call': {
+      const t = TOOLS.find((x) => x.name === tool);
+      if (!t) return fail(-32602, `unknown tool: ${tool} — call tools/list`);
+      try {
+        const out = t.run(args);
+        return ok({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] });
+      } catch (e) {
+        return ok({ content: [{ type: 'text', text: 'refused: ' + e.message }], isError: true });
+      }
+    }
+    default:
+      return fail(-32601, `unknown method: ${msg.method}`);
+  }
+}
+
+/* ------------------------------------------------------------------ http */
+
+function readBody(req, cap = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const parts = [];
+    req.on('data', (b) => { size += b.length; if (size > cap) { reject(new Error('body too large')); req.destroy(); return; } parts.push(b); });
+    req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  const text = typeof body === 'string' ? body : JSON.stringify(body, null, 2);
+  res.writeHead(status, { 'content-type': type, 'content-length': Buffer.byteLength(text), 'access-control-allow-origin': '*' });
+  res.end(text);
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const p = url.pathname.replace(/\/+$/, '') || '/';
+  const q = url.searchParams;
+  try {
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,PUT,DELETE,POST,OPTIONS', 'access-control-allow-headers': 'content-type' }); return res.end(); }
+    if (p === '/' || p === '/health') return send(res, 200, snapshot());
+    if (p === '/mcp' && req.method === 'POST') {
+      const body = await readBody(req);
+      let msg; try { msg = JSON.parse(body || '{}'); } catch { return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'bad json' } }); }
+      const reply = mcpCall(msg);
+      if (!reply) { res.writeHead(202, { 'content-type': 'text/plain' }); return res.end(); }
+      return send(res, 200, reply);
+    }
+    if (p === '/v1/search') return send(res, 200, search(q.get('q'), q.get('coll') || ''));
+    if (p === '/v1/export') {
+      const coll = q.get('coll') || '';
+      try { return send(res, 200, exportJsonl(coll), 'application/x-ndjson; charset=utf-8'); }
+      catch (e) { return send(res, 400, { ok: false, error: e.message }); }
+    }
+    const m = /^\/v1\/([^/]+)(?:\/(.+))?$/.exec(p);
+    if (m) {
+      const coll = decodeURIComponent(m[1]);
+      const key = m[2] ? decodeURIComponent(m[2]) : '';
+      try {
+        if (req.method === 'GET' && !key) return send(res, 200, list(coll, { prefix: q.get('prefix') || '', limit: q.get('limit'), sort: q.get('sort') || '-updated', where: q.get('where') || '' }));
+        if (req.method === 'GET' && key) {
+          const r = get(coll, key);
+          return r ? send(res, 200, r) : send(res, 404, { ok: false, error: 'no such document', coll, key });
+        }
+        if (req.method === 'PUT' && key) {
+          const body = await readBody(req);
+          let doc; try { doc = JSON.parse(body || 'null'); } catch { return send(res, 400, { ok: false, error: 'body must be json' }); }
+          const by = String(req.headers['x-store-by'] || 'http');
+          const payload = doc && typeof doc === 'object' && 'doc' in doc && Object.keys(doc).length === 1 ? doc.doc : doc;
+          return send(res, 200, put(coll, key, payload, by));
+        }
+        if (req.method === 'DELETE' && key) {
+          const r = forget(coll, key, String(req.headers['x-store-by'] || 'http'));
+          return r ? send(res, 200, r) : send(res, 404, { ok: false, error: 'no such document', coll, key });
+        }
+      } catch (e) {
+        return send(res, 400, { ok: false, error: e.message });
+      }
+    }
+    return send(res, 404, { ok: false, error: 'nothing here',
+      paths: ['/', '/health', '/v1/<coll>', '/v1/<coll>/<key>', '/v1/search?q=', '/v1/export?coll=', '/mcp'] });
+  } catch (e) {
+    log('error', p, e.message);
+    try { send(res, 500, { ok: false, error: e.message }); } catch {}
+  }
+});
+
+server.listen(PORT, HOST, () => log(`store up on http://${HOST}:${PORT} — ${DB_FILE}`));
+process.on('SIGINT', () => { try { db.close(); } catch {} process.exit(0); });
+process.on('SIGTERM', () => { try { db.close(); } catch {} process.exit(0); });

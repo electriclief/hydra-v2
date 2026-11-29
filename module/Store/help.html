@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Store — the document store</title>
+<style>
+  body{font:15px/1.55 system-ui,Segoe UI,sans-serif;max-width:52rem;margin:2.5rem auto;padding:0 1.2rem;color:#1d1d1f;background:#fbfbfa}
+  h1{font-size:1.5rem;margin:0 0 .3rem} h2{font-size:1.05rem;margin:2rem 0 .5rem;letter-spacing:.02em}
+  code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+  pre{background:#fff;border:1px solid #e5e3df;border-radius:8px;padding:.8rem 1rem;overflow:auto}
+  p{margin:.5rem 0} .dim{color:#6b6b6b}
+</style>
+</head>
+<body>
+<h1>Store</h1>
+<p class="dim">One SQLite file. Collections of JSON documents, addressed by collection and key. No SQL on the surface.</p>
+
+<h2 id="summary">Summary</h2>
+<p><b>Store keeps what must survive a restart.</b> Every other durable thing in Hydra is a whole-file JSON rewrite
+inside one module's <code>data/</code> — no locking, no history, no query. Store is one file with transactions, a
+revision per document, tombstones instead of deletes, and a full-text index. Collections are namespaces, not schemas:
+<code>user.sophion</code> and <code>session.8f270a97</code> share nothing and need no migration.</p>
+
+<h2 id="concepts">Concepts</h2>
+<p><b>Collection</b> — a dotted slug: <code>user.sophion</code>, <code>user.bernie</code>, <code>session.&lt;short&gt;</code>,
+<code>cycle.&lt;run&gt;</code>. Created by writing to it.</p>
+<p><b>Key</b> — a document's name inside its collection: <code>profile</code>, <code>fact.9f2c</code>,
+<code>handoff</code>. Same key again = a new revision; <code>created_at</code> is kept.</p>
+<p><b>Document</b> — any JSON object. No schema is declared anywhere; fields are whatever the writer wrote.</p>
+<p><b>Rev</b> — a counter that increments on every write, so two writers can see each other.</p>
+<p><b>Tombstone</b> — a forgotten key stays on disk, marked <code>deleted</code>. A forgotten thing is never confused
+with a thing that never existed.</p>
+
+<h2 id="wiring">Wiring</h2>
+<pre>PUT    /v1/&lt;coll&gt;/&lt;key&gt;                   the body is the document
+GET    /v1/&lt;coll&gt;/&lt;key&gt;
+DELETE /v1/&lt;coll&gt;/&lt;key&gt;                   tombstone
+LIST   /v1/&lt;coll&gt;?prefix=&amp;limit=&amp;sort=     sort: -updated | updated | key
+FIND   /v1/&lt;coll&gt;?where=kind:family       equality on document fields
+SEARCH /v1/search?q=&amp;coll=                FTS5, ranked, snippets
+EXPORT /v1/export?coll=                   JSONL, one document per line
+POST   /mcp                                JSON-RPC: initialize → tools/list → tools/call</pre>
+<p>MCP tools: <code>memory_put</code>, <code>memory_get</code>, <code>memory_list</code>, <code>memory_search</code>,
+<code>memory_forget</code> — an agent remembers without knowing HTTP.</p>
+<p class="dim">Port 8160 · started through ProcessWrapper, visible in the app · data lives in
+<code>module/Store/data/store.db</code> (WAL, so -wal and -shm sit beside it).</p>
+
+<h2 id="contract">Contract</h2>
+<pre>{
+  "door": "store",
+  "port": 8160,
+  "file": "data/store.db",
+  "tables": ["docs (coll,key,json,rev,created_at,updated_at,deleted,hash,by)",
+             "collections (name,docs,updated_at)",
+             "docs_fts (FTS5 over coll,key,body)"],
+  "verbs": ["put", "get", "forget", "list", "find", "search", "export", "mcp"],
+  "guarantees": ["created_at survives a rewrite", "rev increments on every write",
+                 "delete is a tombstone, never a hard delete", "docs_fts is kept in step with docs on every write"],
+  "conventions": {
+    "user.<name>.profile": "one document per person",
+    "user.<name>.fact.<id>": "one fact per document, append-only",
+    "session.<short>.handoff": "written when a conversation wraps up",
+    "cycle.<run>.step.<n>": "a Phoenix Cycle step receipt"
+  },
+  "not_it": ["not Hydra State (that is memory-only, a phone book)",
+             "not a scheduler", "not a secret store — the LAN has no credentials by rule"]
+}</pre>
+</body>
+</html>

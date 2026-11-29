@@ -1,0 +1,9 @@
+{
+  "name": "Store",
+  "kind": "document-store",
+  "port": 8160,
+  "start": "\"%LOCALAPPDATA%\\hermes\\node\\node.exe\" src/main.js --port 8160 --host 0.0.0.0",
+  "wiredAtBoot": true,
+  "what": "The durable document store: collections of JSON documents in ONE sqlite file, addressed by collection and key. No SQL on the surface — put, get, list a prefix, search full text, tombstone, export JSONL. Collections are namespaces (user.sophion, session.<short>, cycle.<run>), not schemas. Speaks MCP (POST /mcp: memory_put, memory_get, memory_list, memory_search, memory_forget) so an agent can remember without knowing HTTP, and plain HTTP for everything else.",
+  "note": "Memories about a person go under user.<name>.profile and user.<name>.fact.<id>. A ended conversation leaves session.<short>.handoff. Writes are the only path to durability in Hydra that is transactional — every module's data/*.json is a whole-file rewrite with no locking."
+}
