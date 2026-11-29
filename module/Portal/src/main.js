@@ -1029,9 +1029,10 @@ async function pumpState() {
     REF = (r.body && (r.body.ref || (r.body.id && r.body.id.ref))) || null;
     if (!REF) {
       const s = await j(`${STATE}/api/state`, {}, 4000);
-      const keys = Array.isArray(s.body && s.body.entries)
-        ? s.body.entries.map((e) => e.path || e.key)
-        : Object.keys((s.body && s.body.state) || {});
+      const body = (s.body && (s.body.entries || s.body.state)) || {};
+      const keys = Array.isArray(body)
+        ? body.map((e) => e.path || e.key)
+        : Object.keys(body);
       const hit = keys.find((k) => /^node\.[^.]+\.id$/.test(k || ''));
       if (hit) REF = hit.split('.')[1];
     }
@@ -1043,6 +1044,41 @@ async function pumpState() {
     body: JSON.stringify({ name: `node.${REF}.portal`, content: value }),
   }, 5000).catch(() => {});
   return value;
+}
+
+
+/**
+ * Page 0 is supposed to reflect the last thing said — but a turn typed at the desk never passes through this door,
+ * so the phone kept showing an old bite until the next phone turn. The store is the shared truth: watch the last
+ * assistant message for the session and condense it when it is newer than what the display shows.
+ */
+function lastAssistant(sessionId) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(process.env.LOCALAPPDATA || 'C:/Users/User/AppData/Local', 'hermes', 'state.db'), { readOnly: true });
+    const row = db.prepare(`select id, content, timestamp from messages
+                              where session_id = ? and role = 'assistant' and length(coalesce(content,'')) > 24
+                              order by rowid desc limit 1`).get(sessionId);
+    db.close();
+    return row || null;
+  } catch { return null; }
+}
+
+let watching = false;
+async function followDeskTurns() {
+  if (watching) return;
+  watching = true;
+  try {
+    const inst = await resolveInstance();
+    const row = inst.sessionId ? lastAssistant(inst.sessionId) : null;
+    if (!row) return;
+    const said = Number(row.timestamp) || 0;
+    const shown = DISPLAY && DISPLAY.at ? Date.parse(DISPLAY.at) / 1000 : 0;
+    if (said <= shown + 1) return;
+    const c = await condense(row.content);
+    setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon, said: row.id });
+    log('display follows the desk', String(row.id), c.by);
+  } catch { /* a poll that fails is not news */ } finally { watching = false; }
 }
 
 /* -------------------------------------------------------------------- router */
@@ -1259,4 +1295,5 @@ server.listen(PORT, HOST, async () => {
   if (!sttAvailable()) log('WARNING: whisper missing (' + WHISPER_BIN + ' / ' + WHISPER_MODEL + ') — mic uploads will 503');
   pumpState().then((v) => log('state', JSON.stringify(v))).catch(() => {});
   setInterval(() => pumpState().catch(() => {}), 30000).unref();
+  setInterval(() => followDeskTurns().catch(() => {}), 6000).unref();
 });

@@ -474,14 +474,44 @@
   }
 
   /* The build stamp tells the operator whether the phone is running the page he thinks it is. */
+  let pageBuild = null;
   async function stampBuild(){
     try{
       const h = await (await fetch('health', {cache:'no-store'})).json();
-      if(h && h.build){ const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
-        const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice; }
+      if(h && h.build){
+        if(pageBuild === null) pageBuild = h.build;
+        else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page */ location.reload(); return; }
+        const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
+        const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice;
+      }
     }catch(e){}
   }
+  setInterval(stampBuild, 45000);
   stampBuild();
+
+  /* Page 0 belongs to the last thing said, even when it was said at the desk. Poll it, and speak a display that is
+     new since the last one we saw — that is the difference between "the voice is available" and "the voice talks". */
+  let seenDisplayAt = null, spokenAt = null;
+  async function followDisplay(){
+    if(state.busy || document.hidden) return;
+    try{
+      const d = await (await fetch('api/pages', {cache:'no-store'})).json();
+      const p0 = d && d.pages && d.pages[0];
+      if(!p0 || p0.kind !== 'display') return;
+      if(seenDisplayAt === null){ seenDisplayAt = p0.at; spokenAt = p0.at; return; }
+      if(p0.at === seenDisplayAt) return;
+      seenDisplayAt = p0.at;
+      state.pages = d.pages; state.count = d.count || d.pages.length;
+      if(state.page === 0) drawPage();
+      if(state.persona === 'echidna' && spokenAt !== p0.at){
+        spokenAt = p0.at;
+        unlockAudio();
+        const line = (p0.lines && p0.lines[0]) || p0.bite;
+        if(line) speakAnswer(line, true).catch(() => {});
+      }
+    }catch(e){}
+  }
+  setInterval(followDisplay, 6000);
 
   async function refreshInstance(){
     try{
@@ -629,10 +659,16 @@
         return true;
       }catch(e){ addNote('<div class="err">could not decode the audio: ' + esc(e.message) + '</div>'); }
     }
+    if(actx && actx.state === 'suspended') await actx.resume().catch(() => {});
     const url = URL.createObjectURL(new Blob([bytes], {type: type}));
     const a = new Audio(url);
     a.onended = () => URL.revokeObjectURL(url);
-    await a.play();
+    try{
+      await a.play();
+    }catch(err){
+      addNote('<div class="err">sound is blocked until you touch the page — tap 🔊 to start it</div>');
+      throw err;
+    }
     return true;
   }
 
@@ -712,6 +748,7 @@
 
   async function ask(q){
     if(state.busy) return;
+    unlockAudio();   /* synchronous, inside the tap — the one moment Chrome grants audio for this page */
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
     if(state.persona === 'echidna') workingBite('listening…');
