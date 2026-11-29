@@ -623,6 +623,23 @@
      piece of instrumentation, so it should be pokeable without a debugger. */
   window.__portalBoard = { reset: boardReset, row: boardRow, done: boardDone, note: boardNote, finish: boardFinish, state: board };
 
+  /* WHO IS HOLDING THE PHONE. Every path is the page (/Sophion, /Jim, /Bernie) and the first segment is the name.
+     Every request this page makes carries it, so each person has their own conversation, their own voice and their
+     own page 0 — no permissions, just separate small talk. */
+  const USER = (location.pathname.replace(/^\/+|\/+$/g, '') || '').split('/')[0];
+  if (USER) {
+    const _fetch = window.fetch.bind(window);
+    window.fetch = (url, opts) => {
+      if (typeof url === 'string' && !/^[a-z]+:/i.test(url)) {
+        url += (url.includes('?') ? '&' : '?') + 'u=' + encodeURIComponent(USER);
+      }
+      return _fetch(url, opts);
+    };
+    const tag = document.querySelector('header .left span:last-child');
+    if (tag) tag.textContent = 'Hydra · ' + USER;
+    document.title = 'Portal · ' + USER;
+  }
+
   const NL = String.fromCharCode(10);
 
   function frames(buf, onFrame){

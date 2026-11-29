@@ -536,9 +536,18 @@ function serveFile(res, file) {
  * summary composed from facts — the way a person would open the conversation: "58 active, 5 waiting. Choose one, or
  * start a new task?"
  */
-let DISPLAY = null;
+/* One node, many people. Every path is the page, and the first segment is who is holding the phone:
+ *   /            the desk session (the operator's own conversation)
+ *   /Sophion     Sophion's conversation, its own resident child and its own page
+ * There is no permission anywhere in this — everyone is a full user. The name exists so that small talk stays
+ * theirs: "how is your daughter" must not be answered with someone else's daughter.
+ */
+const DISPLAYS = new Map();          /* user key ('' = the desk) -> display */
+const displayKey = (u) => String(u || '').trim().toLowerCase().slice(0, 32);
 
-function setDisplay(title, text, voice, extra = {}) {
+function displayFor(user) { return DISPLAYS.get(displayKey(user)) || null; }
+
+function setDisplay(title, text, voice, extra = {}, user = '') {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return;
   const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
@@ -550,8 +559,8 @@ function setDisplay(title, text, voice, extra = {}) {
     if (lines.length >= 3) break;
   }
   if (cur.trim() && lines.length < 3) lines.push(cur.trim());
-  DISPLAY = { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session',
-              bite: extra.bite || null, icon: extra.icon || null };
+  DISPLAYS.set(displayKey(user), { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session',
+              bite: extra.bite || null, icon: extra.icon || null });
 }
 
 function standingDisplay(counts, rows) {
@@ -565,7 +574,7 @@ function standingDisplay(counts, rows) {
            bite: `${active} active · ${waiting} waiting`, icon: '🐍' };
 }
 
-async function composePages() {
+async function composePages(user = '') {
   const inst = await resolveInstance();
   const [mir, tot] = await Promise.all([
     j(`${MIRROR}/api/lan.json`, {}, 5000),
@@ -576,7 +585,7 @@ async function composePages() {
   const nodes = (mir.ok && mir.body && mir.body.nodes) || [];
   const rows = (tot.ok && tot.body && tot.body.rows) || [];
 
-  const head = DISPLAY || standingDisplay(counts, rows);
+  const head = displayFor(user) || standingDisplay(counts, rows);
   pages.push({
     kind: 'display',
     title: head.title,
@@ -1064,11 +1073,64 @@ function deskBusy(sessionId) {
  * falls back to the road it has always had.
  */
 const WARM = String(process.env.PORTAL_WARM || 'http://127.0.0.1:8899').replace(/\/$/, '');
+
+/* ------------------------------------------------------------------ people ---
+ * Every path is the page; the first segment is who is holding the phone. No permissions anywhere — everyone is a
+ * full user, and the name exists only so that small talk stays theirs. Each person gets their own session, their own
+ * resident child, their own page 0, and their own family details.
+ */
+const USERS_FILE = path.join(ROOT, 'data', 'users.json');
+const RESERVED = new Set(['', 'api', 'public', 'help', 'concept', 'health', 'favicon.ico', 'index.html']);
+
+function userOf(u) {
+  const raw = String(u.searchParams.get('u') || '').trim();
+  return /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(raw) ? raw : '';
+}
+
+function loadUsers() {
+  try { return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')); } catch { return {}; }
+}
+function saveUsers(db) {
+  try { fs.mkdirSync(path.dirname(USERS_FILE), { recursive: true }); fs.writeFileSync(USERS_FILE, JSON.stringify(db, null, 2)); }
+  catch (e) { log('users save failed', e.message); }
+}
+function userRecord(name) {
+  const db = loadUsers();
+  const key = name.toLowerCase();
+  if (!db[key]) db[key] = { name, sessionId: null, port: null, createdAt: new Date().toISOString() };
+  db[key].lastSeen = new Date().toISOString();
+  saveUsers(db);
+  return db[key];
+}
+function userSave(rec) {
+  const db = loadUsers();
+  db[rec.name.toLowerCase()] = rec;
+  saveUsers(db);
+}
+
+/** A session of their own, minted once with a one-shot that says nothing interesting. */
+function mintSession(name) {
+  return new Promise((resolve) => {
+    const prompt = `You are the portal assistant for ${name}. Reply with one word: ready.`;
+    const child = require('node:child_process').execFile(HERMES_BIN,
+      ['chat', '-q', prompt, '--oneshot', '-Q'],
+      { timeout: 240000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        /* the CLI prints the new session id on STDERR, not stdout — which is why the first two mints failed */
+        const m = String(`${stdout || ''}\n${stderr || ''}`).match(/session_id:\s*(\S+)/);
+        if (!m) log('mint failed', name, err ? err.message : 'no session id in output');
+        resolve(m ? m[1] : null);
+      });
+    child.on('error', () => resolve(null));
+  });
+}
+
 let warmPid = 0;
 
-async function warmHealth() {
+async function warmHealth(port) {
+  const base = port ? `http://127.0.0.1:${port}` : WARM;
   try {
-    const r = await j(`${WARM}/health`, {}, 3000);
+    const r = await j(`${base}/health`, {}, 3000);
     if (!r.ok || !r.body) return { ok: false };
     warmPid = Number(r.body.pid || warmPid) || warmPid;
     return { ok: !!r.body.ok, pid: r.body.pid, session: r.body.session, turns: r.body.turns, lastTurnMs: r.body.lastTurnMs };
@@ -1081,6 +1143,52 @@ async function warmHealth() {
  */
 const WRAPPER = String(process.env.PORTAL_WRAPPER || 'http://127.0.0.1:8125').replace(/\/$/, '');
 const PYTHON = process.env.PORTAL_PYTHON || 'C:/Users/User/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe';
+
+async function ensureWarmFor(user) {
+  if (!user) return ensureWarm();
+  const rec = userRecord(user);
+
+  if (!rec.sessionId) {
+    log('minting a session for', user);
+    rec.sessionId = await mintSession(user);
+    if (!rec.sessionId) return { ok: false, why: 'could not create a session for ' + user };
+    userSave(rec);
+    log('session for', user, rec.sessionId.slice(0, 22) + '…');
+  }
+  if (!rec.port) {
+    rec.port = 8900 + (Object.keys(loadUsers()).length % 60);
+    userSave(rec);
+  }
+
+  let h = await warmHealth(rec.port);
+  if (h.ok) return { ...h, port: rec.port, user };
+
+  const list = await j(`${WRAPPER}/api/processes`, {}, 5000).catch(() => ({ body: null }));
+  const rows = (list.body && (list.body.processes || list.body)) || [];
+  const name = `portal-warm-${user.toLowerCase()}`;
+  const already = Array.isArray(rows) && rows.find((r) => r && r.name === name);
+  if (!already) {
+    const r = await j(`${WRAPPER}/api/processes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        tag: 'portal',
+        command: PYTHON,
+        args: ['warm/warmchild.py', '--session', rec.sessionId, '--port', String(rec.port)],
+        cwd: ROOT,
+      }),
+    }, 15000).catch(() => ({ ok: false }));
+    log('warm spawn', name, r.ok ? 'requested' : 'failed');
+  }
+
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    h = await warmHealth(rec.port);
+    if (h.ok) { log('warm up', `${user} pid ${h.pid} on ${rec.port}`); return { ...h, port: rec.port, user }; }
+  }
+  return { ok: false, why: `the warm child for ${user} did not come up` };
+}
 
 async function ensureWarm() {
   let h = await warmHealth();
@@ -1116,9 +1224,10 @@ async function ensureWarm() {
   return { ok: false, why: 'the warm child did not come up' };
 }
 
-async function warmSay(text) {
+async function warmSay(text, port) {
+  const base = port ? `http://127.0.0.1:${port}` : WARM;
   const t0 = Date.now();
-  const r = await j(`${WARM}/turn`, {
+  const r = await j(`${base}/turn`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
@@ -1228,6 +1337,10 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) return serveFile(res, path.join(PUB, 'index.html'));
+    /* /Sophion, /Jim, /Bernie — the page for whoever is holding the phone. Everyone is a user; nothing is guarded. */
+    if (req.method === 'GET' && /^\/[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(p) && !RESERVED.has(p.slice(1).toLowerCase())) {
+      return serveFile(res, path.join(PUB, 'index.html'));
+    }
     if (req.method === 'GET' && p === '/help') return serveFile(res, path.join(ROOT, 'help.html'));
     if (req.method === 'GET' && p === '/concept') return serveFile(res, path.join(PUB, 'concept.html'));
     if (req.method === 'GET' && p.startsWith('/public/')) {
@@ -1307,7 +1420,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/pages') {
-      return send(res, 200, await composePages());
+      return send(res, 200, await composePages(userOf(u)));
     }
 
     if (req.method === 'GET' && p === '/api/sessions') {
@@ -1360,7 +1473,7 @@ const server = http.createServer(async (req, res) => {
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
       const c = await condense(text, String((body && body.ask) || ''));
-      if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon });
+      if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon }, userOf(u));
       return send(res, 200, c);
     }
 
@@ -1368,9 +1481,11 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const text = String((body && body.text) || '').trim();
       if (!text) return send(res, 400, { ok: false, error: 'text required' });
-      const w = await ensureWarm();
+      const who = userOf(u);
+      const w = await ensureWarmFor(who);
       if (!w.ok) return send(res, 503, { ok: false, why: w.why || 'warm child unavailable' });
-      const r = await warmSay(text);
+      const r = await warmSay(text, w.port);
+      if (r.ok) r.user = who || 'desk';
       return send(res, r.ok ? 200 : 502, r);
     }
 
