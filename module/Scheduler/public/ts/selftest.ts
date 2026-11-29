@@ -467,6 +467,68 @@ export async function runTests(): Promise<void> {
       && launches.length === 2 && !fs.existsSync(leasePath),
       JSON.stringify(board.status()));
 
+    // A CHAIN: an agent that declares it needs a brain. The Idle Service must be closed through its OWN stop
+    // block, the brain must be up before the agent is raised, and the chain must be published with the service.
+    const brainFile = path.join(lab, 'brain.gguf');
+    fs.writeFileSync(brainFile, 'x');
+    const chainDefs: Record<string, any> = {
+      'idle-mining': { name: 'idle-mining', kind: 'idle', dispatch: false, stop: { via: 'processwrapper', match: 'MINERROW', port: 60130 } },
+      brain: {
+        name: 'brain', task: 'text-generation',
+        provider: { launch: 'bin -m {{model}} --port {{port}}' },
+        models: [{ file: brainFile }],
+        variables: { init: [{ name: 'port', default: 8098 }] },
+        needs: { gpu: true },
+      },
+      agent: {
+        name: 'agent', noWeights: true, requires: ['brain'],
+        provider: { launch: 'bin-agent' },
+        variables: { init: [{ name: 'port', default: 8156 }] },
+        needs: { gpu: false },
+      },
+    };
+    let crows: any[] = [{ id: 'miner1', name: 'MINERROW-7', tag: 'door', life: 'running' }];
+    const ckills: string[] = [];
+    const claunches: any[] = [];
+    const cents = new Map<string, any>();
+    const cboard = createSwitchboard({
+      root: lab,
+      ref: 'chain',
+      stateUrl: 'http://state',
+      intervalMs: 5,
+      leasePath: path.join(lab, 'data', 'standby', 'chain.pin'),
+      statePath: path.join(lab, 'switchboard-chain.json'),
+      definition: async (n) => chainDefs[n] ?? null,
+      processes: async () => crows,
+      launch: async (b) => {
+        claunches.push(b);
+        const rec = { id: 'c' + claunches.length, name: String(b.name), tag: 'switch', life: 'running' };
+        crows = [...crows, rec];
+        return { id: rec.id, pid: 500 + claunches.length };
+      },
+      kill: async (id) => { ckills.push(id); crows = crows.filter((r) => r.id !== id); return true; },
+      healthy: async () => true,
+      listener: () => null,
+      killPid: () => true,
+      pull: async (name) => (cents.has(name) ? { ok: true, content: cents.get(name) } : null),
+      register: async (name, content) => { cents.set(name, content); return true; },
+      drop: async (name) => cents.delete(name),
+      now: () => clock.now,
+      log: () => {},
+    });
+    cents.set('node.chain.intent', { service: 'agent', at: '2026-01-02T03:04:20.000Z', by: 'mcp' });
+    clock.now = new Date('2026-01-02T03:04:21.000Z');
+    await cboard.tick();
+    ok('the Idle Service is closed through its own stop block, first',
+      ckills.includes('miner1') && ckills.indexOf('miner1') === 0, JSON.stringify(ckills));
+    ok('the requirement is raised before the service that needs it',
+      claunches.map((l) => l.name).join(',') === 'brain:agent,agent:agent', JSON.stringify(claunches.map((l) => l.name)));
+    ok('and the chain is published with the service',
+      ((cboard.status().chain ?? []) as any[]).map((c) => c.service).join(',') === 'brain,agent',
+      JSON.stringify(cboard.status().chain));
+    ok('a program that declares noWeights is not refused for missing weights',
+      cboard.status().state === 'serving' && cboard.status().service === 'agent', JSON.stringify(cboard.status()));
+
     fs.rmSync(lab, { recursive: true, force: true });
   }
 

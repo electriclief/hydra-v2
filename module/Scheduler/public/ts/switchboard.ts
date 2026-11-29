@@ -80,6 +80,13 @@ export interface SwitchIntent {
 
 export type SwitchState = 'idle' | 'loading' | 'serving' | 'failed' | 'stopped';
 
+export interface ChainLink {
+  service: string;
+  state: string;
+  port: number | null;
+  pid: number | null;
+}
+
 export interface SwitchActive {
   ref: string;
   service: string;
@@ -94,6 +101,8 @@ export interface SwitchActive {
   lease: boolean;
   detail: string | null;
   error: { code: string; message: string } | null;
+  /** What had to be up, in the order it came up, ending with the service itself. */
+  chain?: ChainLink[] | null;
 }
 
 export interface SwitchPlan {
@@ -293,7 +302,9 @@ export function planSwitch(
   if (!Number.isFinite(port) || port <= 0 || port > 65535) {
     return { ok: false, code: 'NO_PORT', message: 'the service declares no usable port (intent.port, profile.port or variables.init port)' };
   }
-  if (!tokens.modelFile) {
+  // A program that POINTS AT a brain instead of being one declares noWeights: its launch names no {{model}}, and
+  // demanding weights would refuse hermes for the very reason its requirement chain exists.
+  if (def?.noWeights !== true && !tokens.modelFile) {
     return { ok: false, code: 'NO_MODEL', message: 'no model chosen: intent.model, profile.model or the definition models[0].file' };
   }
   const absModel = tokens.model.includes('/') || /^[A-Za-z]:/.test(tokens.model) ? tokens.model : null;
@@ -315,6 +326,35 @@ export function planSwitch(
     cwd: profile.exe ? path.dirname(profile.exe) : (profile.launch ? null : null),
     timeoutMs: Number(profile.timeoutMs ?? 240000),
   };
+}
+
+/**
+ * What a definition says must be up before it can be. An entry is a name, or {service, when, why} where `when` is
+ * "variable:value" read against THIS node's profile first and the definition's default second - that is how hermes
+ * requires a brain only when the picked model is local.
+ */
+export function requiresOf(def: any, profile: any): { service: string; why: string | null }[] {
+  const out: { service: string; why: string | null }[] = [];
+  const declared = Array.isArray(def?.requires) ? def.requires : [];
+  for (const raw of declared) {
+    const item = typeof raw === 'string' ? { service: raw } : (raw ?? {});
+    const service = String(item.service ?? '').trim();
+    if (!service) continue;
+    const when = typeof item.when === 'string' ? item.when : null;
+    if (when) {
+      const idx = when.indexOf(':');
+      const key = idx < 0 ? when : when.slice(0, idx);
+      const want = idx < 0 ? 'true' : when.slice(idx + 1);
+      const profVar = profile?.variables?.[key];
+      const have = profVar && typeof profVar === 'object' && 'value' in profVar ? profVar.value : (profVar ?? undefined);
+      const inputs = Array.isArray(def?.variables?.input) ? def.variables.input : [];
+      const declaredDefault = inputs.find((v: any) => v?.name === key)?.default;
+      const actual = have !== undefined ? have : declaredDefault;
+      if (actual === undefined || String(actual) !== want) continue;
+    }
+    out.push({ service, why: typeof item.why === 'string' ? item.why : null });
+  }
+  return out;
 }
 
 export function isIdleService(def: any, name: string, idleName: string): boolean {
@@ -534,6 +574,104 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     return killed;
   }
 
+  /**
+   * The requirement chain, resolved from THIS node's catalog: depth-first, cycle-safe, ending with the service
+   * itself. A name that is not in the catalog breaks the chain by name - never a launch with a missing piece.
+   */
+  async function requirementChain(name: string, depth = 0, seen: string[] = []): Promise<{ links?: string[]; code?: string; message?: string }> {
+    if (depth > 4) return { code: 'CHAIN_TOO_DEEP', message: `${name} nests requirements more than four deep` };
+    if (seen.includes(name)) return { code: 'CHAIN_CYCLE', message: `${name} requires itself through ${seen.join(' -> ')}` };
+    const d = await definition(name);
+    if (!d) return { code: 'NO_DEFINITION', message: `"${name}" is not in this node's Services catalog (:8128)` };
+    const next = [...seen, name];
+    const links: string[] = [];
+    for (const r of requiresOf(d, profile.services?.[name] ?? {})) {
+      const sub = await requirementChain(r.service, depth + 1, next);
+      if (sub.code) return sub;
+      links.push(...(sub.links ?? []));
+    }
+    links.push(name);
+    return { links: [...new Set(links)] };
+  }
+
+  /**
+   * Close the Idle Service through the process manager, by ITS OWN definition's stop block - not by hoping the guard
+   * notices a lease. A miner that outlives this call is still fenced off by the lease (the backstop), but the fact of
+   * "the card is free" is a stopped row, plus a port with nobody on it.
+   */
+  async function closeIdle(): Promise<{ ok: boolean; closed: number; why: string | null }> {
+    const d = await definition(idleName);
+    const stop = d?.stop ?? null;
+    const match = String(stop?.match ?? '').trim();
+    if (!match) return { ok: false, closed: 0, why: `${idleName} declares no stop block, so nothing can close it through ProcessWrapper` };
+    let rx: RegExp;
+    try {
+      rx = new RegExp(match, 'i');
+    } catch {
+      return { ok: false, closed: 0, why: `${idleName} stop.match is not a usable pattern: ${match}` };
+    }
+    let closed = 0;
+    for (const row of await processes()) {
+      const name = String(row?.name ?? '');
+      if (!rx.test(name)) continue;
+      if (!['running', 'starting'].includes(String(row?.life ?? ''))) continue;
+      if (await killRow(String(row.id))) closed += 1;
+    }
+    const port = Number(stop?.port ?? 0);
+    if (port) {
+      for (let i = 0; i < 6 && listener(port); i++) await sleep(500);
+      const pid = listener(port);
+      if (pid && killPid(pid)) closed += 1;
+    }
+    log(`[switch] idle service closed through ProcessWrapper (${closed} row(s)) — the card is free`);
+    return { ok: true, closed, why: null };
+  }
+
+  /**
+   * Raise one requirement through the same road as the service itself: its own definition, this node's profile,
+   * /health as the only proof. Requirements are NOT leased separately - the switch borrows the card for the chain.
+   */
+  async function bringUpRequirement(name: string, askedBy: string): Promise<{ ok: boolean; port: number | null; pid: number | null; message?: string }> {
+    const d = await definition(name);
+    if (!d) return { ok: false, port: null, pid: null, message: `"${name}" is not in this node's Services catalog (:8128)` };
+    const prof = profile.services?.[name] ?? {};
+    const plan = planSwitch(d, prof, layer.modelsDirs, { service: name, at: now().toISOString(), by: askedBy } as SwitchIntent);
+    if (!plan.ok) return { ok: false, port: null, pid: null, message: `${plan.code}: ${plan.message}` };
+    const rowName = `${name}:agent`;
+    const mine = (await processes()).find((p: any) => String(p?.name ?? '') === rowName
+      && ['running', 'starting'].includes(String(p?.life ?? '')));
+    if (mine && (await healthy(plan.health))) {
+      log(`[switch] requirement ${name} already serving on :${plan.port}`);
+      return { ok: true, port: plan.port, pid: Number(mine.pid ?? 0) || null };
+    }
+    const holder = listener(plan.port);
+    if (holder && !mine) return { ok: false, port: null, pid: null, message: `:${plan.port} is already held by pid ${holder}` };
+    if (mine) await killRow(String(mine.id));
+    log(`[switch] requirement ${name} <- ${plan.launch}`);
+    const rec = await launchRow({
+      name: rowName,
+      tag: 'switch',
+      command: plan.launch,
+      shell: true,
+      ...(plan.cwd ? { cwd: plan.cwd } : {}),
+    }).catch(() => null);
+    if (!rec?.id) return { ok: false, port: null, pid: null, message: 'ProcessWrapper refused the row' };
+    const deadline = Date.now() + plan.timeoutMs;
+    while (Date.now() < deadline) {
+      if (await healthy(plan.health)) return { ok: true, port: plan.port, pid: rec.pid ?? null };
+      const row = (await processes()).find((p: any) => String(p?.id ?? '') === rec.id);
+      if (row && !['running', 'starting'].includes(String(row?.life ?? ''))) {
+        const tail = await lastOutput(rec.id);
+        return { ok: false, port: null, pid: null, message: `${name} exited (${row?.life ?? 'gone'})${tail ? `: ${tail}` : ''}` };
+      }
+      await sleep(1500);
+    }
+    await killRow(rec.id);
+    const orphan = listener(plan.port);
+    if (orphan) killPid(orphan);
+    return { ok: false, port: null, pid: null, message: `${name} never answered ${plan.health}` };
+  }
+
   function failure(code: string, message: string, intent: SwitchIntent, service: string): SwitchActive {
     active = {
       ...active,
@@ -545,6 +683,7 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       by: intent.by ?? null,
       lease: false,
       error: { code, message },
+      chain: null,
     };
     save();
     log(`[switch] ${service} REFUSED ${code}: ${message}`);
@@ -593,6 +732,7 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
         lease: false,
         error: null,
         detail: `${killed} service row(s) stopped${swept ? `, ${swept} orphan server(s) swept` : ''}; the Idle Service may take the card${cleared ? ' now' : ''}`,
+        chain: [],
       };
       save();
       log(`[switch] idle -> ${wanted} (${killed} row(s) stopped, lease ${cleared ? 'released' : 'not mine'})`);
@@ -671,6 +811,47 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
       return failure('PORT_IN_USE', `:${plan.port} is still held by pid ${stillHeld} after the previous row stopped`, intent, wanted);
     }
+    // 4b. THE CHAIN. What this service declares it needs comes up first, in order, through the same road; the Idle
+    //     Service is closed through ProcessWrapper before the first thing that wants the card (a closed row is a
+    //     fact; a lease is a promise). A broken link is refused by name and releases the card again.
+    const resolved = await requirementChain(wanted);
+    if (resolved.code) {
+      clearLease();
+      await dropAt(options.stateUrl, `node.${options.ref}.progress`);
+      return failure(resolved.code, resolved.message ?? `${wanted} has an unresolvable requirement chain`, intent, wanted);
+    }
+    const deps = (resolved.links ?? []).filter((l) => l !== wanted);
+    const chainDefs: any[] = [def];
+    for (const dep of deps) chainDefs.push(await definition(dep));
+    if (chainDefs.some((d) => d?.needs?.gpu === true)) {
+      const shut = await closeIdle();
+      if (!shut.ok) log(`[switch] idle close: ${shut.why}`);
+    }
+    const links: ChainLink[] = [];
+    for (const dep of deps) {
+      const up = await bringUpRequirement(dep, intent.by ?? 'switchboard');
+      if (!up.ok) {
+        // a chain that stops halfway must not leave the earlier links holding the card with no lease
+        await stopSwitchRows(null);
+        clearLease();
+        await dropAt(options.stateUrl, `node.${options.ref}.progress`);
+        return failure('CHAIN_BROKEN', `${wanted} requires ${dep}, and it would not come up — ${up.message}`, intent, wanted);
+      }
+      links.push({ service: dep, state: 'serving', port: up.port, pid: up.pid });
+    }
+
+    if (links.length) {
+      // what the chain has already put on the card is a fact before the last link proves itself
+      active = {
+        ...active,
+        chain: [...links],
+        detail: `${active.detail ?? ''} · needs ${links.map((l) => l.service).join(', ')}`.replace(/^ · /, ''),
+        at: now().toISOString(),
+      };
+      save();
+      await registerAt(options.stateUrl, `node.${options.ref}.active`, active);
+    }
+
     log(`[switch] ${wanted} <- ${plan.launch}`);
     const rec = await launchRow({
       name: rowName,
@@ -712,6 +893,7 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       await killRow(rec.id);
       const orphan = listener(plan.port);
       if (orphan) killPid(orphan);
+      await stopSwitchRows(null);   // the requirements came up for THIS intent; they go down with it
       clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
       return failure(died ? 'CRASHED' : 'API_SILENT',
@@ -727,6 +909,7 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       error: null,
       lease: true,
       detail: `${plan.modelFile ?? plan.model ?? ''} on :${plan.port}`.trim(),
+      chain: [...links, { service: wanted, state: 'serving', port: plan.port, pid: rec.pid ?? null }],
     };
     save();
     await registerAt(options.stateUrl, `node.${options.ref}.progress`, {

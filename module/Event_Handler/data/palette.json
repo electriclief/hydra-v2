@@ -36,6 +36,11 @@
       "name": "job.done",
       "producer": "scheduler",
       "description": "A job left the book as done, failed or cancelled. Payload: {ref, jobId, status}."
+    },
+    {
+      "name": "standby.lease",
+      "producer": "idle-service",
+      "description": "A service lease took the card (the Idle Service yields), or a lease nobody renewed was treated as released. Payload: {ref, why, service?}."
     }
   ]
 }

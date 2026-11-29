@@ -37,6 +37,19 @@ module.exports = {
   // No weights. The "model" is the algorithm, and that belongs to the pool, not to this machine.
   models: [],
 
+  // HOW THE CARD IS TAKEN BACK. This is the close function the Scheduler calls through ProcessWrapper before it
+  // raises anything that wants the GPU: a definition that can be started but not stopped is not a service, it is a
+  // leak. `match` is a regex over ProcessWrapper row names (unMiner on robert, SRBMiner-MULTI on 123/1660), and
+  // `port` is the miner's own API - a row killed but still listening is not closed.
+  stop: {
+    via: 'processwrapper',
+    match: 'SRBMiner-MULTI|unMiner|standby-miner',
+    port: 60130,
+    signal: 'kill',
+    how: 'Stop every running row whose name matches, then confirm nothing listens on the miner API port; the guard sees the service lease and does not resume while it exists.',
+    verify: 'GET :8125/api/processes shows no running row matching match, and the miner API port has no listener',
+  },
+
   needs: { gpu: true, ramMb: 2048, cores: 1, diskGb: 1 },
   whenItDoesNotFit: 'A card that cannot run the current algorithm simply does not mine; that is not an error and it is not a reason to block real work. Nothing else on the node depends on this service existing.',
 

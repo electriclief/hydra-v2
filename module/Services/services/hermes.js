@@ -25,7 +25,16 @@ module.exports = {
 
   // THE BRAIN is the llama-chat service's weights; this service does not ship weights, it points at them.
   models: [],
+  noWeights: true,   // the launch names no {{model}}; refusing it for missing weights would refuse the chain itself
   brainNote: 'A local brain is an ADDRESS fact: if model.base_url in the node config points at 127.0.0.1, localhost or a 192.168 address, the picked model is a llama.cpp GGUF on some box in the house. Anything else is a cloud provider and is reported as such.',
+
+  // WHAT MUST BE UP FIRST. A local brain is a llama.cpp on THIS box, so the agent cannot start before the model
+  // server does; with a cloud provider there is nothing to raise. The Scheduler reads this, closes the Idle Service
+  // through ProcessWrapper, starts llama-chat, proves it with /health, and only then launches hermes - one intent,
+  // no hand-waving. `when` is read against this node's profile first, then the default below.
+  requires: [
+    { service: 'llama-chat', when: 'localModel:local', why: 'the brain is a GGUF served by llama.cpp on this node' },
+  ],
 
   needs: { gpu: false, ramMb: 512, cores: 1, diskGb: 2 },
   whenItDoesNotFit: 'Hermes itself fits anywhere a Python 3.11–3.14 runs — the constraint is the brain, not the agent. A node with no Python cannot be installed over this service (it says NO_PYTHON and names the missing piece); a node with no GGUF can still run, but only against a cloud provider or a llama.cpp on another node.',
