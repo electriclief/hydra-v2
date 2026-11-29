@@ -79,7 +79,7 @@
   .who{color:var(--dim);font:600 9.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase}
   /* the sync gate: while the desk is mid-turn nothing else may happen, and the page says so over everything */
   #sync{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;
-    background:rgba(8,10,13,.88);padding:18px}
+    background:rgba(8,10,13,.42);padding:18px}
   #sync.on{display:flex}
   #sync .card{max-width:360px;width:100%;border:1px solid var(--line);border-radius:12px;background:#11141a;
     padding:16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
@@ -208,8 +208,6 @@
   <button id="chip" title="which instance"><b id="chipId">…</b></button>
 </header>
 
-<section id="board"></section>
-
 <div id="sync" aria-live="polite">
   <div class="card">
     <b>SYNCING WITH THE DESK</b>
@@ -237,6 +235,7 @@
     <span id="src">attaching…</span>
   </div>
   <div id="chat"></div>
+  <section id="board"></section>
   <div class="composer">
     <input id="text" type="text" placeholder="Type a message" autocomplete="off" autocapitalize="sentences">
     <button class="send" id="send" title="send">↑</button>
@@ -586,6 +585,15 @@
   }
   function boardDone(r, note){ if(!r) return; r.t1 = performance.now(); if(note) r.note = note; board.draw(); }
   function boardNote(r, note){ if(!r) return; r.note = note; board.draw(); }
+  /** Control has come back to him: show the final numbers for a beat, then take the whole block away. */
+  function boardFinish(){
+    if(!board.rows.length) return;
+    for(const r of board.rows) if(r.t1 == null) r.t1 = performance.now();
+    board.draw();
+    if(board.timer){ clearInterval(board.timer); board.timer = null; }
+    const stamp = board.run;
+    setTimeout(() => { if(board.run !== stamp) return; board.rows = []; board.draw(); }, 1500);
+  }
   function boardDraw(){
     const el = $('board'); if(!el) return;
     if(!board.rows.length){ el.innerHTML = ''; el.classList.remove('live'); return; }
@@ -600,6 +608,10 @@
             + '<span class="tt">' + secs + 's</span>' + (r.note ? '<span class="nt">' + esc(r.note) + '</span>' : '') + '</div>';
         }).join('');
   }
+
+  /* A handle for the harness and for anyone with the phone in their hand and a console open: the run block is a
+     piece of instrumentation, so it should be pokeable without a debugger. */
+  window.__portalBoard = { reset: boardReset, row: boardRow, done: boardDone, note: boardNote, finish: boardFinish, state: board };
 
   const NL = String.fromCharCode(10);
 
@@ -743,7 +755,7 @@
     }catch(e){
       bubble.t.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; setLed('bad');
     }finally{
-      state.busy = false; sendBtn.disabled = false; scroll(); loadPages();
+      state.busy = false; sendBtn.disabled = false; syncOff(); boardFinish(); scroll(); loadPages();
       if(!failedLed()) setLed('on');
     }
   }
@@ -815,7 +827,7 @@
       bubble.t.innerHTML=''; bubble.t.appendChild(n); setLed('bad');
     }finally{
       if(toolEl && toolEl.parentNode && !draft) toolEl.remove();
-      state.busy=false; sendBtn.disabled=false; syncOff(); scroll(); refreshInstance(); loadPages();
+      state.busy=false; sendBtn.disabled=false; syncOff(); boardFinish(); scroll(); refreshInstance(); loadPages();
     }
   }
 
