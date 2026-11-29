@@ -57,6 +57,33 @@ module.exports = {
 
   output: { kind: 'text', location: 'stdout', shape: '{ ok, text, ms, model, threads, chars }' },
 
+  update: {
+      "source": {
+          "repo": "ggerganov/whisper.cpp",
+          "ref": "master"
+      },
+      "check": null,
+      "steps": [
+          {
+              "id": "build",
+              "do": "pull the new source and rebuild the binary the way it was built last time",
+              "verify": "<newBinary> --help   # prints the new build"
+          },
+          {
+              "id": "point",
+              "do": "point the launcher at the new binary",
+              "verify": "the script transcribes a known three-second clip"
+          },
+          {
+              "id": "prove",
+              "do": "compare the transcript with the clip",
+              "verify": "the transcript matches the words in the clip"
+          }
+      ],
+      "rollback": "point the launcher back at the previous binary",
+      "verified": null,
+      "note": "no feed declared — whisper.cpp publishes tags, not a version endpoint; compare the build line with the release page."
+  },
   pages: {
     ad: `<h1>Hear speech, return text</h1>
 <p class="lede">The mouth has been real for a while — text to speech runs on this node already. This is the ear, and it is

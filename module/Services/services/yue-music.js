@@ -118,7 +118,34 @@ module.exports = {
     evidence: ['sha256', 'exit0', 'file', 'version'],
   },
   output: { kind: 'file', location: 'C:/Users/User/Desktop/make_music/songs - <title>__YuE2-3B.flac', description: 'one FLAC per run; the full pipeline log stays in the run output (plan pass, song pass, token rates)' },
-  update: { command: 'git pull in C:/AI/YuE, then reinstall into C:/AI/yue-venv', note: 'WHEN is the operator call.' },
+  update: {
+      "source": {
+          "repo": "multimodal-art-projection/YuE",
+          "ref": "main"
+      },
+      "check": "git -C C:/AI/YuE fetch -q && git -C C:/AI/YuE rev-list --count HEAD..origin/main   # 0 = current",
+      "steps": [
+          {
+              "id": "code",
+              "do": "git -C C:/AI/YuE pull --ff-only",
+              "verify": "git -C C:/AI/YuE rev-list --count HEAD..origin/main   # 0"
+          },
+          {
+              "id": "deps",
+              "do": "reinstall into C:/AI/yue-venv",
+              "verify": "C:/AI/yue-venv/Scripts/python.exe -c \"import yue2; print(yue2.__file__)\""
+          },
+          {
+              "id": "prove",
+              "do": "run the shortest mode once",
+              "verify": "the song file lands and the run log names the new commit"
+          }
+      ],
+      "rollback": "git -C C:/AI/YuE reset --hard <the sha recorded before step 1> && reinstall into C:/AI/yue-venv",
+      "verified": null,
+      "note": "WHEN is the operator's call; the launcher and the songs folder stay as they are."
+  },
+
   pages: {
     ad: `<style>
   html, body { margin: 0; background: #0d1117; }

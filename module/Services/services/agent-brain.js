@@ -127,7 +127,25 @@ module.exports = {
   ],
 
   output: { kind: 'service', location: 'the agent itself — talk pane, doors, and every job that asks it something', description: 'answers, in the voice of whichever brain is selected' },
-  update: { command: 'add an entry to backends, ship, reload services', note: 'The four are a starting set, not a limit.' },
+  update: {
+      "check": null,
+      "steps": [
+          {
+              "id": "add",
+              "do": "add or edit a backend entry",
+              "verify": "the services catalog reloads with the new entry listed"
+          },
+          {
+              "id": "prove",
+              "do": "ask every backend for one token",
+              "verify": "each entry answers, or is reported not-ready with its reason"
+          }
+      ],
+      "rollback": "the previous backends list — this service carries no binary, so an update is a reload",
+      "verified": null,
+      "note": "the four are a starting set, not a limit; nothing to download, so the cost of an update is a reload."
+  },
+
 
   // WHAT THE BUTTONS RUN. The Services door has one action: POST /api/services/:name/apply, and it only ever runs the
   // script named HERE — a caller can pass a backend, a host and a model, never a command.

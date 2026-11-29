@@ -90,7 +90,34 @@ module.exports = {
   ],
   needs: { gpu: true, vramGb: 12, ramMb: 26000, cores: 4, diskGb: 12 },
   output: { kind: 'file', location: 'C:/Users/User/Desktop/make_image/out - one .png per run', description: 'a single PNG; the seed and step count come back on stdout, and the file is copied to \\\\192.168.1.100\\Receive\\images by the desktop wrapper' },
-  update: { command: 'swap in a newer win-vulkan-x64 release zip and repoint sdDir', note: 'WHEN is the operator call; the how is declared here.' },
+  update: {
+      "source": {
+          "repo": "leejet/stable-diffusion.cpp",
+          "ref": "newest win-vulkan-x64 release"
+      },
+      "check": "gh release view leejet/stable-diffusion.cpp --json tagName -q .tagName",
+      "steps": [
+          {
+              "id": "build",
+              "do": "unpack the newest win-vulkan-x64 zip into a NEW folder beside {{sdDir}} — the running one stays",
+              "verify": "<newDir>/sd-cli.exe --version   # prints the tag the zip carries"
+          },
+          {
+              "id": "point",
+              "do": "repoint sdDir at the new folder; the models do not move",
+              "verify": "{{sdDir}}/sd-cli.exe --list-devices   # the probe, running on the new binary"
+          },
+          {
+              "id": "prove",
+              "do": "run the shortest mode once",
+              "verify": "the output file lands and the run log names the new build"
+          }
+      ],
+      "rollback": "sdDir back at the previous folder — models live outside it, so they are untouched",
+      "verified": null,
+      "note": "a newer build is the only route to a newer quant, so this is a capability update, not a patch; WHEN is the operator's call."
+  },
+
   pages: {
     ad: `<style>
   html, body { margin: 0; background: #0d1117; }

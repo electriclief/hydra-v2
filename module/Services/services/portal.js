@@ -50,6 +50,33 @@ module.exports = {
 
   output: { kind: 'json', location: 'http', shape: '{ ok, answer, ms, sessionId, spoken, bite, icon }' },
 
+  update: {
+      "source": {
+          "repo": "this node's hydra-local checkout",
+          "ref": "main"
+      },
+      "check": "git -C ../.. fetch -q && git -C ../.. rev-list --count HEAD..@{u}   # 0 = current",
+      "steps": [
+          {
+              "id": "code",
+              "do": "git -C ../.. pull --ff-only",
+              "verify": "git -C ../.. rev-list --count HEAD..@{u}   # 0"
+          },
+          {
+              "id": "restart",
+              "do": "restart the door through ProcessWrapper",
+              "verify": "curl -s http://127.0.0.1:8888/health   # the build line names a sha"
+          },
+          {
+              "id": "prove",
+              "do": "open the page the door serves",
+              "verify": "health reads build <new sha> — a restart that lands the same sha is not an update"
+          }
+      ],
+      "rollback": "git -C ../.. reset --hard <sha> and restart the door — the door holds no state",
+      "verified": null,
+      "note": "this is the door you talk through: restarting it drops the page for about two seconds."
+  },
   pages: {
     inputs: `<h1>Opening the portal</h1>
 <p class="lede">Open <code>http://&lt;node&gt;:8888</code> on the phone. There is nothing to install and nothing to sign

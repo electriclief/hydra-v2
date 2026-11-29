@@ -71,6 +71,33 @@ module.exports = {
   ],
 
   // Two pages, one service: the sell sheet (why anyone wants it) and the way in (the knobs, with what they mean).
+  update: {
+      "source": {
+          "repo": "doktor83/SRBMiner-Multi",
+          "ref": "newest release"
+      },
+      "check": "gh release view doktor83/SRBMiner-Multi --json tagName -q .tagName",
+      "steps": [
+          {
+              "id": "pause",
+              "do": "stop the miner door through ProcessWrapper",
+              "verify": "no SRBMiner process answers in GET :8125/api/processes"
+          },
+          {
+              "id": "swap",
+              "do": "unpack the new release into a NEW folder — the old one stays",
+              "verify": "<newDir>/SRBMiner-MULTI.exe --version   # the new tag"
+          },
+          {
+              "id": "prove",
+              "do": "start the door pointed at the new folder",
+              "verify": "the log reports the version and a hash rate"
+          }
+      ],
+      "rollback": "point the door back at the previous folder",
+      "verified": null,
+      "note": "update only while mining is paused — a running miner holds the GPU, and standby.after governs when it may resume."
+  },
   pages: {
     ad: `<h1>Idle mining</h1>
 <p class="lede">When the fleet has nothing for this machine, the card still works. When something arrives, it stops.</p>

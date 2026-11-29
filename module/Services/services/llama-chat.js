@@ -83,7 +83,34 @@ module.exports = {
   ],
 
   output: { kind: 'service', location: '/v1/chat/completions on whichever port it was started on', description: 'text (or text + image) streamed back; nothing is written to disk' },
-  update: { command: 'new llama.cpp folder + point the launcher at it', note: 'WHEN is the operator call.' },
+  update: {
+      "source": {
+          "repo": "ggml-org/llama.cpp",
+          "ref": "newest win-vulkan-x64 (or cuda) release"
+      },
+      "check": "gh release view ggml-org/llama.cpp --json tagName -q .tagName",
+      "steps": [
+          {
+              "id": "build",
+              "do": "unpack the newest release zip into a NEW folder — the running one stays",
+              "verify": "<newDir>/llama-server.exe --version   # the build number inside the zip"
+          },
+          {
+              "id": "point",
+              "do": "point the launcher at the new folder",
+              "verify": "curl -s http://127.0.0.1:{{port}}/health   # the door answers on the port it was told to use"
+          },
+          {
+              "id": "prove",
+              "do": "ask the server which build it is",
+              "verify": "curl -s http://127.0.0.1:{{port}}/props   # build_info carries the new tag"
+          }
+      ],
+      "rollback": "point the launcher back at the previous folder — it was never deleted",
+      "verified": null,
+      "note": "WHEN is the operator's call; a build swap costs one model load, so do it between chats."
+  },
+
   gui: { kind: 'url', value: 'http://127.0.0.1:8080/', note: 'the server own chat page and /v1 API — on another node, that node address' },
   pages: {
     ad: `<style>

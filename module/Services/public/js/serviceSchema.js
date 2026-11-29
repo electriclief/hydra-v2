@@ -176,7 +176,27 @@ function validateService(value) {
   if (value.children !== void 0 && (!Array.isArray(value.children) || value.children.some((c) => !str(c)))) {
     bad("children", "children is an array of service names (their outputs wire into this service's file slots)");
   }
-  if (value.update !== void 0 && !isObj(value.update)) bad("update", "update is an object: { command?, note? } \u2014 the declared HOW; WHEN is future wisdom");
+  if (value.update !== void 0) {
+    if (!isObj(value.update)) {
+      bad("update", "update is an object \u2014 { source?, check, steps, rollback?, note? }. A bare sentence cannot be run, checked or rolled back");
+    } else {
+      const u = value.update;
+      if (u.command !== void 0 && u.steps === void 0) {
+        warn("update", "update still says only a `command` \u2014 give it a `check` (is there a newer one?) and `steps` that each carry a `verify` (what proves it landed)");
+      }
+      if (u.steps !== void 0) {
+        if (!Array.isArray(u.steps) || u.steps.length === 0) bad("update.steps", "update.steps is a non-empty array \u2014 the ordered way to land the new build");
+        else u.steps.forEach((step, i) => {
+          if (typeof step === "string") { warn(`update.steps[${i}]`, "a bare step loads, but it carries no verify \u2014 nothing then proves the new build is the one serving"); return; }
+          if (!isObj(step)) { bad(`update.steps[${i}]`, "a step is a string, or { id, do, verify }"); return; }
+          if (!str(step.id)) bad(`update.steps[${i}].id`, "every step names itself: id");
+          if (!str(step.do)) bad(`update.steps[${i}].do`, "every step says what to do: do");
+          if (!str(step.verify)) bad(`update.steps[${i}].verify`, "every step carries the proof it landed: verify \u2014 \"it ran\" is not a proof");
+        });
+      }
+      if (u.check === void 0) warn("update.check", "update has no `check` \u2014 say how a person finds out there is a newer one, or set check: null and put where to look in the note");
+    }
+  }
   if (!isObj(value.pages)) {
     bad("pages", "pages is required: { ad, inputs } \u2014 the sell sheet and the way in (two pages, one service)");
   } else {

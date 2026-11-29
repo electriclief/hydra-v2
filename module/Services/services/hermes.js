@@ -71,7 +71,34 @@ module.exports = {
   ],
 
   output: { kind: 'runtime', location: 'on the node, installed at C:/AI/hermes/hermes-agent', description: 'an agent runtime that can be pointed at a local llama.cpp or a cloud provider; its state is published as node.<ref>.hermes' },
-  update: { command: 'git fetch + reset --hard origin/main && pip install -e', note: 'The node reports the sha it landed on; a dirty tree is reported as a count, not hidden.' },
+  update: {
+      "source": {
+          "repo": "NousResearch/hermes-agent",
+          "ref": "main"
+      },
+      "check": "pip index versions hermes-agent 2>/dev/null | head -1",
+      "steps": [
+          {
+              "id": "code",
+              "do": "install the new build into the same environment",
+              "verify": "hermes --version"
+          },
+          {
+              "id": "config",
+              "do": "re-read config.yaml instead of assuming provider/model survived",
+              "verify": "hermes --version && read model.provider / model.base_url out of config.yaml"
+          },
+          {
+              "id": "prove",
+              "do": "run one query end to end",
+              "verify": "a one-shot answer comes back from the configured provider"
+          }
+      ],
+      "rollback": "reinstall the previous version into the same environment — an update never touches config.yaml",
+      "verified": null,
+      "note": "WHEN is the operator's call: a running agent loses its turn, so update between sessions."
+  },
+
   gui: { kind: 'url', value: 'http://127.0.0.1:8151/', note: 'HermesService: per-node install/running/brain status for the whole fleet' },
 
   pages: {

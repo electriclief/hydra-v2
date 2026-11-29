@@ -61,6 +61,50 @@ export interface ServiceLink {
 }
 
 /** THE INSTALL FACE — where the version dance lives (older GPU cards are first-class). */
+/**
+ * ONE UPDATE STEP — what to do, and the proof it landed. "It ran" is not a proof; the verify is.
+ */
+export interface UpdateStep {
+  id: string;
+  /** The command or the action, in one line. */
+  do: string;
+  /** The proof: a command whose exit 0 (or whose printed version) means the step is TRUE. */
+  verify: string;
+}
+
+/**
+ * HOW TO UPDATE — the Space-rebuild rule, written down.
+ *
+ * A service is a Space with your own nodes as the background servers: a source, a recipe, a runtime request, a URL.
+ * Updating it is not a different act from installing it — it is the same act at a later ref:
+ *
+ *   where does it come from      source.repo + source.ref (a branch or a tag), and the app itself in provider
+ *   is there a newer one         check — a command that answers with a delta; null when the app publishes no feed, and
+ *                                then the note has to say where a person looks instead
+ *   land it                      steps, in order, each carrying its own verify
+ *   prove the new build serves   the last step's verify must read the VERSION (the probe reporting a new tag/build), not
+ *                                merely "it started" — a restart that lands the same build is a no-op dressed as work
+ *   get back                     rollback — the previous folder/tag is kept until the probe passes
+ *   when                         note — WHEN is the operator's call, never the service's
+ */
+export interface ServiceUpdate {
+  /** Where the new build comes from. `ref` is a branch or a tag; omit when the app has no repo (a config-only service). */
+  source?: { repo?: string; ref?: string; archive?: string };
+  /** Is there a newer one? A command answering with a delta (a commit count, a tag), or null when there is no feed. */
+  check?: string | null;
+  /** The ordered steps. Every step carries its own verify. */
+  steps?: (string | UpdateStep)[];
+  /** What must be re-done after the new build is in place (re-pin, re-warm, re-export). */
+  after?: string[];
+  /** The way back: the previous folder, tag or sha, and how to point at it again. */
+  rollback?: string;
+  /** Where it was last proven on a real node, or null. */
+  verified?: string | null;
+  /** WHEN is the operator's call — and what the update costs while it runs. */
+  note?: string;
+  [extra: string]: unknown;
+}
+
 export interface ServiceInstall {
   /** What runs the weights (llama.cpp · audio.cpp · sd.cpp · ComfyUI …). */
   engine?: string;
@@ -219,8 +263,10 @@ export interface ServiceDefinition {
   children?: string[];
   /** Default install when a mode carries none. */
   install?: ServiceInstall;
-  /** The declared update: HOW (a command); WHEN is future wisdom. */
-  update?: { command?: string; note?: string; [extra: string]: unknown };
+  /** The declared update: WHERE it comes from, HOW to tell there is a newer one, HOW to land it, and what PROVES it
+   *  landed. Same shape as install, triggered later — a Space is rebuilt from its repo and the URL then serves the new
+   *  build; here the door is restarted from a new ref and the probe then reports the new build. */
+  update?: ServiceUpdate;
   /** THE TWO PAGES a service produces: pages.ad (the sell sheet) · pages.inputs (the way in — gathers the required inputs; carries progress during the run). Both are the maker's, carried as strings. */
   pages: ServicePages;
   /** HOW PROGRESS IS SEEN for a run — declared here; the INSTANCE (Basic_App) tracks and shows it. Absent = unknown (the instance falls back honestly). */
@@ -446,7 +492,27 @@ export function validateService(value: unknown): ValidationReport {
   if (value.children !== undefined && (!Array.isArray(value.children) || value.children.some((c) => !str(c)))) {
     bad('children', 'children is an array of service names (their outputs wire into this service\'s file slots)');
   }
-  if (value.update !== undefined && !isObj(value.update)) bad('update', 'update is an object: { command?, note? } — the declared HOW; WHEN is future wisdom');
+  if (value.update !== undefined) {
+    if (!isObj(value.update)) {
+      bad('update', 'update is an object — { source?, check, steps, rollback?, note? }. A bare sentence cannot be run, checked or rolled back');
+    } else {
+      const u = value.update as Record<string, unknown>;
+      if (u.command !== undefined && u.steps === undefined) {
+        warn('update', 'update still says only a `command` — give it a `check` (is there a newer one?) and `steps` that each carry a `verify` (what proves it landed)');
+      }
+      if (u.steps !== undefined) {
+        if (!Array.isArray(u.steps) || u.steps.length === 0) bad('update.steps', 'update.steps is a non-empty array — the ordered way to land the new build');
+        else u.steps.forEach((step, i) => {
+          if (typeof step === 'string') { warn(`update.steps[${i}]`, 'a bare step loads, but it carries no verify — nothing then proves the new build is the one serving'); return; }
+          if (!isObj(step)) { bad(`update.steps[${i}]`, 'a step is a string, or { id, do, verify }'); return; }
+          if (!str(step.id)) bad(`update.steps[${i}].id`, 'every step names itself: id');
+          if (!str(step.do)) bad(`update.steps[${i}].do`, 'every step says what to do: do');
+          if (!str(step.verify)) bad(`update.steps[${i}].verify`, 'every step carries the proof it landed: verify — "it ran" is not a proof');
+        });
+      }
+      if (u.check === undefined) warn('update.check', 'update has no `check` — say how a person finds out there is a newer one, or set check: null and put where to look in the note');
+    }
+  }
 
   // pages — a service PRODUCES two: the ad (the sell sheet) and the inputs (the way in)
   if (!isObj(value.pages)) {
