@@ -101,7 +101,7 @@ const DOOR_TABLE = [
   // The communication portal is the operator's way IN from a phone, so it is a door like any other and it belongs in
   // this table. It was left out, so every reboot silently took the portal down and nothing brought it back — the phone's
   // relay then proxied faithfully to a dead upstream and the page read as "not responsive, 3800 s and counting".
-  { key: 'portal', dir: 'Portal', port: 8888, args: ['--cycle-auto'] },
+  { key: 'portal', dir: 'Portal', port: 8888, script: 'src/main.js', args: ['--cycle-auto'] },
 ];
 
 // ── THE WATCHDOGS ARE PROCESSES TOO ────────────────────────────────────────────
