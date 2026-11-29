@@ -243,7 +243,7 @@ async function readNode(fetchImpl, opts) {
   }
   const has = (suffix) => list.paths.has(`node.${ref}.${suffix}`);
   const read = async (suffix) => has(suffix) ? pull(fetchImpl, base, `node.${ref}.${suffix}`, timeoutMs) : null;
-  const [id, cycle, scheduler, standby, idle, services, shelf, build, progress, summary] = await Promise.all([
+  const [id, cycle, scheduler, standby, idle, services, shelf, build, progress, active, summary] = await Promise.all([
     read("id"),
     read("cycle"),
     read("scheduler"),
@@ -253,6 +253,7 @@ async function readNode(fetchImpl, opts) {
     read("shelf"),
     read("build"),
     read("progress"),
+    read("active"),
     list.paths.has("pm.summary") ? pull(fetchImpl, base, "pm.summary", timeoutMs) : null
   ]);
   const { count, lives } = livesOf(summary);
@@ -266,6 +267,16 @@ async function readNode(fetchImpl, opts) {
   const mining = miner?.readable === true;
   const baseDoing = doingOf({ standby, idle, scheduler, running: count, lives, up: true });
   const baseProgress = progressOf({ progress, scheduler, standby, idle, now, up: true });
+  const switchState = typeof active?.state === "string" ? active.state : null;
+  const switchDoing = active && typeof active.service === "string" && (switchState === "serving" || switchState === "loading") ? {
+    kind: "running",
+    label: switchState === "loading" ? `loading ${active.service}` : String(active.service),
+    detail: [
+      typeof active.model === "string" ? active.model.split(/[\\/]/).pop() : null,
+      active.port ? `:${active.port}` : null
+    ].filter(Boolean).join(" \xB7 ") || null
+  } : null;
+  const doing = switchDoing ?? (mining && miner ? minerDoing(miner) : baseDoing);
   return {
     ref: typeof id?.ref === "string" ? id.ref : ref,
     name: typeof id?.name === "string" && id.name.trim() ? id.name.trim() : null,
@@ -282,7 +293,7 @@ async function readNode(fetchImpl, opts) {
       rev: typeof build?.rev === "string" ? build.rev : null,
       dirty: typeof build?.dirty === "boolean" ? build.dirty : null
     },
-    doing: mining && miner ? minerDoing(miner) : baseDoing,
+    doing,
     progress: mining && miner ? minerProgress(miner, now) : baseProgress,
     miner,
     running: { count, lives },
