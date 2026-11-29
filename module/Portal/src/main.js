@@ -1636,6 +1636,15 @@ const server = http.createServer(async (req, res) => {
      * So the phone broadcasts instead: IP Webcam (Audio Only mode) serves http://<phone>:8080/audio.wav, and the door
      * pulls a slice of that stream and transcribes it. The browser never asks for a permission it cannot get.
      */
+    /* The relay that makes the phone's microphone legal: localhost is a secure origin, so a page served from
+     * 127.0.0.1:8765 may use getUserMedia. This hands that relay to the phone as a script — Termux runs it with one line.
+     */
+    if (req.method === 'GET' && (p === '/proxy.py' || p === '/phone/proxy.py')) {
+      const src = fs.readFileSync(path.join(ROOT, 'phone', 'proxy.py'));
+      res.writeHead(200, { 'content-type': 'text/x-python; charset=utf-8', 'content-length': src.length, 'cache-control': 'no-store' });
+      return res.end(src);
+    }
+
     if (req.method === 'GET' && p === '/api/mic') {
       return send(res, 200, { ok: true, source: micSource(), listening: false, hint: 'POST /api/mic/source {url}, then POST /api/mic/listen {secs}' });
     }

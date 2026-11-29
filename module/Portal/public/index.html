@@ -240,8 +240,6 @@
     <input id="text" type="text" placeholder="Type a message" autocomplete="off" autocapitalize="sentences">
     <button class="send" id="send" title="send">↑</button>
     <button class="mic" id="mic" title="microphone">🎙</button>
-    <button class="mic" id="recBtn" title="hold-free walkie-talkie: tap to open the phone's recorder">⏺</button>
-    <input id="audioIn" type="file" accept="audio/*" capture style="display:none">
   </div>
   <div class="controls">
     <span id="micStatus">mic idle</span>
@@ -1029,40 +1027,6 @@
     } catch (e) { /* a dropped pull is not an error worth a note */ }
     streamTimer = setTimeout(streamTick, 400);
   }
-  /* ------------------------------------------------------------- walkie-talkie, with no permission at all
-     Hold-to-record *in the page* is the same wall as getUserMedia: MediaRecorder needs a mic the browser will not hand
-     an insecure origin. But a file input with `capture` does not ask the page for anything — it opens Android's own
-     recorder, comes back with a file, and that file is disposable. One tap, talk, stop: the walkie-talkie shape with
-     the phone's recorder doing the work. */
-  const recBtn = $('recBtn'), audioIn = $('audioIn');
-  if (recBtn) recBtn.onclick = () => {
-    if (state.busy) return;
-    $('micStatus').textContent = 'opening the recorder…';
-    audioIn.value = '';
-    audioIn.click();
-  };
-  if (audioIn) audioIn.onchange = async () => {
-    const f = audioIn.files && audioIn.files[0];
-    if (!f) { $('micStatus').textContent = 'mic idle'; return; }
-    $('micStatus').textContent = 'file ' + Math.round(f.size / 1024) + 'k · transcribing…';
-    setLed('busy');
-    try {
-      const r = await fetch('api/stt', { method: 'POST', headers: { 'content-type': f.type || 'audio/wav' }, body: f });
-      const d = await r.json();
-      if (d.ok && d.text && d.text.trim()) {
-        $('micStatus').textContent = 'heard: ' + d.text.slice(0, 46);
-        audioIn.value = '';                       /* disposable: the clip is not kept anywhere */
-        ask(d.text.trim());
-      } else {
-        $('micStatus').textContent = 'nothing heard';
-        addNote('<div class="err">the recording did not transcribe: ' + esc(d.why || d.detail || 'empty') + '</div>');
-      }
-    } catch (e) {
-      addNote('<div class="err">could not upload the clip: ' + esc(e.message) + '</div>');
-      $('micStatus').textContent = 'mic idle';
-    } finally { setLed('on'); }
-  };
-
   if (streamBtn) streamBtn.ondblclick = async () => {   /* double-tap to change the phone */
     const url = prompt('Phone microphone stream URL', state.micSource || 'http://192.168.1.138:8080/audio.wav');
     if (!url) return;
