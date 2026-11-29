@@ -418,8 +418,8 @@ async function runTests() {
       JSON.stringify(lease)
     );
     ok(
-      "the service is raised through ProcessWrapper as cmd /c",
-      launches.length === 1 && launches[0].command === "cmd.exe" && String(launches[0].args?.[1]).includes("--port 8099"),
+      "the service is raised through ProcessWrapper through the shell",
+      launches.length === 1 && launches[0].shell === true && String(launches[0].command).includes("--port 8099"),
       JSON.stringify(launches[0])
     );
     ok("and the node reports it serving", board.status().state === "serving" && board.status().port === 8099, JSON.stringify(board.status()));

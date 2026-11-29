@@ -129,6 +129,8 @@ export interface SwitchboardOptions {
   processes?: () => Promise<any[]>;
   launch?: (body: Record<string, unknown>) => Promise<{ id: string; pid: number | null }>;
   kill?: (id: string) => Promise<boolean>;
+  /** injectable for the gate: the last line a dead row said (why it died, without a four-minute wait). */
+  output?: (id: string) => Promise<string>;
   /** injectable for the gate: HTTP liveness. */
   healthy?: (url: string) => Promise<boolean>;
   /** injectable for the gate: the State three verbs (pull/register/drop). */
@@ -419,6 +421,16 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     return ok === true;
   });
 
+  // The last thing a dead row said. A launch that exits on a quoting error must name that error, not time out.
+  const lastOutput = options.output ?? (async (id: string) => {
+    const text = await withDeadline(async (signal) => {
+      const r = await fetch(`${pwUrl}/api/processes/${encodeURIComponent(id)}/output?limit=40`, { signal });
+      return r.ok ? await r.text() : '';
+    }, 2500);
+    const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return lines.length ? lines[lines.length - 1].slice(0, 200) : '';
+  });
+
   const healthy = options.healthy ?? (async (url: string) => {
     const ok = await withDeadline(async (signal) => {
       const r = await fetch(url, { signal });
@@ -579,15 +591,17 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       source: 'switchboard',
     });
 
-    // 5. one model at a time, then raise this one — visible in ProcessWrapper, with a close button
+    // 5. one model at a time, then raise this one — visible in ProcessWrapper, with a close button.
+    //    `shell:true` hands the filled launch to the platform shell, which is what knows how to quote a path with
+    //    spaces; `cmd /c "prog" args` strips the first and last quote and fails with "is not recognized".
     await stopSwitchRows(wanted);
     log(`[switch] ${wanted} <- ${plan.launch}`);
     const rec = await launchRow({
       name: rowName,
       tag: 'switch',
-      command: 'cmd.exe',
-      args: ['/c', plan.launch],
-      cwd: plan.cwd ?? undefined,
+      command: plan.launch,
+      shell: true,
+      ...(plan.cwd ? { cwd: plan.cwd } : {}),
     }).catch(() => ({ id: '', pid: null as number | null }));
     if (!rec.id) {
       clearLease();
@@ -596,20 +610,35 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
       return failure('CRASHED', 'ProcessWrapper refused the row; nothing was started and the Idle Service may return', intent, wanted);
     }
 
-    // 6. /health is the only proof the model is up. A 503 while loading is not a failure; the timeout is.
+    // 6. /health is the only proof the model is up. A 503 while loading is not a failure; a DEAD ROW is, and it is
+    //    not worth waiting four minutes for a timeout to say what the exit code already said.
     const deadline = Date.now() + plan.timeoutMs;
     let ready = false;
+    let died: string | null = null;
     while (Date.now() < deadline) {
       if (await healthy(plan.health)) { ready = true; break; }
+      const rowNow = (await processes()).find((p: any) => String(p?.id ?? '') === rec.id);
+      if (rowNow && !['running', 'starting'].includes(String(rowNow?.life ?? ''))) {
+        const tail = await lastOutput(rec.id);
+        died = `${wanted} exited (${rowNow?.life ?? 'gone'}${rowNow?.exitCode != null ? `, code ${rowNow.exitCode}` : ''})${tail ? `: ${tail}` : ''}`;
+        break;
+      }
       await sleep(1500);
-      // renew the lease while loading so a slow model is not mistaken for a dead switchboard
+      // renew the lease and repaint the loading card while a slow model loads: a blind four minutes reads as a hang
       writeLease(wanted, intent.by ?? 'switchboard');
+      active = { ...active, at: now().toISOString(), detail: active.detail };
+      await registerAt(options.stateUrl, `node.${options.ref}.active`, active);
+      await registerAt(options.stateUrl, `node.${options.ref}.progress`, {
+        label: `loading ${wanted}`, pct: null, detail: active.detail, at: active.at, source: 'switchboard',
+      });
     }
     if (!ready) {
       await killRow(rec.id);
       clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
-      return failure('API_SILENT', `${wanted} never answered ${plan.health} within ${Math.round(plan.timeoutMs / 1000)}s; the row was stopped`, intent, wanted);
+      return failure(died ? 'CRASHED' : 'API_SILENT',
+        died ?? `${wanted} never answered ${plan.health} within ${Math.round(plan.timeoutMs / 1000)}s; the row was stopped`,
+        intent, wanted);
     }
 
     active = {

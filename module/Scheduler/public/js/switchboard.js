@@ -230,6 +230,14 @@ function createSwitchboard(options) {
     }, 8e3);
     return ok === true;
   });
+  const lastOutput = options.output ?? (async (id) => {
+    const text = await withDeadline(async (signal) => {
+      const r = await fetch(`${pwUrl}/api/processes/${encodeURIComponent(id)}/output?limit=40`, { signal });
+      return r.ok ? await r.text() : "";
+    }, 2500);
+    const lines = String(text ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return lines.length ? lines[lines.length - 1].slice(0, 200) : "";
+  });
   const healthy = options.healthy ?? (async (url) => {
     const ok = await withDeadline(async (signal) => {
       const r = await fetch(url, { signal });
@@ -373,9 +381,9 @@ function createSwitchboard(options) {
     const rec = await launchRow({
       name: rowName,
       tag: "switch",
-      command: "cmd.exe",
-      args: ["/c", plan.launch],
-      cwd: plan.cwd ?? void 0
+      command: plan.launch,
+      shell: true,
+      ...plan.cwd ? { cwd: plan.cwd } : {}
     }).catch(() => ({ id: "", pid: null }));
     if (!rec.id) {
       clearLease();
@@ -385,19 +393,40 @@ function createSwitchboard(options) {
     }
     const deadline = Date.now() + plan.timeoutMs;
     let ready = false;
+    let died = null;
     while (Date.now() < deadline) {
       if (await healthy(plan.health)) {
         ready = true;
         break;
       }
+      const rowNow = (await processes()).find((p) => String(p?.id ?? "") === rec.id);
+      if (rowNow && !["running", "starting"].includes(String(rowNow?.life ?? ""))) {
+        const tail = await lastOutput(rec.id);
+        died = `${wanted} exited (${rowNow?.life ?? "gone"}${rowNow?.exitCode != null ? `, code ${rowNow.exitCode}` : ""})${tail ? `: ${tail}` : ""}`;
+        break;
+      }
       await sleep(1500);
       writeLease(wanted, intent.by ?? "switchboard");
+      active = { ...active, at: now().toISOString(), detail: active.detail };
+      await registerAt(options.stateUrl, `node.${options.ref}.active`, active);
+      await registerAt(options.stateUrl, `node.${options.ref}.progress`, {
+        label: `loading ${wanted}`,
+        pct: null,
+        detail: active.detail,
+        at: active.at,
+        source: "switchboard"
+      });
     }
     if (!ready) {
       await killRow(rec.id);
       clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
-      return failure("API_SILENT", `${wanted} never answered ${plan.health} within ${Math.round(plan.timeoutMs / 1e3)}s; the row was stopped`, intent, wanted);
+      return failure(
+        died ? "CRASHED" : "API_SILENT",
+        died ?? `${wanted} never answered ${plan.health} within ${Math.round(plan.timeoutMs / 1e3)}s; the row was stopped`,
+        intent,
+        wanted
+      );
     }
     active = {
       ...active,
