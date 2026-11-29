@@ -481,6 +481,7 @@
     try{
       const h = await (await fetch('health', {cache:'no-store'})).json();
       if(h && h.warm) state.warm = h.warm;
+      if(h && typeof h.deskkeys !== 'undefined') state.deskkeys = !!h.deskkeys;
       if(h && h.build){
         if(pageBuild === null) pageBuild = h.build;
         else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page — but never mid-turn, where a reload looks exactly like a crash */
@@ -850,10 +851,37 @@
     }
   }
 
+  /* ------------------------------------------------------------------ the desk road
+     Not a minted session and not a warm child: the door types this into the terminal that is already running the
+     conversation and presses return. The answer comes back through the display watcher, so the phone sees what the
+     desk sees — one context window, the operator's own. */
+  async function askDesk(q){
+    state.busy = true; sendBtn.disabled = true; setLed('busy'); boardReset(); syncOn();
+    const row = boardRow('typed on the phone → the desk terminal');
+    addTurn('you', q); text.value = '';
+    let typed = null;
+    for(let attempt = 1; attempt <= 20; attempt++){
+      let r, d = {};
+      try { r = await fetch('api/desk', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({text: q})});
+            d = await r.json().catch(() => ({})); }
+      catch(e){ boardNote(row, 'the door did not answer'); break; }
+      if(r.ok && d.ok){ typed = d; boardDone(row); boardNote(row, (d.out || 'typed').slice(0, 70)); break; }
+      if(r.status === 409){ boardNote(row, 'the desk is mid-turn — waiting (' + attempt + '/20)');
+                            await new Promise(x => setTimeout(x, 3000)); continue; }
+      boardNote(row, 'refused: ' + (d.error || ('http ' + r.status)));
+      addNote('<div class="err">the desk refused it: ' + esc(d.out || d.error || ('http ' + r.status)) + '</div>');
+      break;
+    }
+    if(typed) addNote('<div class="tool"><span class="g">·</span> typed into the desk — the answer comes back here, and is spoken</div>');
+    state.busy = false; sendBtn.disabled = false; setLed('on'); syncOff(); stampBuild(); boardFinish();
+    loadPages();
+  }
+
   async function ask(q){
     if(state.busy) return;
     state.lastAsk = q;
     unlockAudio();   /* synchronous, inside the tap — the one moment Chrome grants audio for this page */
+    if(state.deskkeys) return askDesk(q);
     if(state.road === 'agent' && state.warm && state.warm.ok) return askWarm(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();

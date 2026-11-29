@@ -440,6 +440,7 @@ function sttAvailable() {
 }
 
 const MIC_FILE = path.join(DATA, 'mic.json');
+const DESKKEYS = path.join(__dirname, '..', 'tools', 'deskkeys.exe');
 const VOICE_LOG = [];   /* what each device's voice actually did, last 40 */
 
 function micSource() {
@@ -1335,6 +1336,7 @@ async function pumpState() {
     build: BUILD,
     persona_voice: TTS_VOICE,
     desk: deskBusy(inst.sessionId),
+    deskkeys: fs.existsSync(DESKKEYS),
     stt: sttAvailable() ? path.basename(WHISPER_MODEL) : 'missing',
     at: new Date().toISOString(),
   };
@@ -1677,6 +1679,26 @@ const server = http.createServer(async (req, res) => {
       return res.end(src);
     }
 
+    /* The one road that reaches THIS conversation: type it into the desk terminal, carriage return included. */
+    if (req.method === 'POST' && p === '/api/desk') {
+      const body = await readJson(req);
+      const text = String((body && body.text) || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 2000);
+      if (!text) return send(res, 400, { ok: false, error: 'nothing to type' });
+      if (!fs.existsSync(DESKKEYS)) return send(res, 503, { ok: false, error: 'deskkeys.exe is not built' });
+      const inst = await resolveInstance(true);
+      if (deskBusy(inst.sessionId).busy) return send(res, 409, { ok: false, busy: true, error: 'the desk is mid-turn' });
+      const r = await typeIntoDesk(text);
+      const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+      log('desk', ip, r.code === 0 ? 'typed' : ('refused code ' + r.code), JSON.stringify(r.out.slice(0, 90)));
+      return send(res, r.code === 0 ? 200 : 503, { ok: r.code === 0, code: r.code, out: r.out, text });
+    }
+
+    /* Is the desk road available, and is the desk free right now? */
+    if (req.method === 'GET' && p === '/api/desk') {
+      const inst = await resolveInstance(true);
+      return send(res, 200, { ok: true, built: fs.existsSync(DESKKEYS), busy: deskBusy(inst.sessionId).busy, session: inst.short || null });
+    }
+
     /* What the voice did on the device that asked. A page that says nothing and a page that is broken look identical
      * from here until this exists. */
     if (req.method === 'POST' && p === '/api/voice') {
@@ -1692,6 +1714,26 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/voice') {
       return send(res, 200, { ok: true, events: VOICE_LOG.slice(-20) });
     }
+
+
+/* ------------------------------------------------------------------ the desk road
+ * The phone's message is not sent to "an instance": it is typed into the terminal that is already running the
+ * conversation, then a carriage return. The CLI cannot tell it from the operator's fingers — which is the point, and
+ * the reason deskkeys.exe refuses to type into a window it could not verify is in front.
+ */
+function typeIntoDesk(text) {
+  return new Promise((resolve) => {
+    const child = spawn(DESKKEYS, [], { windowsHide: true });
+    let out = '', err = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({ code: 124, out: 'timed out' }); }, 15000);
+    child.stdout.on('data', (b) => { out += b.toString(); });
+    child.stderr.on('data', (b) => { err += b.toString(); });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: String(e.message) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out: (out || err).trim() }); });
+    child.stdin.write(text + '\n');
+    child.stdin.end();
+  });
+}
 
     if (req.method === 'GET' && p === '/api/mic') {
       return send(res, 200, { ok: true, source: micSource(), listening: false, hint: 'POST /api/mic/source {url}, then POST /api/mic/listen {secs}' });
