@@ -90,6 +90,11 @@
   .bite .ic{font-size:30px;line-height:1}
   .bite .tx{font-size:17px;font-weight:600;letter-spacing:.01em;color:var(--ink)}
   .spoken{color:var(--muted);font-size:12.5px;line-height:1.5;padding:0 0 11px;border-bottom:1px solid var(--line);margin-bottom:11px}
+  .tier1{margin-top:8px}
+  .tier1 .lnk{background:none;border:0;padding:0;color:var(--accent);font:600 11px/1 var(--mono);letter-spacing:.05em;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  #tryVoice{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
+  #tryVoice:active{background:var(--accent);color:#1a1207}
+  nav .build{color:var(--muted);font-size:9.5px;opacity:.65;position:absolute;left:12px;bottom:3px}
   .display p{font-size:14.5px;line-height:1.5;margin:0 0 9px}
   .display p:last-child{margin-bottom:0}
   .linkchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
@@ -121,7 +126,7 @@
   .hermes-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);padding:0 3px}
   .hermes-head strong{color:var(--ink);font-weight:600}
   /* who is answering: the raw session, or Echidna */
-  .seg2{display:flex;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px}
+  .seg2{position:relative;z-index:70;display:flex;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px}
   .seg2 button{background:none;border:0;color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.06em;
     text-transform:uppercase;padding:5px 8px;border-radius:999px;cursor:pointer;min-width:0}
   .seg2 button.sel{background:var(--accent);color:#1a1207}
@@ -207,6 +212,7 @@
     <b>SYNCING WITH THE DESK</b>
     <span id="syncT">0.0s</span>
     <p id="syncP">your message is in the transcript. the desk is finishing its current turn — no further action until the screens match.</p>
+    <button id="gateVoice" class="gv">🔊 hear the voice</button>
   </div>
 </div>
 
@@ -220,9 +226,10 @@
     <span class="sk">Source</span><b id="srcProvider">…</b><span class="sep">·</span><span class="su" id="srcUrl">…</span><span class="sep">·</span><b id="srcModel">…</b><span class="caret">▾</span>
   </div>
   <div class="hermes-head">
-    <div class="seg2" id="road" title="which road the phone takes">
-      <button data-r="desk" class="sel">desk</button><button data-r="v1">v1</button>
+    <div class="seg2" id="road" title="who the phone is talking with">
+      <button data-r="agent">agent</button><button data-r="echidna" class="sel">echidna</button>
     </div>
+    <button id="tryVoice" title="hear the voice">🔊</button>
     <span id="src">attaching…</span>
   </div>
   <div id="chat"></div>
@@ -238,6 +245,7 @@
 </section>
 
 <nav>
+  <span class="build" title="which page build this is">build …</span>
   <button id="back">‹ Back</button>
   <button class="mid" id="refresh">Refresh</button>
   <button id="next">Next ›</button>
@@ -267,7 +275,22 @@
   const $ = id => document.getElementById(id);
   const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
   const state = { instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local',
-                  route: localStorage.getItem('portal.route') || 'desk' };
+                  persona: (localStorage.getItem('portal.persona') || (localStorage.getItem('portal.route') === 'v1' ? 'agent' : 'echidna')) };
+
+  /* One AudioContext, created and resumed inside the operator's tap. Android Chrome will not start an <audio>
+     that was created after an async gap, but a resumed context plays whenever we ask it to. */
+  let actx = null;
+  function unlockAudio(){
+    try{
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if(!Ctx) return;
+      if(!actx) actx = new Ctx();
+      if(actx.state === 'suspended') actx.resume();
+      const b = actx.createBuffer(1, 1, 22050);
+      const z = actx.createBufferSource(); z.buffer = b; z.connect(actx.destination); z.start(0);
+    }catch(e){ addNote('<div class="err">audio context refused: ' + esc(e.message) + '</div>'); }
+  }
+  document.addEventListener('pointerdown', unlockAudio, {passive:true});
 
   /* ---------------------------------------------------------------- render helpers */
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -445,6 +468,15 @@
     chat.appendChild(d); scroll();
   }
 
+  /* The build stamp tells the operator whether the phone is running the page he thinks it is. */
+  async function stampBuild(){
+    try{
+      const h = await (await fetch('health', {cache:'no-store'})).json();
+      if(h && h.build){ const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build; }
+    }catch(e){}
+  }
+  stampBuild();
+
   async function refreshInstance(){
     try{
       const d = await (await fetch('api/instance', {cache:'no-store'})).json();
@@ -480,6 +512,10 @@
 
   /* The sync gate. While the desk is mid-turn the phone can do nothing useful — so it does nothing, loudly. */
   let syncTimer = null, syncAt = 0;
+  document.addEventListener('click', (e) => {
+    if(e.target && e.target.id === 'gateVoice'){ unlockAudio(); speakAnswer('Still working on it. This is the voice you will hear.', true); }
+  });
+
   function syncOn(note){
     if(note) $('syncP').textContent = note;
     if(!$('sync').classList.contains('on')){ syncAt = Date.now(); $('sync').classList.add('on'); }
@@ -541,42 +577,39 @@
    * The three tiers. Tier 1 is already on screen (the answer). This asks the door for tier 2 (spoken) and tier 3
    * (the bite the page shows), speaks the spoken one, and refreshes page 0 so the bite lands there.
    */
-  async function tiers(final){
+  async function tiers(final, bubble){
     const s = boardRow('condensing response + html display');
-    let spoken = final;
+    let spoken = final, bite = null, icon = null;
     try{
       const r = await (await fetch('api/condense', {method:'POST', headers:{'content-type':'application/json'},
         body: JSON.stringify({text: final})})).json();
-      if(r && r.ok && r.spoken) spoken = r.spoken;
-      boardNote(s, r ? (r.by === 'model' ? 'tier 2 + tier 3 from the model' : (r.why || 'fallback tiers')) : 'no tiers');
+      if(r && r.ok){
+        spoken = r.spoken || final; bite = r.bite || null; icon = r.icon || null;
+        boardNote(s, r.by === 'model' ? 'tier 2 + tier 3 from the model' : (r.why || 'fallback tiers'));
+      }
     }catch(e){ boardNote(s, 'tiers failed'); }
     boardDone(s);
     await loadPages();
-    if($('tts').checked){
-      const sp = boardRow('speech rendering'); boardNote(sp, 'tier 2');
-      await speakAnswer(spoken);
+    if(state.persona === 'echidna' && bubble && bubble.full){
+      const show = (full) => {
+        bubble.t.innerHTML = md(full ? bubble.full : spoken)
+          + '<div class="tier1"><button class="lnk">' + (full ? 'condensed' : 'full answer') + '</button></div>';
+        bubble.t.querySelector('.lnk').onclick = () => show(!full);
+      };
+      show(false);
+    }
+    if($('tts').checked || state.persona === 'echidna'){
+      const sp = boardRow('speech rendering'); boardNote(sp, 'tier 2 · ' + (state.persona === 'echidna' ? 'echidna' : 'agent'));
+      await speakAnswer(spoken, state.persona === 'echidna');
       boardDone(sp);
     }
     return spoken;
   }
 
-  /* One AudioContext, created and resumed inside the operator's tap, so later speech is allowed to start. */
-  let actx = null;
-  function unlockAudio(){
-    try{
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if(!Ctx) return;
-      if(!actx) actx = new Ctx();
-      if(actx.state === 'suspended') actx.resume();
-      const b = actx.createBuffer(1, 1, 22050);
-      const z = actx.createBufferSource(); z.buffer = b; z.connect(actx.destination); z.start(0);
-    }catch(e){}
-  }
-  document.addEventListener('pointerdown', unlockAudio, {once:false});
-
   /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. Returns when done speaking. */
-  async function speakAnswer(final){
-    if(!$('tts').checked || !final) return;
+  async function speakAnswer(final, force){
+    if(!final) return;
+    if(!$('tts').checked && !force) return;
     const speech = String(final).replace(/[#*`|>]/g,' ').slice(0,1200);
     try{
       const r = await fetch('api/tts', {method:'POST', headers:{'content-type':'application/json'},
@@ -606,9 +639,18 @@
       }
       const d = await r.json().catch(() => ({}));
       addNote('<div class="tool"><span class="g">🔊</span> no TTS door answered (' + esc(d.reason || r.status) + ') — using the phone voice</div>');
-    }catch(e){}
+    }catch(e){
+      addNote('<div class="err">speech failed: ' + esc(e.message) + '</div>');
+    }
     if(!window.speechSynthesis) return;
     const u = new SpeechSynthesisUtterance(speech); u.rate = 1.02;
+    /* Prefer a female voice by name — the phone's default is often a male one, which is the whole complaint. */
+    const vs = speechSynthesis.getVoices() || [];
+    const fem = vs.find(v => /female|zira|aria|samantha|karen|moira|tessa|serena|af_/i.test(v.name + ' ' + v.voiceURI))
+             || vs.find(v => /en[-_]/i.test(v.lang) && !/male|david|daniel|alex|fred/i.test(v.name));
+    if(fem) u.voice = fem;
+    u.onstart = () => addNote('<div class="tool"><span class="g">🔊</span> spoken by the phone (' + esc(fem ? fem.name : 'default voice') + ')</div>');
+    u.onerror = (ev) => addNote('<div class="err">the phone refused to speak: ' + esc(ev.error || 'unknown') + '</div>');
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
 
@@ -644,7 +686,6 @@
 
   async function ask(q){
     if(state.busy) return;
-    if(state.route === 'v1') return askGateway(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
     syncOn();
@@ -687,12 +728,12 @@
           }
           else if(ev==='done'){
             const final = d.text || draft;
-            if(final){ bubble.t.innerHTML = md(final);
+            if(final){ bubble.t.innerHTML = md(final); bubble.full = final;
               bubble.setMeta((((d.ms||Date.now()-t0)/1000).toFixed(1)) + 's'
                 + (d.usage && d.usage.output_tokens ? ' · ' + d.usage.output_tokens + ' tok' : '')
                 + ' · ' + esc(String(d.sessionId||'').slice(0,14)) + '…');
               boardDone(sThink, ((d.ms||Date.now()-t0)/1000).toFixed(1) + 's on the desk');
-              tiers(final);
+              tiers(final, bubble);
             } else if(!failed){
               const e=document.createElement('div'); e.className='err'; e.textContent='the instance answered with nothing.';
               bubble.t.innerHTML=''; bubble.t.appendChild(e);
@@ -795,7 +836,7 @@
       const r = await fetch('health', {cache:'no-store'});
       const d = await r.json();
       const busy = d && ((d.desk && d.desk.busy) || d.turn === 'running');
-      if(!state.busy && busy && state.route !== 'v1') syncOn('the desk is mid-turn — this page holds until both screens match');
+      if(!state.busy && busy) syncOn('the desk is mid-turn — this page holds until both screens match');
       else if(!state.busy) syncOff();
     }catch{}
   }
@@ -834,21 +875,23 @@
     sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
   };
   for (const b of $('road').querySelectorAll('button')) {
-    b.classList.toggle('sel', b.dataset.r === state.route);
+    b.classList.toggle('sel', b.dataset.r === state.persona);
     b.addEventListener('click', () => {
-      state.route = b.dataset.r;
-      localStorage.setItem('portal.route', state.route);
-      if(state.route === 'v1') syncOff();
+      state.persona = b.dataset.r;
+      localStorage.setItem('portal.persona', state.persona);
       for (const x of $('road').querySelectorAll('button')) x.classList.toggle('sel', x === b);
-      addNote('<div class="tool"><span class="g">◉</span> ' + (state.route === 'v1'
-        ? 'v1 road — the gateway answers; no queue, not this transcript'
-        : 'desk road — the turn lands in this session') + '</div>');
+      addNote('<div class="tool"><span class="g">◉</span> ' + (state.persona === 'echidna'
+        ? 'echidna — the phone shows and speaks the condensed version, every time'
+        : 'agent — the phone shows the full answer, as the desk wrote it') + '</div>');
+      loadPages();
     });
   }
 
-  /* speak answers: on unless the operator turned it off — remembered across sessions, like the road and the mic */
-  $('tts').checked = localStorage.getItem('portal.tts') !== '0';
-  $('tts').addEventListener('change', () => localStorage.setItem('portal.tts', $('tts').checked ? '1' : '0'));
+  $('tryVoice').onclick = async () => {
+    unlockAudio();
+    addNote('<div class="tool"><span class="g">🔊</span> testing the voice…</div>');
+    await speakAnswer('This is Echidna. The voice is working.', true);
+  };
 
   $('micBtn').onclick = () => {
     state.mode = state.mode==='local' ? 'phone' : 'local';

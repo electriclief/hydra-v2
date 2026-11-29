@@ -56,6 +56,12 @@ const TTS_PORT = Number(process.env.PORTAL_TTS_PORT || 8144);
  *  The portal speaks as `kate` (kokoro af_bella, ~250 Hz), the female voice the operator asked for. Override with
  *  PORTAL_VOICE=<cast name>, or PORTAL_VOICE=af_sky / am_onyx for a raw kokoro id. */
 const TTS_VOICE = process.env.PORTAL_VOICE || 'kate';
+const BUILD = (() => {
+  try {
+    const r = spawnSync('git', ['-C', path.join(__dirname, '..', '..'), 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });
+    return (r.stdout || '').trim() || 'unknown';
+  } catch { return 'unknown'; }
+})();
 const HERMES_BIN = process.env.PORTAL_HERMES || path.join(HERMES_HOME, 'hermes-agent/.hermes/bin/hermes.exe');
 const WHISPER_BIN = process.env.PORTAL_WHISPER || 'C:/AI/speech/stage/whisper/Release/whisper-cli.exe';
 const WHISPER_MODEL = process.env.PORTAL_WHISPER_MODEL || 'C:/AI/speech/models/ggml-tiny.en.bin';
@@ -516,7 +522,7 @@ function serveFile(res, file) {
     if (err) return send(res, 404, { ok: false, why: 'not_found', file: path.basename(file) });
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] || 'application/octet-stream',
-      'cache-control': 'no-cache',
+      'cache-control': path.extname(file) === '.html' ? 'no-store, must-revalidate' : 'no-cache',
     });
     res.end(buf);
   });
@@ -989,6 +995,8 @@ async function pumpState() {
     from: inst.from,
     gateway: gwHealth.ok ? 'up' : 'down',
     turn: activeTurn ? 'running' : 'idle',
+    build: BUILD,
+    persona_voice: TTS_VOICE,
     desk: deskBusy(inst.sessionId),
     stt: sttAvailable() ? path.basename(WHISPER_MODEL) : 'missing',
     at: new Date().toISOString(),
@@ -1043,6 +1051,8 @@ const server = http.createServer(async (req, res) => {
         cli: { bin: HERMES_BIN, exists: fs.existsSync(HERMES_BIN) },
         stt: { ok: sttAvailable(), engine: 'whisper.cpp', model: path.basename(WHISPER_MODEL), bin: WHISPER_BIN },
         turn: activeTurn ? 'running' : 'idle',
+        build: BUILD,
+        voice: TTS_VOICE,
         desk: deskBusy(inst.sessionId),
         key: apiKey() ? 'present' : 'missing',
         at: new Date().toISOString(),
