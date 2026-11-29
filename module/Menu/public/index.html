@@ -137,35 +137,8 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    /* The list is bounded by its own column, and a bounded list with overflow:visible SPILLS over whatever is below it -
-       the service rows were drawn on top of the LAN heading and its first node. So the column scrolls, not a box inside
-       it: the tree grows to its content and `.scroll` (the parent) does the scrolling with a bar you can see. */
-    overflow: visible;
-    max-height: none;
-  }
-
-  /* EVERY SCROLLER IN THIS PAGE DRAWS A BAR — whatever it turns out to be.
-     In the app this page lives in a ~450 px iframe, so the narrow layout applies and <body> (height:100%, overflow:auto)
-     becomes the scroll container, not <html>. An unstyled body bar is an overlay that fades in only while you are already
-     scrolling, which reads exactly like "the page ends here". Styling the pseudo-elements is what turns an overlay bar
-     into a classic bar that is always drawn, so the rule goes on the universal selector rather than on named elements:
-     the next layout change cannot smuggle in an invisible scroller. */
-  *, *::before, *::after {
-    scrollbar-width: thin;
-    scrollbar-color: #4b5563 #161b22;
-  }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: #161b22; }
-  ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 6px; border: 2px solid #161b22; }
-  ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
-  ::-webkit-scrollbar-corner { background: #161b22; }
-
-  /* A BOUNDED LIST WITH A REAL BAR. Chromium's bar on this box is an overlay that only fades in while scrolling, so the
-     bar is styled explicitly (::-webkit-scrollbar, 10 px, solid thumb) — styling it is what turns it into a classic bar
-     that is always drawn. The tree is bounded by max-height so there is something to scroll, and the column around it
-     stays visible. */
-  .tree {
-    max-height: 62vh;
+    /* The list is height-capped, and a capped list with overflow:visible SPILLS over whatever is below it - the service
+       rows were drawn on top of the LAN heading and its first node. A capped box must scroll its own contents. */
     overflow-y: auto;
     overflow-x: hidden;
   }
@@ -568,14 +541,9 @@
   .notice b { color: var(--text); }
 
   @media (max-width: 820px) {
-    /* Not body: its overflow propagates to the viewport, whose bar is an overlay and cannot be styled (measured 0 px at
-       448x770). A real element's bar DOES style (10 px). So the page gets one scroller, and it is this one. */
-    body { overflow: hidden; }
-    /* ONE scroller for the whole page, and it is an element: grid stacks the node column above the monitor, the page
-       grows to its content, and .wrap scrolls it with a bar that styles. The tree itself is unbounded here — a list
-       inside a scrolled column does not need its own scrollbar, and two nested ones is how you get lost. */
-    .wrap { grid-template-columns: 1fr; height: 100%; overflow-y: auto; overflow-x: hidden; }
-    .tree { max-height: none; }
+    body { overflow: auto; }
+    .wrap { grid-template-columns: 1fr; height: auto; }
+    .tree { max-height: 44vh; }
     .stage { height: 70vh; }
   }
 
@@ -1817,7 +1785,6 @@
   setInterval(function () { if (!document.hidden) poll(); }, 4000);
 })();
 </script>
-
 
 </body>
 </html>
