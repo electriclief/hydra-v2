@@ -528,7 +528,7 @@ function serveFile(res, file) {
  */
 let DISPLAY = null;
 
-function setDisplay(title, text, voice) {
+function setDisplay(title, text, voice, extra = {}) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return;
   const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
@@ -540,7 +540,8 @@ function setDisplay(title, text, voice) {
     if (lines.length >= 3) break;
   }
   if (cur.trim() && lines.length < 3) lines.push(cur.trim());
-  DISPLAY = { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session' };
+  DISPLAY = { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session',
+              bite: extra.bite || null, icon: extra.icon || null };
 }
 
 function standingDisplay(counts, rows) {
@@ -570,6 +571,8 @@ async function composePages() {
     lines: head.lines,
     at: head.at,
     voice: head.voice,
+    bite: head.bite || null,
+    icon: head.icon || null,
     links: [
       { page: 1, label: 'Nodes' },
       { page: 2, label: 'Next' },
@@ -770,6 +773,108 @@ function portalPrompt(text) {
        + `FIRST, before anything else: print this block to the terminal so the operator can see it on the desk `
        + `screen — the terminal does not repaint input it did not type itself, so the echo is the only way it `
        + `appears there. One shell printf, the block and the text, then answer normally.`;
+}
+
+
+/* -------------------------------------------------------------------- tiers */
+
+/**
+ * Three tiers per response, and they are three different things:
+ *   tier 1  the answer itself                — the transcript, unchanged
+ *   tier 2  a condensed version, spoken       — one or two sentences, plain and warm
+ *   tier 3  a bite-sized display              — six words at most, one emoji, for the page
+ *
+ * Tier 3 is not a copy of tier 2 cut short: it is asked for as its own thing, because a sentence that reads well
+ * aloud is not a card you glance at. One small call to the desk's own model produces both; if the model will not
+ * answer, a local fallback still produces both rather than leaving the page empty.
+ */
+function envValue(re) {
+  try {
+    const line = fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/).find((l) => re.test(l));
+    if (!line) return null;
+    return line.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '') || null;
+  } catch { return null; }
+}
+
+function heuristicTiers(text) {
+  const clean = String(text || '').replace(/\[Agent:[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const spoken = sentences.slice(0, 2).join(' ').slice(0, 320) || clean.slice(0, 200);
+  const words = clean.split(/\s+/);
+  let bite = words.slice(0, 7).join(' ');
+  bite = bite.replace(/[.,;:]$/, '');
+  bite = bite.replace(/\s+(the|a|an|of|on|in|to|for|and|or|that|which|with|is|are)$/i, '');
+  if (bite.split(/\s+/).length > 7) bite = bite.split(/\s+/).slice(0, 6).join(' ');
+  if (!bite) bite = 'no answer';
+  const icon = /min(e|ing)|hash|gpu/i.test(clean) ? '⛏️'
+    : /error|fail|refus|dead|offline|missing/i.test(clean) ? '⚠️'
+    : /portal|phone|page/i.test(clean) ? '📱'
+    : /node|fleet|lan/i.test(clean) ? '🖧'
+    : /ok|done|work|live|ready/i.test(clean) ? '✅' : '•';
+  return { spoken, bite, icon };
+}
+
+async function condense(text) {
+  const t0 = Date.now();
+  const fb = heuristicTiers(text);
+  const cfg = readModelConfig();
+  const base = String(cfg.baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '');
+  const key = envValue(/^DEEPSEEK_API_KEY=/m) || envValue(/^OPENAI_API_KEY=/m);
+  if (!key || !cfg.default) return { ok: true, ...fb, by: 'fallback', why: 'no provider key/model for a model-written tier', ms: Date.now() - t0 };
+  const r = await j(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: cfg.default,
+      temperature: 0.3,
+      max_tokens: 320,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: 'Condense one answer into two different smaller forms and reply with JSON only: '
+          + '{"spoken":"...","bite":"...","icon":"..."}. '
+          + 'spoken: at most two short sentences of plain, warm, wise-woman English, written to be read aloud. '
+          + 'bite: at most six words, concrete and lower case, no final punctuation — this is a card someone glances at, '
+          + 'not a shortened sentence. icon: exactly one emoji that fits the subject.' },
+        { role: 'user', content: String(text).slice(0, 6000) },
+      ],
+    }),
+  }, 45000);
+  const body = r.body || {};
+  let parsed = null;
+  const raw = body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
+  if (raw) { try { parsed = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); if (m) { try { parsed = JSON.parse(m[0]); } catch {} } } }
+  if (!parsed || !parsed.spoken) {
+    const r2 = await j(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: cfg.default, temperature: 0.2, max_tokens: 320,
+        messages: [
+          { role: 'system', content: 'Reply with one line of JSON and nothing else: {"spoken":"...","bite":"...","icon":"..."}' },
+          { role: 'user', content: String(text).slice(0, 4000) },
+        ],
+      }),
+    }, 45000);
+    const raw2 = r2.body && r2.body.choices && r2.body.choices[0] && r2.body.choices[0].message && r2.body.choices[0].message.content;
+    if (raw2) { const m = String(raw2).match(/\{[\s\S]*\}/); if (m) { try { parsed = JSON.parse(m[0]); } catch {} } }
+  }
+  if (!parsed || !parsed.spoken) return { ok: true, ...fb, by: 'fallback', why: r.ok ? 'model did not return json (twice)' : `model answered ${r.status}`, ms: Date.now() - t0 };
+  /* The model is asked for six words and keeps handing back a sentence. Enforce the budget here rather than trusting
+     the instruction: cut at a word boundary, drop a dangling preposition, and fall back to the local cut if that fails. */
+  let bite = String(parsed.bite || fb.bite).replace(/\s+/g, ' ').trim();
+  if (bite.split(' ').length > 7) {
+    bite = bite.split(' ').slice(0, 7).join(' ')
+      .replace(/[,;:]$/, '')
+      .replace(/\s+(the|a|an|of|on|in|to|for|and|or|that|which|with|is|are|was|has|have|it)$/i, '');
+  }
+  if (!bite) bite = fb.bite;
+  return {
+    ok: true,
+    spoken: String(parsed.spoken).slice(0, 400),
+    bite: bite.slice(0, 60),
+    icon: String(parsed.icon || fb.icon).slice(0, 8),
+    by: 'model', ms: Date.now() - t0,
+  };
 }
 
 /* --------------------------------------------------------------- tts */
@@ -1031,6 +1136,15 @@ const server = http.createServer(async (req, res) => {
         at: m.created_at || m.at || m.timestamp || null,
       })).filter((t) => t.text && (t.role === 'user' || t.role === 'assistant'));
       return send(res, 200, { ok: r.ok, sessionId: inst.sessionId, short: inst.short, turns });
+    }
+
+    if (req.method === 'POST' && p === '/api/condense') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      const c = await condense(text);
+      if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon });
+      return send(res, 200, c);
     }
 
     if (req.method === 'POST' && p === '/api/say/gateway') {

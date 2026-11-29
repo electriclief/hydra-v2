@@ -86,6 +86,10 @@
   #sync b{font:700 11px/1 var(--mono);letter-spacing:.14em;color:var(--accent)}
   #sync #syncT{font:600 32px/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
   #sync p{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
+  .bite{display:flex;align-items:center;gap:11px;padding:4px 0 10px}
+  .bite .ic{font-size:30px;line-height:1}
+  .bite .tx{font-size:17px;font-weight:600;letter-spacing:.01em;color:var(--ink)}
+  .spoken{color:var(--muted);font-size:12.5px;line-height:1.5;padding:0 0 11px;border-bottom:1px solid var(--line);margin-bottom:11px}
   .display p{font-size:14.5px;line-height:1.5;margin:0 0 9px}
   .display p:last-child{margin-bottom:0}
   .linkchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
@@ -229,7 +233,7 @@
   </div>
   <div class="controls">
     <span id="micStatus">mic idle</span>
-    <label><input type="checkbox" id="tts"> speak answers</label>
+    <label><input type="checkbox" id="tts" checked> speak answers</label>
   </div>
 </section>
 
@@ -339,7 +343,12 @@
     $('pageTitle').textContent = p.title;
     $('pageN').textContent = state.page + '/' + Math.max(0, state.pages.length - 1) + (p.at ? ' · ' + String(p.at).slice(11,16) : '');
     if (p.kind === 'display'){
-      $('pageBody').innerHTML = '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>'
+      const bite = p.bite
+        ? '<div class="bite"><span class="ic">' + esc(p.icon || '•') + '</span><span class="tx">' + esc(p.bite) + '</span></div>'
+        : '';
+      $('pageBody').innerHTML = bite
+        ? bite + '<div class="spoken">' + esc((p.lines||[])[0] || '') + '</div>'
+        : '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>'
         + ((p.links||[]).length
             ? '<div class="linkchips">' + p.links.map(l => '<button data-p="' + l.page + '"><b>' + l.page + '</b>' + esc(l.label) + '</button>').join('') + '</div>'
             : '');
@@ -528,6 +537,29 @@
     return buf;
   }
 
+  /**
+   * The three tiers. Tier 1 is already on screen (the answer). This asks the door for tier 2 (spoken) and tier 3
+   * (the bite the page shows), speaks the spoken one, and refreshes page 0 so the bite lands there.
+   */
+  async function tiers(final){
+    const s = boardRow('condensing response + html display');
+    let spoken = final;
+    try{
+      const r = await (await fetch('api/condense', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({text: final})})).json();
+      if(r && r.ok && r.spoken) spoken = r.spoken;
+      boardNote(s, r ? (r.by === 'model' ? 'tier 2 + tier 3 from the model' : (r.why || 'fallback tiers')) : 'no tiers');
+    }catch(e){ boardNote(s, 'tiers failed'); }
+    boardDone(s);
+    await loadPages();
+    if($('tts').checked){
+      const sp = boardRow('speech rendering'); boardNote(sp, 'tier 2');
+      await speakAnswer(spoken);
+      boardDone(sp);
+    }
+    return spoken;
+  }
+
   /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. Returns when done speaking. */
   async function speakAnswer(final){
     if(!$('tts').checked || !final) return;
@@ -570,9 +602,7 @@
         bubble.t.innerHTML = md(r.answer);
         bubble.setMeta((r.ms/1000).toFixed(1) + 's · gateway' + (r.tokens ? ' · ' + r.tokens + ' tok' : ''));
         boardDone(sRun, (r.ms/1000).toFixed(1) + 's');
-        const sCond = boardRow('condensing response + html display');
-        loadPages().finally(() => boardDone(sCond));
-        if($('tts').checked){ const sSp = boardRow('speech rendering'); speakAnswer(r.answer).finally(() => boardDone(sSp)); }
+        tiers(r.answer);
       }
     }catch(e){
       bubble.t.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; setLed('bad');
@@ -633,12 +663,7 @@
                 + (d.usage && d.usage.output_tokens ? ' · ' + d.usage.output_tokens + ' tok' : '')
                 + ' · ' + esc(String(d.sessionId||'').slice(0,14)) + '…');
               boardDone(sThink, ((d.ms||Date.now()-t0)/1000).toFixed(1) + 's on the desk');
-              const sCond = boardRow('condensing response + html display');
-              loadPages().finally(() => boardDone(sCond));
-              if($('tts').checked){
-                const sSp = boardRow('speech rendering');
-                speakAnswer(final).finally(() => boardDone(sSp));
-              }
+              tiers(final);
             } else if(!failed){
               const e=document.createElement('div'); e.className='err'; e.textContent='the instance answered with nothing.';
               bubble.t.innerHTML=''; bubble.t.appendChild(e);
@@ -663,6 +688,14 @@
   function recUI(on){ micBtn.classList.toggle('rec', on); if(!on) $('micStatus').textContent='mic idle'; }
 
   async function startLocal(){
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      addNote('<div class="err">no microphone on this page: Chrome only gives a page the mic on a secure origin (https, or localhost). '
+        + 'This one is plain http on the LAN, so the API is not there at all.</div>'
+        + '<div class="tool"><span class="g">·</span> fix without any TLS: chrome://flags/#unsafely-treat-insecure-origin-as-secure → add '
+        + 'http://192.168.1.123:8888 → Relaunch. Or tap the keyboard’s own mic and let Android do the dictating — '
+        + 'it types into this box and the page never needs the API.</div>');
+      return;
+    }
     let stream;
     try{ stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}); }
     catch(e){ addNote('<div class="err">microphone refused: '+esc(e.message)+'</div>'); return; }
@@ -783,6 +816,10 @@
         : 'desk road — the turn lands in this session') + '</div>');
     });
   }
+
+  /* speak answers: on unless the operator turned it off — remembered across sessions, like the road and the mic */
+  $('tts').checked = localStorage.getItem('portal.tts') !== '0';
+  $('tts').addEventListener('change', () => localStorage.setItem('portal.tts', $('tts').checked ? '1' : '0'));
 
   $('micBtn').onclick = () => {
     state.mode = state.mode==='local' ? 'phone' : 'local';
