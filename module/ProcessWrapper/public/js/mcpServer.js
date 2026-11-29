@@ -160,6 +160,27 @@ ${JSON.stringify(health, null, 2)}` }],
       }
     },
     {
+      name: "pw_timings",
+      title: "Startup timings",
+      description: "How long each row took to become USABLE \u2014 from spawn to the first answer on its own port (--port in its args). Sorted slowest first, so 'why did the boot take 15 s' has a name instead of a hunch. A row with no declared port, or one that has not answered yet, reports stillStartingMs instead of startupMs.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { title: "Startup timings", readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      async run() {
+        const rows = wrapper.list()
+          .filter((r) => r.readyPort)
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            port: r.readyPort,
+            life: r.life,
+            startupMs: r.startupMs,
+            stillStartingMs: r.startupMs === null ? Date.now() - r.spawnedAt : null
+          }))
+          .sort((a, b) => (b.startupMs ?? b.stillStartingMs ?? 0) - (a.startupMs ?? a.stillStartingMs ?? 0));
+        return { content: [{ type: "text", text: JSON.stringify({ slowest: rows[0] ?? null, rows }, null, 2) }], structuredContent: { slowest: rows[0] ?? null, rows } };
+      }
+    },
+    {
       name: "pw_launch",
       title: "Launch a process",
       description: 'Start a command as a child process and begin capturing its stdout+stderr as a text stream. Give either a raw "command" string (split on spaces, quotes honoured) or "saved" naming a command from data.yaml (use pw_commands to see them). Optional: args, cwd, env, name, tag, shell, bufferLimitChars. Answers immediately with the new record: life "running" and a pid when the spawn landed, or life "starting" when the result has not arrived yet \u2014 in that case read the record again with pw_get{id} to find out whether it became "running", "exited", "failed" (with the reason in "error") or "killed". shell defaults to false, so a pipe ("a | b") or redirection needs shell:true. Quote any path containing spaces, or pass it as "command" with the rest in "args".',

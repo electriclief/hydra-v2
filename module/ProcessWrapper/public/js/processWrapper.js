@@ -52,6 +52,54 @@ function makeId(name, seq) {
   const slug = name.toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 18);
   return `${slug || "proc"}-${String(seq).padStart(3, "0")}-${crypto.randomBytes(2).toString("hex")}`;
 }
+/** The port a row listens on, when its command line says so: --port 8138, or -p 8138. */
+function portOf(exe, args) {
+  const list = [String(exe || ""), ...(Array.isArray(args) ? args.map(String) : [])];
+  for (let i = 0; i < list.length; i += 1) {
+    const a = list[i];
+    if (a === "--port" || a === "-p") {
+      const n = Number(list[i + 1]);
+      if (Number.isFinite(n) && n > 0 && n < 65536) return n;
+    }
+    const m = /^--port=(\d+)$/.exec(a);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+/**
+ * TIME THE GAP BETWEEN SPAWN AND READY — the number the operator asks for and nobody was keeping.
+ *
+ * One timer per row, polling the row's own port until it answers (any HTTP status is an answer), then stopping for
+ * good. Bounded three ways: it only runs when the row declared a port, it gives up after 60 s, and it is cleared the
+ * moment the process exits, so a dead row cannot leave a poll behind. No retries, no respawns — it only records.
+ */
+function watchReady(wrapper, id, record, port) {
+  if (!port) return;
+  record.readyPort = port;
+  const startedAt = record.spawnedAt;
+  const deadline = startedAt + 60000;
+  const tick = async () => {
+    if (record.endedAt || !wrapper.children.has(id)) return;              // the row is gone — stop silently
+    if (Date.now() > deadline) { clearInterval(timer); return; }           // gave up; startupMs stays null
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 1200);
+      const r = await fetch(`http://127.0.0.1:${port}/`, { signal: ctl.signal });
+      clearTimeout(t);
+      if (r.status < 600) {
+        record.readyAt = Date.now();
+        record.startupMs = record.readyAt - startedAt;
+        clearInterval(timer);
+        wrapper.emit("ready", { ...record, chars: { ...record.chars } });
+      }
+    } catch { /* not listening yet */ }
+  };
+  const timer = setInterval(tick, 400);
+  timer.unref?.();
+  void tick();
+}
+
 class ProcessWrapperService extends EventEmitter {
   streamDir;
   bufferLimitChars;
@@ -169,6 +217,14 @@ class ProcessWrapperService extends EventEmitter {
       pid: null,
       life: "starting",
       spawnedAt: Date.now(),
+      /**
+       * WHEN IT BECAME USABLE, not when it was born. A door is spawned in ~40 ms and then spends up to fifteen seconds
+       * loading before its port answers; the gap between the two is the only number that explains a slow boot, and this
+       * wrapper is the thing that holds both ends of it. Recorded only when the row declares a port (--port in args).
+       */
+      readyAt: null,
+      startupMs: null,
+      readyPort: null,
       endedAt: null,
       exitCode: null,
       signal: null,
@@ -227,6 +283,7 @@ class ProcessWrapperService extends EventEmitter {
       child.unref();
       this.watchAdopted(record);
     }
+    watchReady(this, id, record, portOf(exe, args));
     this.emit("spawn", record);
     return record;
   }

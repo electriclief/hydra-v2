@@ -1,3 +1,4 @@
+import { findStrangers } from "./strangers.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -309,6 +310,47 @@ function createApiServer(options) {
           sendJson(res, 201, { process: rec2 });
         } catch (err) {
           sendError(res, 400, "launch_failed", err.message);
+        }
+        return;
+      }
+      if (method === "GET" && id === "timings") {
+        /* HOW LONG EACH ROW TOOK TO BECOME USABLE — spawn to first answer on its own port. The wrapper holds both ends of
+           that gap because it spawned the process and it watched the port; nothing else on the node does. */
+        const list = wrapper.list ? wrapper.list() : [];
+        const rows = (Array.isArray(list) ? list : [])
+          .filter((r) => r.readyPort)
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            pid: r.pid,
+            port: r.readyPort,
+            life: r.life,
+            startedAt: r.spawnedAt,
+            readyAt: r.readyAt,
+            startupMs: r.startupMs,
+            stillStartingMs: r.startupMs === null ? Date.now() - r.spawnedAt : null
+          }))
+          .sort((x, y) => (y.startupMs ?? y.stillStartingMs ?? 0) - (x.startupMs ?? x.stillStartingMs ?? 0));
+        sendJson(res, 200, {
+          ok: true,
+          rows,
+          slowest: rows.length ? rows[0].name : null,
+          measured: rows.filter((r) => r.startupMs !== null).length
+        });
+        return;
+      }
+      if (method === "GET" && id === "strangers") {
+        /* WHAT IS RUNNING THAT HYDRA DID NOT START — a report, not a policy. A scheduled task or a WMI create can put a
+           service on this box with no row here; this names it, with the port it holds and the parent that started it. */
+        try {
+          const raw = wrapper.list ? wrapper.list()
+            : wrapper.processes instanceof Map ? [...wrapper.processes.values()]
+            : wrapper.processes || [];
+          const rows = Array.isArray(raw) ? raw : [];
+          const report = await findStrangers(rows, { ownPid: process.pid });
+          sendJson(res, 200, report);
+        } catch (err) {
+          sendError(res, 500, "strangers_failed", err instanceof Error ? err.message : String(err));
         }
         return;
       }
