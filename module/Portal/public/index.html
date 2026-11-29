@@ -86,10 +86,9 @@
   #sync b{font:700 11px/1 var(--mono);letter-spacing:.14em;color:var(--accent)}
   #sync #syncT{font:600 32px/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
   #sync p{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
-  .bite{display:flex;align-items:center;gap:11px;padding:4px 0 10px}
-  .bite .ic{font-size:30px;line-height:1}
-  .bite .tx{font-size:17px;font-weight:600;letter-spacing:.01em;color:var(--ink)}
-  .spoken{color:var(--muted);font-size:12.5px;line-height:1.5;padding:0 0 11px;border-bottom:1px solid var(--line);margin-bottom:11px}
+  .bite{display:flex;align-items:center;gap:13px;padding:2px 0 4px}
+  .bite .ic{font-size:36px;line-height:1}
+  .bite .tx{font-size:22px;font-weight:650;line-height:1.2;letter-spacing:-.01em;color:var(--ink)}
   .tier1{margin-top:8px}
   .tier1 .lnk{background:none;border:0;padding:0;color:var(--accent);font:600 11px/1 var(--mono);letter-spacing:.05em;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
   #repeat{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
@@ -375,15 +374,12 @@
     $('pageTitle').textContent = p.title;
     $('pageN').textContent = state.page + '/' + Math.max(0, state.pages.length - 1) + (p.at ? ' · ' + String(p.at).slice(11,16) : '');
     if (p.kind === 'display'){
-      const bite = p.bite
-        ? '<div class="bite"><span class="ic">' + esc(p.icon || '•') + '</span><span class="tx">' + esc(p.bite) + '</span></div>'
+      const chips = (p.links||[]).length
+        ? '<div class="linkchips">' + p.links.map(l => '<button data-p="' + l.page + '"><b>' + l.page + '</b>' + esc(l.label) + '</button>').join('') + '</div>'
         : '';
-      $('pageBody').innerHTML = bite
-        ? bite + '<div class="spoken">' + esc((p.lines||[])[0] || '') + '</div>'
-        : '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>'
-        + ((p.links||[]).length
-            ? '<div class="linkchips">' + p.links.map(l => '<button data-p="' + l.page + '"><b>' + l.page + '</b>' + esc(l.label) + '</button>').join('') + '</div>'
-            : '');
+      $('pageBody').innerHTML = (p.bite
+        ? '<div class="bite"><span class="ic">' + esc(p.icon || '🐍') + '</span><span class="tx">' + esc(p.bite) + '</span></div>'
+        : '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>') + chips;
       for (const b of $('pageBody').querySelectorAll('.linkchips button')) {
         b.onclick = () => { state.page = Number(b.dataset.p); drawPage(); };
       }
@@ -519,6 +515,13 @@
    * spinner — the numbers are the point.
    */
   const board = { rows: [], run: 0, timer: null, draw: boardDraw };
+
+  /** The display while a turn is running: the same shape as a bite, so the page never goes blank mid-answer. */
+  function workingBite(text){
+    const body = $('pageBody');
+    if(!body) return;
+    body.innerHTML = '<div class="bite"><span class="ic">🐍</span><span class="tx">' + esc(text) + '</span></div>';
+  }
 
   /* The sync gate. While the desk is mid-turn the phone can do nothing useful — so it does nothing, loudly. */
   let syncTimer = null, syncAt = 0;
@@ -711,6 +714,7 @@
     if(state.busy) return;
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
+    if(state.persona === 'echidna') workingBite('listening…');
     syncOn();
     const sType = boardRow('typed on the phone → session'); boardDone(sType);
     boardNote(sType, 'COMMUNICATION PORTAL HAS TYPED');

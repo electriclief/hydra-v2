@@ -560,7 +560,9 @@ function standingDisplay(counts, rows) {
   const lines = [`${active} active, ${waiting} waiting.`];
   if (counts) lines.push(`${counts.alive}/${counts.nodes} nodes answering · ${counts.ready}/${counts.services} services ready.`);
   lines.push('Choose one, or start a new task.');
-  return { title: 'Echidna', lines, at: new Date().toISOString(), voice: 'standing' };
+  /* Even at rest the page is a bite: one emoji and the count, the way she would say it. The detail is on page 3. */
+  return { title: 'Echidna', lines, at: new Date().toISOString(), voice: 'standing',
+           bite: `${active} active · ${waiting} waiting`, icon: '🐍' };
 }
 
 async function composePages() {
