@@ -137,11 +137,37 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    /* The list is height-capped, and a capped list with overflow:visible SPILLS over whatever is below it - the service
-       rows were drawn on top of the LAN heading and its first node. A capped box must scroll its own contents. */
-    overflow-y: auto;
-    overflow-x: hidden;
+    /* The list is bounded by its own column, and a bounded list with overflow:visible SPILLS over whatever is below it -
+       the service rows were drawn on top of the LAN heading and its first node. So the column scrolls, not a box inside
+       it: the tree grows to its content and `.scroll` (the parent) does the scrolling with a bar you can see. */
+    overflow: visible;
+    max-height: none;
   }
+
+  /* A scroll region with no visible bar is a region the operator cannot find. Windows hides overlay scrollbars until
+     you scroll, and inside an app tab nobody thinks to try - so both scrollers carry a thin, always-drawn bar. */
+  .scroll, .tree {
+    scrollbar-width: thin;
+    scrollbar-color: #4b5563 transparent;
+  }
+  .scroll::-webkit-scrollbar, .tree::-webkit-scrollbar { width: 10px; height: 10px; }
+  .scroll::-webkit-scrollbar-track, .tree::-webkit-scrollbar-track { background: transparent; }
+  .scroll::-webkit-scrollbar-thumb, .tree::-webkit-scrollbar-thumb {
+    background: #4b5563;
+    border-radius: 6px;
+    border: 2px solid #0d1117;
+  }
+  .scroll::-webkit-scrollbar-thumb:hover, .tree::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+
+  /* The page's own bar too — the narrow layout scrolls the DOCUMENT, and an invisible document bar is the same dead end. */
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: #4b5563 #0d1117;
+  }
+  html::-webkit-scrollbar { width: 12px; }
+  html::-webkit-scrollbar-track { background: #0d1117; }
+  html::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 6px; border: 2px solid #0d1117; }
+  html::-webkit-scrollbar-thumb:hover { background: #6b7280; }
 
   .node { margin: 3px 0; }
 
@@ -543,7 +569,9 @@
   @media (max-width: 820px) {
     body { overflow: auto; }
     .wrap { grid-template-columns: 1fr; height: auto; }
-    .tree { max-height: 44vh; }
+    /* No viewport-height cap on the tree: inside the app's tab pane 44vh is two rows. The page scrolls (body
+       overflow:auto below) and the tree is as tall as its nodes. */
+    .tree { max-height: none; }
     .stage { height: 70vh; }
   }
 
