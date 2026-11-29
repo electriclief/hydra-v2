@@ -1913,7 +1913,8 @@ const server = http.createServer(async (req, res) => {
      * from here until this exists. */
     if (req.method === 'POST' && p === '/api/voice') {
       const body = await readJson(req);
-      const what = String((body && body.what) || '').slice(0, 80);
+      /* `what` is what this page sends; `text` is what any other caller sends. Both are marks, neither is a command. */
+      const what = String((body && (body.what || body.text || body.kind)) || '').slice(0, 80);
       const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
       VOICE_LOG.push({ at: new Date().toISOString(), what, ip, ua: String((body && body.ua) || '').slice(0, 40) });
       while (VOICE_LOG.length > 40) VOICE_LOG.shift();
