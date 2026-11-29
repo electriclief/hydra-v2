@@ -1482,14 +1482,17 @@ function clientsConnected(now = Date.now()) {
 
 let watching = false;
 let lastIdleLog = 0;
+let tiersResumeQuiet = false;   /* an answer condensed after an idle gap is shown, not spoken: it is not news */
 let FOLLOWED_ID = 0;   /* the newest desk answer already carried to the phone, by row id */
 async function followDeskTurns() {
   if (watching) return;
   watching = true;
   try {
     /* No page, no tiers. The row id is NOT advanced while nobody is connected, so the first page to arrive gets the
-       newest desk answer condensed once — the same catch-up a reconnect deserves. */
+       newest desk answer condensed once — and that catch-up is quiet: the page shows the line and the bite but does not
+       start talking, exactly as it would not speak a display it found already on the door when it loaded. */
     if (!clientsConnected()) {
+      if (FOLLOWED_ID) tiersResumeQuiet = true;   /* only a real catch-up is quiet; a fresh door seeds below */
       if (Date.now() - lastIdleLog > 60000) {
         lastIdleLog = Date.now();
         log('display watch', 'no portal page connected — tier 2/3 held');
@@ -1508,8 +1511,10 @@ async function followDeskTurns() {
     FOLLOWED_ID = id;
     const asked = lastUserMessage(inst.sessionId, id);
     const c = await condense(row.content, asked);
-    setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon, said: row.id });
-    log('display follows the desk', String(row.id), c.by, c.ms + 'ms', c.spoken.slice(0, 60));
+    const voice = tiersResumeQuiet ? 'session' : 'condensed';
+    tiersResumeQuiet = false;
+    setDisplay('Echidna', c.spoken, voice, { bite: c.bite, icon: c.icon, said: row.id });
+    log('display follows the desk', String(row.id), c.by, c.ms + 'ms', voice === 'session' ? '(held quiet)' : '', c.spoken.slice(0, 60));
   } catch (e) {
     log('display watch failed', String(e && (e.message || e)).slice(0, 140));
   } finally { watching = false; }
