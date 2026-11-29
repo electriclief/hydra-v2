@@ -92,6 +92,8 @@
   .spoken{color:var(--muted);font-size:12.5px;line-height:1.5;padding:0 0 11px;border-bottom:1px solid var(--line);margin-bottom:11px}
   .tier1{margin-top:8px}
   .tier1 .lnk{background:none;border:0;padding:0;color:var(--accent);font:600 11px/1 var(--mono);letter-spacing:.05em;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  #repeat{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
+  #repeat:active{background:var(--accent);color:#1a1207}
   #tryVoice{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
   #tryVoice:active{background:var(--accent);color:#1a1207}
   nav .build{color:var(--muted);font-size:9.5px;opacity:.65;position:absolute;left:12px;bottom:3px}
@@ -123,22 +125,24 @@
   /* ---- conversation half ---- */
   #hermes{flex:0 0 38%;min-height:150px;display:flex;flex-direction:column;background:var(--panel);
     border-radius:5px;padding:7px;gap:6px}
-  .hermes-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);padding:0 3px}
+  .hermes-head{display:flex;flex:0 0 auto;min-height:24px;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);padding:0 3px}
+  .hermes-head #src{max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .hermes-head strong{color:var(--ink);font-weight:600}
   /* who is answering: the raw session, or Echidna */
   .seg2{position:relative;z-index:70;display:flex;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px}
   .seg2 button{background:none;border:0;color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.06em;
     text-transform:uppercase;padding:5px 8px;border-radius:999px;cursor:pointer;min-width:0}
   .seg2 button.sel{background:var(--accent);color:#1a1207}
+  #voiceTag{position:relative;z-index:70;color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.05em;margin-right:auto;padding-left:8px}
   /* the source line: which brain answers, and the way to change it */
-  .source{display:flex;align-items:center;gap:6px;font:600 10.5px/1 var(--mono);color:var(--muted);
+  .source{display:flex;flex:0 0 auto;height:16px;align-items:center;gap:6px;font:600 10.5px/1 var(--mono);color:var(--muted);
     padding:1px 3px 3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .source .sk{color:var(--dim);letter-spacing:.12em;text-transform:uppercase;flex:0 0 auto}
   .source b{color:var(--ink);font-weight:600;flex:0 0 auto}
   .source .su{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
   .source .caret{margin-left:auto;color:var(--accent);flex:0 0 auto}
   .source:active{opacity:.65}
-  #chat{flex:1;overflow-y:auto;background:var(--panel-2);border-radius:4px;padding:9px;font-size:13px;line-height:1.5}
+  #chat{flex:1;min-height:0;overflow-y:auto;background:var(--panel-2);border-radius:4px;padding:9px;font-size:13px;line-height:1.5}
   .turn{margin:0 0 12px}
   .turn:last-child{margin-bottom:2px}
   .turn .who{font:600 9.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:4px}
@@ -229,7 +233,8 @@
     <div class="seg2" id="road" title="who the phone is talking with">
       <button data-r="agent">agent</button><button data-r="echidna" class="sel">echidna</button>
     </div>
-    <button id="tryVoice" title="hear the voice">🔊</button>
+    <span id="voiceTag" title="the voice the phone speaks with">…</span>
+    <button id="tryVoice" title="hear the voice">🔊</button><button id="repeat" title="repeat the last audio">↻</button>
     <span id="src">attaching…</span>
   </div>
   <div id="chat"></div>
@@ -280,6 +285,9 @@
   /* One AudioContext, created and resumed inside the operator's tap. Android Chrome will not start an <audio>
      that was created after an async gap, but a resumed context plays whenever we ask it to. */
   let actx = null;
+  /* What was spoken last, kept whole: the operator asked for a repeat button, and a repeat should not need the
+     network — nor should it be unclear which voice is being repeated. */
+  let lastAudio = null;
   function unlockAudio(){
     try{
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -472,7 +480,8 @@
   async function stampBuild(){
     try{
       const h = await (await fetch('health', {cache:'no-store'})).json();
-      if(h && h.build){ const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build; }
+      if(h && h.build){ const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
+        const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice; }
     }catch(e){}
   }
   stampBuild();
@@ -606,6 +615,32 @@
     return spoken;
   }
 
+  async function playAudio(bytes, type, who){
+    if(actx && actx.state === 'running'){
+      try{
+        const decoded = await actx.decodeAudioData(bytes.slice(0));
+        const src = actx.createBufferSource();
+        src.buffer = decoded; src.connect(actx.destination);
+        await new Promise(resolve => { src.onended = resolve; src.start(0); });
+        return true;
+      }catch(e){ addNote('<div class="err">could not decode the audio: ' + esc(e.message) + '</div>'); }
+    }
+    const url = URL.createObjectURL(new Blob([bytes], {type: type}));
+    const a = new Audio(url);
+    a.onended = () => URL.revokeObjectURL(url);
+    await a.play();
+    return true;
+  }
+
+  $('repeat').onclick = async () => {
+    unlockAudio();
+    if(!lastAudio){ addNote('<div class="tool"><span class="g">↻</span> nothing spoken yet — tap 🔊 first</div>'); return; }
+    try{
+      await playAudio(lastAudio.bytes.slice(0), lastAudio.type, lastAudio.who);
+      addNote('<div class="tool"><span class="g">↻</span> repeated · ' + esc(lastAudio.who) + '</div>');
+    }catch(e){ addNote('<div class="err">repeat failed: ' + esc(e.message) + '</div>'); }
+  };
+
   /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. Returns when done speaking. */
   async function speakAnswer(final, force){
     if(!final) return;
@@ -616,24 +651,11 @@
         body: JSON.stringify({text: speech})});
       if(r.ok && (r.headers.get('content-type')||'').startsWith('audio')){
         const bytes = await r.arrayBuffer();
-        const who = (r.headers.get('x-portal-tts') || 'the lan') + ' · ' + (r.headers.get('x-portal-voice') || 'voice');
-        /* Android Chrome will not start an <audio> that began life after an async gap — the user gesture is long gone by
-           the time the wav lands. A resumed AudioContext is not subject to that rule, so the phone plays through it and
-           keeps <audio> only as the fallback for a browser without WebAudio. */
-        if(actx && actx.state === 'running'){
-          try{
-            const decoded = await actx.decodeAudioData(bytes.slice(0));
-            const src = actx.createBufferSource();
-            src.buffer = decoded; src.connect(actx.destination);
-            await new Promise(resolve => { src.onended = resolve; src.start(0); });
-            addNote('<div class="tool"><span class="g">🔊</span> spoken by ' + esc(who) + '</div>');
-            return;
-          }catch(e){ /* fall through to the element */ }
-        }
-        const url = URL.createObjectURL(new Blob([bytes], {type: r.headers.get('content-type') || 'audio/wav'}));
-        const a = new Audio(url);
-        a.onended = () => URL.revokeObjectURL(url);
-        await a.play();
+        const type = r.headers.get('content-type') || 'audio/wav';
+        const who = (r.headers.get('x-portal-tts') || 'the lan') + ' · ' + (r.headers.get('x-portal-voice') || 'voice')
+                  + ' · ' + bytes.byteLength + 'b';
+        lastAudio = {bytes, type, who};
+        await playAudio(bytes.slice(0), type, who);
         addNote('<div class="tool"><span class="g">🔊</span> spoken by ' + esc(who) + '</div>');
         return;
       }
