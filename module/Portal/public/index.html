@@ -385,7 +385,7 @@
       }
     } else if (p.tree){
       $('pageBody').innerHTML = '<div class="tree">' + p.tree.map((n, i) =>
-        '<details' + (i === 0 ? ' open' : '') + '><summary>'
+        '<details' + '' + '><summary>'
           + '<span class="caret">›</span>'
           + '<span class="node-name">' + esc(n.ref) + '</span>'
           + n.status.map((s, k) => '<span class="status ' + (k === 0 ? esc(n.verdict) : '') + '">' + esc(s) + '</span>').join('')
@@ -482,7 +482,10 @@
       if(h && h.build){
         if(pageBuild === null) pageBuild = h.build;
         else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page — but never mid-turn, where a reload looks exactly like a crash */
-          if(!state.busy){ location.reload(); return; } /* busy: leave pageBuild stale, so the next idle poll reloads */ }
+          /* A reload is the one thing that can kill an answer mid-sentence: it tears down the audio element and the
+             AudioContext. So the page waits for the voice to finish before it takes a new build. */
+          const speaking = !!speakingSrc || (window.speechSynthesis && speechSynthesis.speaking) || (Date.now() - saidAt < 12000);
+          if(!state.busy && !speaking){ location.reload(); return; } /* busy: leave pageBuild stale, so the next idle poll reloads */ }
         const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
         const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice;
       }
@@ -505,7 +508,9 @@
       if(p0.at === seenDisplayAt) return;
       seenDisplayAt = p0.at;
       state.pages = d.pages; state.count = d.count || d.pages.length;
-      if(state.page === 0) drawPage();
+      /* Every tab redraws, not just page 0: the Nodes tab sat on last night's snapshot because only the display
+         tab was ever repainted from the poll. */
+      drawPage();
       /* A standing page (counts, "choose one") is furniture, not speech: she should not read the furniture. */
       if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }
       if(state.persona === 'echidna' && spokenAt !== p0.at){
@@ -695,6 +700,11 @@
   }
 
   let speakingSrc = null, saidWhat = '', saidAt = 0, speakSeq = 0;
+  /* What the voice actually did, on this device. Without it a silent page is indistinguishable from a fixed one. */
+  function voiceLog(what){
+    try{ fetch('api/voice', {method:'POST', headers:{'content-type':'application/json'},
+      body: JSON.stringify({what, ua: navigator.userAgent.slice(0, 40)})}); }catch(e){}
+  }
   function stopSpeaking(){
     if(speakingSrc){ try{ speakingSrc.stop(); }catch(e){} speakingSrc = null; }
     try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
@@ -743,19 +753,22 @@
        the turn's answer and the display poll's condensed line — resolving in either order and each starting playback. */
     const seq = ++speakSeq;
     stopSpeaking();
+    voiceLog('asked');
     const speech = String(final).replace(/[#*`|>]/g,' ').slice(0,1200);
     saidWhat = speech.trim().slice(0,80); saidAt = Date.now();
     try{
       const r = await fetch('api/tts', {method:'POST', headers:{'content-type':'application/json'},
         body: JSON.stringify({text: speech})});
-      if(seq !== speakSeq) return;                       /* a newer answer already took the voice */
+      if(seq !== speakSeq) { voiceLog('dropped-stale'); return; }   /* a newer answer already took the voice */
       if(r.ok && (r.headers.get('content-type')||'').startsWith('audio')){
         const bytes = await r.arrayBuffer();
         const type = r.headers.get('content-type') || 'audio/wav';
         const who = (r.headers.get('x-portal-tts') || 'the lan') + ' · ' + (r.headers.get('x-portal-voice') || 'voice')
                   + ' · ' + bytes.byteLength + 'b';
         lastAudio = {bytes, type, who};
+        voiceLog('playing ' + bytes.byteLength + 'b ' + who);
         await playAudio(bytes.slice(0), type, who);
+        voiceLog('played');
         addNote('<div class="tool"><span class="g">🔊</span> spoken by ' + esc(who) + '</div>');
         return;
       }

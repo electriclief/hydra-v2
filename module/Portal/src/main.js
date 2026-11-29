@@ -440,6 +440,7 @@ function sttAvailable() {
 }
 
 const MIC_FILE = path.join(DATA, 'mic.json');
+const VOICE_LOG = [];   /* what each device's voice actually did, last 40 */
 
 function micSource() {
   try { return String(JSON.parse(fs.readFileSync(MIC_FILE, 'utf8')).url || ''); } catch { return ''; }
@@ -1674,6 +1675,22 @@ const server = http.createServer(async (req, res) => {
       const src = Buffer.from(fs.readFileSync(path.join(ROOT, 'phone', 'proxy.py'), 'utf8').replace(/\r\n/g, '\n'), 'utf8');
       res.writeHead(200, { 'content-type': 'text/x-python; charset=utf-8', 'content-length': src.length, 'cache-control': 'no-store' });
       return res.end(src);
+    }
+
+    /* What the voice did on the device that asked. A page that says nothing and a page that is broken look identical
+     * from here until this exists. */
+    if (req.method === 'POST' && p === '/api/voice') {
+      const body = await readJson(req);
+      const what = String((body && body.what) || '').slice(0, 80);
+      const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+      VOICE_LOG.push({ at: new Date().toISOString(), what, ip, ua: String((body && body.ua) || '').slice(0, 40) });
+      while (VOICE_LOG.length > 40) VOICE_LOG.shift();
+      log('voice', ip, what);
+      return send(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && p === '/api/voice') {
+      return send(res, 200, { ok: true, events: VOICE_LOG.slice(-20) });
     }
 
     if (req.method === 'GET' && p === '/api/mic') {
