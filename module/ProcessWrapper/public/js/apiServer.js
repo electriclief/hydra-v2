@@ -317,9 +317,15 @@ function createApiServer(options) {
         /* HOW LONG EACH ROW TOOK TO BECOME USABLE — spawn to first answer on its own port. The wrapper holds both ends of
            that gap because it spawned the process and it watched the port; nothing else on the node does. */
         const list = wrapper.list ? wrapper.list() : [];
-        const rows = (Array.isArray(list) ? list : [])
+        const all = Array.isArray(list) ? list : [];
+        /* HOW MANY ROWS WERE SPAWNED WITHIN 3 s OF THIS ONE — the difference between "this door takes 30 s" and "this door
+           took 30 s while eighteen others were starting on a cold cache". Without it the table reads as a property of the
+           doors and invites exactly the wrong fix. */
+        const waveOf = (r) => all.filter((o) => Math.abs(o.spawnedAt - r.spawnedAt) < 3000).length;
+        const rows = all
           .filter((r) => r.readyPort)
           .map((r) => ({
+            wave: waveOf(r),
             id: r.id,
             name: r.name,
             pid: r.pid,
