@@ -564,6 +564,18 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
     // 2. THE IDLE SERVICE: the absence of a lease is what activates it. The guard owns the miner.
     if (isIdleService(def, wanted, idleName)) {
       const killed = await stopSwitchRows(null);
+      // Nothing this node declares may keep the card when it is handed back: a server whose shell row died is an
+      // orphan, and an "idle" node with a model still answering on its service port is a lie on the screen.
+      let swept = 0;
+      for (const prof of Object.values(profile.services ?? {})) {
+        const port = Number((prof as any)?.port ?? 0);
+        if (!port) continue;
+        const pid = listener(port);
+        if (pid && killPid(pid)) {
+          swept += 1;
+          log(`[switch] :${port} still served pid ${pid} on hand-back — swept`);
+        }
+      }
       const cleared = clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
       active = {
@@ -580,7 +592,7 @@ export function createSwitchboard(options: SwitchboardOptions): Switchboard {
         by: intent.by ?? null,
         lease: false,
         error: null,
-        detail: `${killed} service row(s) stopped; the Idle Service may take the card${cleared ? ' now' : ''}`,
+        detail: `${killed} service row(s) stopped${swept ? `, ${swept} orphan server(s) swept` : ''}; the Idle Service may take the card${cleared ? ' now' : ''}`,
       };
       save();
       log(`[switch] idle -> ${wanted} (${killed} row(s) stopped, lease ${cleared ? 'released' : 'not mine'})`);

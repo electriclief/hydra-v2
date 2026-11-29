@@ -345,6 +345,16 @@ function createSwitchboard(options) {
     }
     if (isIdleService(def, wanted, idleName)) {
       const killed = await stopSwitchRows(null);
+      let swept = 0;
+      for (const prof of Object.values(profile.services ?? {})) {
+        const port = Number(prof?.port ?? 0);
+        if (!port) continue;
+        const pid = listener(port);
+        if (pid && killPid(pid)) {
+          swept += 1;
+          log(`[switch] :${port} still served pid ${pid} on hand-back \u2014 swept`);
+        }
+      }
       const cleared = clearLease();
       await dropAt(options.stateUrl, `node.${options.ref}.progress`);
       active = {
@@ -361,7 +371,7 @@ function createSwitchboard(options) {
         by: intent.by ?? null,
         lease: false,
         error: null,
-        detail: `${killed} service row(s) stopped; the Idle Service may take the card${cleared ? " now" : ""}`
+        detail: `${killed} service row(s) stopped${swept ? `, ${swept} orphan server(s) swept` : ""}; the Idle Service may take the card${cleared ? " now" : ""}`
       };
       save();
       log(`[switch] idle -> ${wanted} (${killed} row(s) stopped, lease ${cleared ? "released" : "not mine"})`);
