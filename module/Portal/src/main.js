@@ -820,7 +820,8 @@ function heuristicTiers(text) {
     : /error|fail|refus|dead|offline|missing/i.test(clean) ? '⚠️'
     : /portal|phone|page/i.test(clean) ? '📱'
     : /node|fleet|lan/i.test(clean) ? '🖧'
-    : /ok|done|work|live|ready/i.test(clean) ? '✅' : '•';
+    : /ok|done|work|live|ready/i.test(clean) ? '✅'
+    : /hydra|portal|shelf|node/i.test(clean) ? '🐍' : '•';
   return { spoken, bite, icon };
 }
 
@@ -837,14 +838,14 @@ async function condense(text) {
     body: JSON.stringify({
       model: cfg.default,
       temperature: 0.3,
-      max_tokens: 320,
+      max_tokens: 1200,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: 'Condense one answer into two different smaller forms and reply with JSON only: '
           + '{"spoken":"...","bite":"...","icon":"..."}. '
           + 'spoken: at most two short sentences of plain, warm, wise-woman English, written to be read aloud. '
-          + 'bite: at most six words, concrete and lower case, no final punctuation — this is a card someone glances at, '
-          + 'not a shortened sentence. icon: exactly one emoji that fits the subject.' },
+          + 'bite: at most six words, concrete and lower case, no final punctuation — a card someone glances at, and it must '
+          + 'say the same thing as spoken, only smaller: the same claim, not a different one. icon: exactly one emoji that fits.' },
         { role: 'user', content: String(text).slice(0, 6000) },
       ],
     }),
@@ -858,13 +859,14 @@ async function condense(text) {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: cfg.default, temperature: 0.2, max_tokens: 320,
+        model: cfg.default, temperature: 0.2, max_tokens: 2400,
+        response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: 'Reply with one line of JSON and nothing else: {"spoken":"...","bite":"...","icon":"..."}' },
           { role: 'user', content: String(text).slice(0, 4000) },
         ],
       }),
-    }, 45000);
+    }, 60000);
     const raw2 = r2.body && r2.body.choices && r2.body.choices[0] && r2.body.choices[0].message && r2.body.choices[0].message.content;
     if (raw2) { const m = String(raw2).match(/\{[\s\S]*\}/); if (m) { try { parsed = JSON.parse(m[0]); } catch {} } }
   }
@@ -885,6 +887,23 @@ async function condense(text) {
     icon: String(parsed.icon || fb.icon).slice(0, 8),
     by: 'model', ms: Date.now() - t0,
   };
+}
+
+
+/**
+ * How the cast name is said out loud: "eh-kid-nuh". Kokoro reads the written form as "etch-id-na" or worse, and the
+ * operator hears his own assistant misnamed every time she says anything. The page keeps the spelling; only the
+ * audio gets the pronunciation.
+ */
+function speakable(text) {
+  return String(text)
+    .replace(/\bEchidna'?s\b/gi, 'Eh-kid-nuh\'s')
+    .replace(/\bEchidna\b/gi, 'Eh-kid-nuh')
+    .replace(/\bHydra\b/g, 'Hydra')
+    .replace(/\bTTS\b/g, 'T T S')
+    .replace(/\bSTT\b/g, 'S T T')
+    .replace(/:\s?(\d{4})\b/g, ' port $1')
+    .replace(/\bapi\/[a-z/]+/gi, 'API call');
 }
 
 /* --------------------------------------------------------------- tts */
@@ -934,6 +953,8 @@ async function speak(text, voice) {
       detail: 'no node answered the TTS door on :' + TTS_PORT + ' — a declared service without a running door cannot speak' };
   }
   const t0 = Date.now();
+  const said = speakable(text);
+  log('tts text', JSON.stringify(said).slice(0, 120));
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 120000);
   try {
@@ -941,8 +962,8 @@ async function speak(text, voice) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(/^(af|am|bf|bm)_/.test(voice || '')
-        ? { text: String(text).slice(0, 1200), voice }
-        : { text: String(text).slice(0, 1200), character: voice || TTS_VOICE }),
+        ? { text: said.slice(0, 1200), voice }
+        : { text: said.slice(0, 1200), character: voice || TTS_VOICE }),
       signal: ac.signal,
     });
     if (!r.ok) {
@@ -1090,6 +1111,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      if (body.dry) return send(res, 200, { ok: true, said: speakable(text), voice: body.voice || TTS_VOICE });
       const out = await speak(text, String(body.voice || TTS_VOICE));
       if (!out.ok) {
         return send(res, out.reason === 'no_tts_door' ? 503 : 502,

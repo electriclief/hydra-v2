@@ -298,7 +298,8 @@
       const z = actx.createBufferSource(); z.buffer = b; z.connect(actx.destination); z.start(0);
     }catch(e){ addNote('<div class="err">audio context refused: ' + esc(e.message) + '</div>'); }
   }
-  document.addEventListener('pointerdown', unlockAudio, {passive:true});
+  /* Any first touch counts — the operator should never have to press the microphone to hear an answer. */
+  for (const ev of ['pointerdown', 'touchstart', 'keydown', 'click']) document.addEventListener(ev, unlockAudio, {passive:true});
 
   /* ---------------------------------------------------------------- render helpers */
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
