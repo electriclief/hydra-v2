@@ -1,0 +1,9 @@
+{
+  "name": "Portal",
+  "kind": "door",
+  "port": 8888,
+  "start": "\"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\hermes\\\\node\\\\node.exe\" src/main.js --port 8888 --host 0.0.0.0",
+  "wiredAtBoot": true,
+  "deps": ["State"],
+  "what": "The phone face of this node: one page with a microphone and a text box that puts what arrives into THIS box's own Hermes instance (the local gateway, addressed by session id) and returns the answer as HTML. Tell Mom is the fallback when the gateway will not answer."
+}

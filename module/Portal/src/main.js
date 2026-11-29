@@ -1,0 +1,869 @@
+#!/usr/bin/env node
+/**
+ * PORTAL — the phone face of this node.
+ *
+ * One door, one page, one conversation. The page carries a microphone and a text box; the door puts what arrives into
+ * THIS box's own Hermes instance — not an instance, the one already running here — and returns the answer as markdown
+ * for the page to render as HTML.
+ *
+ * HOW IT REACHES *THIS* INSTANCE. The instance's conversation is a LOCAL session, and the session authority refuses a
+ * second writer by design: the API server's principal is `api` while the session's owner is the Windows user, so an
+ * API write into it answers `permission_denied`, and a CLI `--resume` of an API-created session answers
+ * `session_read_only`. The one road that writes into the desk's transcript as its actual owner is the CLI the operator
+ * himself uses: a `hermes chat --resume <id> --oneshot` child. It costs the process start (~8 s on this box) and it is
+ * literally this session — same history, same tools, same memory, same model.
+ *
+ * FALLBACK: Tell Mom (:8139) is the protocol the operator already trusts. When a turn cannot be run (the desk is
+ * paused, the session is gone, the CLI refuses) the door tells Mom with wants:"answer" so the message still lands on
+ * the pane and Discord, and says so instead of pretending.
+ *
+ * NO CREDENTIAL LEAVES THE BOX. The API key is read from the instance's .env per call for the read-only session
+ * routes, never sent to the page.
+ */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const os = require('os');
+const { spawn, spawnSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const PUB = path.join(ROOT, 'public');
+const DATA = path.join(ROOT, 'data');
+const TMP = path.join(os.tmpdir(), 'hydra-portal');
+for (const d of [DATA, TMP]) fs.mkdirSync(d, { recursive: true });
+
+const argOf = (name, fallback) => {
+  const i = process.argv.indexOf('--' + name);
+  return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+};
+
+const PORT = Number(argOf('port', process.env.PORT || 8888));
+const HOST = argOf('host', '0.0.0.0');
+
+const HERMES_HOME = process.env.HERMES_HOME || 'C:/Users/User/AppData/Local/hermes';
+const ENV_FILE = path.join(HERMES_HOME, '.env');
+const GATEWAY = String(process.env.PORTAL_GATEWAY || 'http://127.0.0.1:8642').replace(/\/$/, '');
+const TELLMOM = String(process.env.PORTAL_TELLMOM || 'http://127.0.0.1:8139').replace(/\/$/, '');
+const RESOLVER = String(process.env.PORTAL_RESOLVER || 'http://127.0.0.1:8136').replace(/\/$/, '');
+const STATE = String(process.env.PORTAL_STATE || 'http://127.0.0.1:8127').replace(/\/$/, '');
+const MIRROR = String(process.env.PORTAL_MIRROR || 'http://127.0.0.1:8137').replace(/\/$/, '');
+const TOT = String(process.env.PORTAL_TOT || 'http://127.0.0.1:8135').replace(/\/$/, '');
+const HERMES_BIN = process.env.PORTAL_HERMES || path.join(HERMES_HOME, 'hermes-agent/.hermes/bin/hermes.exe');
+const WHISPER_BIN = process.env.PORTAL_WHISPER || 'C:/AI/speech/stage/whisper/Release/whisper-cli.exe';
+const WHISPER_MODEL = process.env.PORTAL_WHISPER_MODEL || 'C:/AI/speech/models/ggml-tiny.en.bin';
+const FFMPEG = process.env.PORTAL_FFMPEG || 'ffmpeg';
+const TURN_TIMEOUT_MS = Number(process.env.PORTAL_TURN_TIMEOUT_MS || 20 * 60 * 1000);
+const CFG_FILE = path.join(DATA, 'portal.json');
+const MAX_AUDIO_BYTES = 30 * 1024 * 1024;
+
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), '[portal]', ...a);
+
+/* ------------------------------------------------------------------ helpers */
+
+const j = async (url, opts = {}, timeout = 30000) => {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), timeout);
+  try {
+    const r = await fetch(url, { ...opts, signal: ac.signal });
+    const type = r.headers.get('content-type') || '';
+    const body = type.includes('json') ? await r.json() : await r.text();
+    return { status: r.status, ok: r.ok, body, headers: Object.fromEntries(r.headers) };
+  } catch (e) {
+    return { status: 0, ok: false, body: { ok: false, why: 'unreachable', url, detail: e.message } };
+  } finally {
+    clearTimeout(t);
+  }
+};
+
+/** The key is read per call, never cached in a variable that could be logged, never sent to the page. */
+function apiKey() {
+  try {
+    const line = fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/).find((l) => /^API_SERVER_KEY=/.test(l));
+    if (!line) return '';
+    return line.slice('API_SERVER_KEY='.length).trim().replace(/^["']|["']$/g, '');
+  } catch {
+    return '';
+  }
+}
+
+const auth = () => {
+  const k = apiKey();
+  return k ? { authorization: 'Bearer ' + k } : {};
+};
+
+const gw = (p, opts = {}, timeout = 30000) =>
+  j(GATEWAY + p, { ...opts, headers: { ...auth(), ...(opts.headers || {}) } }, timeout);
+
+const short = (id) => (id || '').replace(/^local-/, '').slice(0, 10);
+
+/* ------------------------------------------------------------------- config */
+
+function readCfg() {
+  try {
+    return JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'));
+  } catch {
+    return { follow: 'newest-cli', sessionId: null, attachedAt: null };
+  }
+}
+
+function writeCfg(cfg) {
+  fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 1) + '\n', 'utf8');
+}
+
+/* ----------------------------------------------------------------- instance */
+
+let instCache = { at: 0, value: null };
+
+/**
+ * Which instance does this door talk to?
+ *  - `newest-cli`: the newest non-archived session whose source is `cli` — the one the operator is sitting in.
+ *  - `pin`: the session id recorded in data/portal.json, even if a newer one appears.
+ * A pin is honoured first when follow === 'pin'; otherwise the newest CLI session wins and the pin is the fallback (so
+ * a box whose CLI has not been used today still answers on the last session it had).
+ */
+async function resolveInstance(force = false) {
+  if (!force && instCache.value && Date.now() - instCache.at < 5000) return instCache.value;
+  const cfg = readCfg();
+  let out = null;
+  if (cfg.follow === 'pin' && cfg.sessionId) {
+    const r = await gw(`/api/sessions/${encodeURIComponent(cfg.sessionId)}`, {}, 8000);
+    if (r.ok) out = row(r.body.session || r.body, 'pin');
+  }
+  if (!out) {
+    // `source=cli` is a trap: the API filters on the RAW source string and today's interactive sessions are stored as
+    // `local` (legacy ones as `cli`), so that filter returned only old sessions and a live desk session was invisible.
+    // Read the unfiltered list instead — it is already newest-first by last activity — and keep the sources a person's
+    // own chat can have.
+    const r = await gw('/api/sessions?limit=25', {}, 8000);
+    const rows = (r.ok && (r.body.data || r.body.sessions)) || [];
+    const skip = new Set(cfg.skip || []);
+    const desk = rows.filter((s) => !s.archived && !s.hidden && !skip.has(s.id)
+      && ['local', 'cli'].includes(String(s.source)) && (s.message_count ?? 0) > 0);
+    const pick = desk[0];
+    if (pick) out = row(pick, 'newest-desk');
+  }
+  if (!out && cfg.sessionId) out = { sessionId: cfg.sessionId, short: short(cfg.sessionId), source: null, title: null, from: 'stale-pin' };
+  if (!out) out = { sessionId: null, short: null, source: null, title: null, from: 'none' };
+  out.follow = cfg.follow || 'newest-cli';
+  out.attachedAt = cfg.attachedAt || null;
+  instCache = { at: Date.now(), value: out };
+  return out;
+}
+
+function row(s, from) {
+  if (!s) return null;
+  const id = s.id || s.session_id || null;
+  if (!id) return null;
+  return {
+    sessionId: id,
+    short: short(id),
+    source: s.source || null,
+    title: s.title || null,
+    model: s.model || null,
+    messageCount: s.message_count ?? s.messageCount ?? null,
+    lastActive: s.last_active || s.lastActive || null,
+    preview: (s.preview || '').slice(0, 160) || null,
+    from,
+  };
+}
+
+/* ---------------------------------------------------------------- tell mom */
+
+/** Tell Mom — the operator's own protocol, used when the desk will not take a turn. */
+async function tellMom(text, why) {
+  const body = {
+    severity: 'note',
+    subject: 'Portal · phone',
+    body: `${text}\n\n(the portal could not run this turn on the desk session: ${why})`,
+    wants: 'answer',
+    dedupeKey: 'portal:' + Date.now().toString(36),
+    channels: ['pane', 'discord'],
+  };
+  const r = await j(`${TELLMOM}/api/tell`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }, 20000);
+  return { ok: r.ok && r.body && r.body.ok !== false, status: r.status, detail: r.body };
+}
+
+/* ---------------------------------------------------------------- the turn */
+
+/**
+ * THE TRANSPORT IS THE POINT. See the header: the desk session's owner is the Windows user, so the only writer that may
+ * append a turn is a CLI process of that same user. One child per turn; one turn at a time per door, because two
+ * children resuming one session would race the transcript.
+ */
+let activeTurn = null;
+
+function childEnv() {
+  const out = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/^HERMES_/.test(k) && k !== 'HERMES_HOME' && k !== 'HERMES_REAL_HOME') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function classify(exitCode, stderr, stdout) {
+  const blob = (stderr + '\n' + stdout).toLowerCase();
+  if (blob.includes('session_read_only')) return 'session_read_only';
+  if (blob.includes('is paused') || blob.includes('paused turn')) return 'desk_paused';
+  if (blob.includes('another turn') || blob.includes('turn lease') || blob.includes(' is busy')
+      || blob.includes('lease') || blob.includes('in use') || blob.includes('already running')
+      || blob.includes('another process')) return 'desk_busy';
+  if (blob.includes('not found') || blob.includes('no such session')) return 'no_such_session';
+  return exitCode === 0 ? null : 'turn_failed';
+}
+
+function runTurn(sessionId, text, onDelta) {
+  return new Promise(async (resolve) => {
+    const t0 = Date.now();
+    const qfile = path.join(TMP, `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.txt`);
+    await fsp.writeFile(qfile, text, 'utf8');
+    let child;
+    try {
+      child = spawn(HERMES_BIN, ['chat', '--resume', sessionId, '--oneshot', '--query-file', qfile, '--format', 'stream-json'], {
+        env: childEnv(),
+        cwd: 'C:/AI/hydra-local',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      await fsp.unlink(qfile).catch(() => {});
+      return resolve({ ok: false, reason: 'spawn_failed', detail: e.message, ms: Date.now() - t0 });
+    }
+    activeTurn = { sessionId, startedAt: t0, child };
+    let out = '';
+    let errOut = '';
+    let result = null;
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) > -1) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        if (!line.startsWith('{')) { out += line + '\n'; continue; }
+        let d;
+        try { d = JSON.parse(line); } catch { continue; }
+        if (d.type === 'text' && typeof d.text === 'string') {
+          out += d.text;
+          if (onDelta) onDelta(d.text);
+        } else if (d.type === 'result') {
+          result = d;
+        }
+      }
+    });
+    child.stderr.on('data', (c) => {
+      errOut += c.toString('utf8');
+      if (errOut.length > 8000) errOut = errOut.slice(-8000);
+    });
+    const killer = setTimeout(() => { try { child.kill(); } catch {} }, TURN_TIMEOUT_MS);
+    child.on('error', (e) => { errOut += '\n' + e.message; });
+    child.on('close', async (code) => {
+      clearTimeout(killer);
+      activeTurn = null;
+      await fsp.unlink(qfile).catch(() => {});
+      const ms = Date.now() - t0;
+      const finalText = (result && result.text) || out.trim();
+      const reason = code === 0 && finalText
+        ? null
+        : classify(code, errOut, out + (result && result.error ? '\n' + result.error : ''));
+      resolve({
+        ok: !reason,
+        reason,
+        text: finalText,
+        exitCode: code,
+        usage: result && result.tokens
+          ? { input_tokens: result.tokens.input, output_tokens: result.tokens.output }
+          : null,
+        sessionId: (result && result.session_id) || sessionId,
+        detail: reason ? String(errOut || (result && result.error) || out).replace(/^Error:\s*/i, '').slice(-600) : undefined,
+        ms,
+      });
+    });
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TRANSIENT = new Set(['desk_busy', 'door_busy']);
+const NOT_WORTH_TELLING = new Set(['desk_busy', 'door_busy', 'desk_paused']);
+
+/**
+ * The policy in one place, shared by the sync and streamed routes:
+ *  - a session whose last turn was interrupted (`desk_paused`) can never be resumed — Hermes refuses on purpose. It is
+ *    remembered and skipped, and the next desk session is tried, because a paused probe session otherwise keeps winning
+ *    "newest" and becomes a permanent dead end.
+ *  - `desk_busy` is a wait, not a failure: the desk is mid-turn, which is the normal case when somebody types on the
+ *    phone while the agent is working. Wait up to two minutes, then say so.
+ */
+async function turnWithPolicy(text, onDelta, note) {
+  let inst = await resolveInstance(true);
+  const deadline = Date.now() + 120000;
+  let skipped = 0;
+  for (;;) {
+    if (!inst.sessionId) return { ok: false, reason: 'no_instance', inst };
+    if (activeTurn) {
+      if (Date.now() < deadline) { if (note) note('another turn is already running through this door — waiting'); await sleep(1500); continue; }
+      return { ok: false, reason: 'door_busy', inst };
+    }
+    const r = await runTurn(inst.sessionId, text, onDelta && ((d) => onDelta(d, inst)));
+    if (r.ok) return { ...r, inst };
+    if (r.reason === 'desk_paused' && skipped < 2) {
+      skipped++;
+      const cfg = readCfg();
+      cfg.skip = Array.from(new Set([...(cfg.skip || []), inst.sessionId])).slice(-10);
+      writeCfg(cfg);
+      log('session paused, skipping:', inst.short, '->', String(r.detail || '').slice(0, 120));
+      if (note) note(`session ${inst.short} is paused (a turn was interrupted there) — trying the next desk session`);
+      inst = await resolveInstance(true);
+      continue;
+    }
+    if (TRANSIENT.has(r.reason) && Date.now() < deadline) {
+      if (note) note('the desk is mid-turn — waiting for it to finish');
+      await sleep(4000);
+      continue;
+    }
+    log('turn failed:', r.reason, String(r.detail || '').slice(0, 200));
+    return { ...r, inst };
+  }
+}
+
+async function say(text) {
+  const r = await turnWithPolicy(text);
+  if (!r.ok) {
+    const told = NOT_WORTH_TELLING.has(r.reason) ? null : await tellMom(text, r.reason);
+    return {
+      ok: false, reason: r.reason, detail: r.detail, exitCode: r.exitCode, text: r.text || '',
+      told, ms: r.ms, sessionId: (r.inst && r.inst.sessionId) || null, instance: (r.inst && r.inst.short) || null,
+    };
+  }
+  return {
+    ok: true,
+    answer: r.text,
+    status: 'completed',
+    usage: r.usage,
+    sessionId: r.sessionId,
+    instance: r.inst.short,
+    ms: r.ms,
+  };
+}
+
+/** The same turn, streamed: the CLI's stream-json deltas become the door's own named frames. */
+async function streamSay(res, text) {
+  const inst = await resolveInstance();
+  const t0 = Date.now();
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-cache, no-transform',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+  });
+  const frame = (ev, data) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch {} };
+  const hb = setInterval(() => { try { res.write(': keepalive\n\n'); } catch {} }, 10000);
+  const done = (payload) => {
+    clearInterval(hb);
+    frame('done', { ...payload, ms: Date.now() - t0 });
+    try { res.end(); } catch {}
+  };
+
+  frame('turn', { text, sessionId: inst.sessionId, instance: inst.short });
+  if (!inst.sessionId) {
+    frame('fail', { reason: 'no_instance', detail: 'no CLI session is visible on this box' });
+    return done({ text: '', status: 'failed' });
+  }
+  frame('meta', { phase: 'spawned', note: 'a CLI turn on the desk session; the process start is the slow part' });
+
+  let r;
+  try {
+    r = await turnWithPolicy(text,
+      (d) => frame('delta', { text: d }),
+      (msg) => frame('note', { text: msg }));
+  } catch (e) {
+    frame('fail', { reason: 'turn_error', detail: e.message });
+    return done({ text: '', status: 'failed' });
+  }
+  if (!r.ok) {
+    frame('fail', { reason: r.reason, detail: r.detail });
+    const told = NOT_WORTH_TELLING.has(r.reason) ? null : await tellMom(text, r.reason);
+    return done({ text: r.text || '', status: 'failed', told });
+  }
+  return done({ text: r.text, status: 'completed', usage: r.usage, sessionId: r.sessionId, ok: true });
+}
+
+/* --------------------------------------------------------------------- stt */
+
+function sttAvailable() {
+  return fs.existsSync(WHISPER_BIN) && fs.existsSync(WHISPER_MODEL);
+}
+
+async function transcribe(buf, ext) {
+  const t0 = Date.now();
+  if (!sttAvailable()) {
+    return { ok: false, why: 'stt_missing', lookedFor: { bin: WHISPER_BIN, model: WHISPER_MODEL }, ms: Date.now() - t0 };
+  }
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const src = path.join(TMP, `in-${id}.${ext}`);
+  const wav = path.join(TMP, `out-${id}.wav`);
+  await fsp.writeFile(src, buf);
+  const ff = spawnSync(FFMPEG, ['-y', '-v', 'error', '-i', src, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], { timeout: 60000, encoding: 'utf8' });
+  if (ff.status !== 0 || !fs.existsSync(wav)) {
+    await fsp.unlink(src).catch(() => {});
+    return { ok: false, why: 'audio_unreadable', detail: String(ff.stderr || '').slice(-300), ms: Date.now() - t0 };
+  }
+  const r = spawnSync(WHISPER_BIN, ['-m', WHISPER_MODEL, '-f', wav, '-nt', '-np', '-l', 'en', '-t', '8'], { timeout: 180000, encoding: 'utf8' });
+  const text = String(r.stdout || '').replace(/\[[\d:.\s\->]+\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  await fsp.unlink(src).catch(() => {});
+  await fsp.unlink(wav).catch(() => {});
+  return {
+    ok: r.status === 0,
+    text,
+    engine: 'whisper.cpp ' + path.basename(WHISPER_MODEL).replace(/^ggml-|\.bin$/g, ''),
+    model: WHISPER_MODEL,
+    ms: Date.now() - t0,
+    detail: r.status === 0 ? undefined : String(r.stderr || '').slice(-300),
+  };
+}
+
+/* ------------------------------------------------------------------ payload */
+
+function readBody(req, limit = MAX_AUDIO_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('body too large'), { code: 'too_large' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function readJson(req) {
+  const buf = await readBody(req, 2 * 1024 * 1024);
+  if (!buf.length) return {};
+  try {
+    return JSON.parse(buf.toString('utf8'));
+  } catch {
+    throw Object.assign(new Error('invalid json body'), { code: 'bad_json' });
+  }
+}
+
+const send = (res, code, obj, headers = {}) => {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+    ...headers,
+  });
+  res.end(body);
+};
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function serveFile(res, file) {
+  fs.readFile(file, (err, buf) => {
+    if (err) return send(res, 404, { ok: false, why: 'not_found', file: path.basename(file) });
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(file)] || 'application/octet-stream',
+      'cache-control': 'no-cache',
+    });
+    res.end(buf);
+  });
+}
+
+/* ------------------------------------------------------------------- pages */
+
+/**
+ * The output half of the screen: the facts a person glancing at the handset needs, as pages rather than a feed.
+ * Every page is composed at request time from the door that owns the fact, and a source that will not answer is
+ * stated with its address — an empty page would read as a quiet fleet, which is the opposite of the truth.
+ */
+async function composePages() {
+  const inst = await resolveInstance();
+  const [mir, tot] = await Promise.all([
+    j(`${MIRROR}/api/lan.json`, {}, 5000),
+    j(`${TOT}/api/thoughts`, {}, 5000),
+  ]);
+  const pages = [];
+
+  const counts = mir.ok && mir.body && mir.body.counts;
+  const nodes = (mir.ok && mir.body && mir.body.nodes) || [];
+
+  // Page 1 is the fleet as a tree: one collapsible line per node, its services folded behind it. This is the operator's
+  // own sketch — a node is a name and the things it is running, not a paragraph.
+  if (!nodes.length) {
+    pages.push({ kind: 'nodes', title: 'Nodes', lines: [`the fleet view is not answering at ${MIRROR} — the node list is unknown, not empty`] });
+  } else {
+    const order = { self: 0, alive: 0, stalled: 1, gone: 2, absent: 3 };
+    const tree = nodes.slice().sort((a, b) => (order[a.verdict] ?? 4) - (order[b.verdict] ?? 4)).map((n) => {
+      const m = n.miner || {};
+      const sb = n.standby || {};
+      const status = [];
+      const v = n.verdict || 'unknown';
+      status.push(v);
+      if (m.rateHuman) status.push(`${m.algo || 'mining'} ${m.rateHuman}`);
+      else if (sb.mode) status.push(String(sb.mode));
+      if (n.doors) status.push(`${n.doors.up}/${n.doors.count} doors`);
+      if (n.unusual) status.push('unusual');
+      return {
+        ref: n.ref,
+        name: n.name || n.ref,
+        verdict: v,
+        status,
+        services: (n.services || []).map((s) => ({
+          name: s.name || s.slug,
+          provider: s.provider || '',
+          ready: s.ready !== false,
+        })),
+      };
+    });
+    pages.push({
+      kind: 'nodes',
+      title: `Nodes · ${counts ? `${counts.alive}/${counts.nodes} up` : tree.length + ' listed'}`,
+      tree,
+    });
+  }
+
+  const rows = (tot.ok && tot.body && tot.body.rows) || [];
+  if (!tot.ok) {
+    pages.push({ kind: 'next', title: 'Next', lines: [`the train of thought is not answering at ${TOT}`] });
+    pages.push({ kind: 'waiting', title: 'Waiting', lines: [`the train of thought is not answering at ${TOT}`] });
+  } else {
+    const active = rows.filter((r) => r.state === 'active');
+    const nextLines = active.slice(0, 6).map((r) => {
+      const step = (r.next || [])[0];
+      return `${r.ref} · ${r.title}${step ? ' → ' + String(step).slice(0, 110) : ''}`;
+    });
+    pages.push({ kind: 'next', title: `Next · ${active.length} active`, lines: nextLines.length ? nextLines : ['nothing active on the board'] });
+    const waiting = rows.filter((r) => ['blocked', 'open', 'parked'].includes(r.state));
+    pages.push({
+      kind: 'waiting',
+      title: `Waiting · ${waiting.length}`,
+      lines: waiting.length
+        ? waiting.slice(0, 6).map((r) => `${r.state} · ${r.ref} · ${r.title}`)
+        : ['nothing is blocked — no decision is waiting on a person'],
+    });
+  }
+  pages.push({
+    kind: 'door',
+    title: 'This door',
+    lines: [
+      `page :${PORT} on 192.168.1.123 · ${activeTurn ? 'a turn is running now' : 'ready'}`,
+      `instance ${inst.sessionId || '(none)'}`,
+      `transport: a CLI turn on the same session (hermes chat --resume)`,
+      `tell mom fallback: ${TELLMOM}`,
+      `gateway ${GATEWAY}`,
+    ],
+  });
+  return { everyMs: 20000, count: pages.length, pages };
+}
+
+/* ------------------------------------------------------------------- source */
+
+/**
+ * "Source: deepseek · api.deepseek.com/v1 · deepseek-v4-flash — clickable and switchable."
+ *
+ * The brain is read from the instance's own config.yaml (the `model:` block), and the model the *session* will use next
+ * is the session row's model, which is what a `/model` switch writes. Switching is done the way Hermes itself prescribes
+ * for a resumed session: a slash turn (`/model <id>`), because `-m/--model` is refused on `--resume` ("resume retains
+ * gateway session policy"). Verified against the `session_model_usage` ledger in state.db: the switch changes the model
+ * that actually gets billed, even though the model's own self-report lies about its id.
+ */
+function readModelConfig() {
+  try {
+    const text = fs.readFileSync(path.join(HERMES_HOME, 'config.yaml'), 'utf8');
+    const lines = text.split(/\r?\n/);
+    const i = lines.findIndex((l) => /^model:\s*$/.test(l));
+    const out = { default: null, provider: null, baseUrl: null };
+    if (i > -1) {
+      for (let k = i + 1; k < lines.length && /^\s+\S/.test(lines[k]); k++) {
+        const m = lines[k].match(/^\s+(default|provider|base_url):\s*(.+)$/);
+        if (!m) continue;
+        const v = m[2].trim().replace(/^["']|["']$/g, '');
+        if (m[1] === 'default') out.default = v;
+        if (m[1] === 'provider') out.provider = v;
+        if (m[1] === 'base_url') out.baseUrl = v;
+      }
+    }
+    return out;
+  } catch {
+    return { default: null, provider: null, baseUrl: null };
+  }
+}
+
+async function sourceState() {
+  const inst = await resolveInstance();
+  const cfgModel = readModelConfig();
+  let models = [];
+  let providerName = cfgModel.provider;
+  const mo = await gw('/api/model/options', {}, 8000);
+  const provs = (mo.ok && mo.body && mo.body.providers) || [];
+  const cur = provs.find((p) => p.is_current) || provs.find((p) => p.slug === cfgModel.provider);
+  if (cur) {
+    providerName = cur.name || cur.slug;
+    models = (cur.models || []).map((m) => (typeof m === 'string' ? m : (m && (m.id || m.slug)) || '')).filter(Boolean);
+  }
+  const model = (inst.sessionId && inst.model) || cfgModel.default || null;
+  return {
+    ok: true,
+    provider: {
+      slug: cfgModel.provider,
+      name: providerName,
+      baseUrl: cfgModel.baseUrl,
+    },
+    model,
+    default: cfgModel.default,
+    models: models.map((m) => ({ id: m, current: m === model })),
+    session: { sessionId: inst.sessionId, short: inst.short, from: inst.from },
+    note: 'a resumed session keeps the model it last switched to; the box default is ' + (cfgModel.default || 'unset'),
+  };
+}
+
+/** Switch by a slash turn — the one road Hermes documents for a resumed session. */
+async function switchSource(model) {
+  const inst = await resolveInstance();
+  if (!inst.sessionId) return { ok: false, reason: 'no_instance' };
+  if (!/^[A-Za-z0-9._:\/-]{2,80}$/.test(model)) return { ok: false, reason: 'bad_model', detail: model };
+  if (activeTurn) return { ok: false, reason: 'door_busy' };
+  const r = await runTurn(inst.sessionId, `/model ${model}`);
+  const text = String(r.text || '').trim();
+  const ok = r.ok && !/unknown|not found|no such|invalid/i.test(text);
+  const alt = [];
+  const m = text.match(/Similar models?:\s*(.+)$/im);
+  if (m) for (const s of m[1].matchAll(/`([^`]+)`/g)) alt.push(s[1]);
+  return {
+    ok,
+    model,
+    message: text.slice(0, 400),
+    alternatives: alt.slice(0, 6),
+    detail: pruned(r.detail),
+    ms: r.ms,
+    session: { sessionId: inst.sessionId, short: inst.short },
+  };
+}
+
+const pruned = (s) => (s ? String(s).replace(/\s+/g, ' ').slice(0, 300) : undefined);
+
+/* --------------------------------------------------------------- publishing */
+
+let REF = null;
+async function pumpState() {
+  const inst = await resolveInstance();
+  const gwHealth = await j(`${GATEWAY}/health`, {}, 4000);
+  const value = {
+    door: 'portal',
+    port: PORT,
+    transport: 'cli-resume',
+    sessionId: inst.sessionId,
+    session: inst.short,
+    from: inst.from,
+    gateway: gwHealth.ok ? 'up' : 'down',
+    turn: activeTurn ? 'running' : 'idle',
+    stt: sttAvailable() ? path.basename(WHISPER_MODEL) : 'missing',
+    at: new Date().toISOString(),
+  };
+  if (!REF) {
+    const r = await j(`${RESOLVER}/api/root`, {}, 4000);
+    REF = (r.body && (r.body.ref || (r.body.id && r.body.id.ref))) || null;
+    if (!REF) {
+      const s = await j(`${STATE}/api/state`, {}, 4000);
+      const keys = Array.isArray(s.body && s.body.entries)
+        ? s.body.entries.map((e) => e.path || e.key)
+        : Object.keys((s.body && s.body.state) || {});
+      const hit = keys.find((k) => /^node\.[^.]+\.id$/.test(k || ''));
+      if (hit) REF = hit.split('.')[1];
+    }
+  }
+  if (!REF) return value;
+  await j(`${STATE}/api/state/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: `node.${REF}.portal`, content: value }),
+  }, 5000).catch(() => {});
+  return value;
+}
+
+/* -------------------------------------------------------------------- router */
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const p = u.pathname.replace(/\/+$/, '') || '/';
+
+  try {
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) return serveFile(res, path.join(PUB, 'index.html'));
+    if (req.method === 'GET' && p === '/help') return serveFile(res, path.join(ROOT, 'help.html'));
+    if (req.method === 'GET' && p === '/concept') return serveFile(res, path.join(PUB, 'concept.html'));
+    if (req.method === 'GET' && p.startsWith('/public/')) {
+      const f = path.normalize(path.join(PUB, p.slice('/public/'.length)));
+      if (!f.startsWith(PUB)) return send(res, 403, { ok: false, why: 'outside_root' });
+      return serveFile(res, f);
+    }
+
+    if (req.method === 'GET' && p === '/health') {
+      const inst = await resolveInstance();
+      const g = await j(`${GATEWAY}/health`, {}, 4000);
+      return send(res, 200, {
+        ok: true,
+        door: 'portal',
+        port: PORT,
+        transport: 'cli-resume',
+        instance: { sessionId: inst.sessionId, short: inst.short, source: inst.source, from: inst.from, follow: inst.follow },
+        gateway: { ok: g.ok, detail: g.ok ? `${GATEWAY} (${g.body.version || 'hermes'})` : `${GATEWAY} — ${g.body.detail || g.status}` },
+        cli: { bin: HERMES_BIN, exists: fs.existsSync(HERMES_BIN) },
+        stt: { ok: sttAvailable(), engine: 'whisper.cpp', model: path.basename(WHISPER_MODEL), bin: WHISPER_BIN },
+        turn: activeTurn ? 'running' : 'idle',
+        key: apiKey() ? 'present' : 'missing',
+        at: new Date().toISOString(),
+      });
+    }
+
+    if (req.method === 'GET' && p === '/api/instance') {
+      const inst = await resolveInstance(true);
+      return send(res, 200, { ok: true, ...inst, turn: activeTurn ? 'running' : 'idle' });
+    }
+
+    if (req.method === 'GET' && p === '/api/source') {
+      return send(res, 200, await sourceState());
+    }
+
+    if (req.method === 'POST' && p === '/api/source') {
+      const body = await readJson(req);
+      const model = String(body.model || '').trim();
+      if (!model) return send(res, 400, { ok: false, why: 'empty_model' });
+      const out = await switchSource(model);
+      return send(res, out.ok ? 200 : 502, out);
+    }
+
+    if (req.method === 'GET' && p === '/api/pages') {
+      return send(res, 200, await composePages());
+    }
+
+    if (req.method === 'GET' && p === '/api/sessions') {
+      const r = await gw('/api/sessions?limit=15', {}, 8000);
+      const rows = (r.ok && (r.body.data || r.body.sessions)) || [];
+      return send(res, 200, {
+        ok: r.ok,
+        sessions: rows.map((s) => ({
+          id: s.id, short: short(s.id), source: s.source, title: s.title,
+          messageCount: s.message_count, lastActive: s.last_active,
+        })),
+      });
+    }
+
+    if (req.method === 'POST' && p === '/api/instance/attach') {
+      const body = await readJson(req);
+      const cfg = readCfg();
+      if (body.sessionId) {
+        cfg.follow = 'pin';
+        cfg.sessionId = String(body.sessionId);
+        cfg.attachedAt = new Date().toISOString();
+        writeCfg(cfg);
+        const inst = await resolveInstance(true);
+        return send(res, 200, { ok: true, attached: inst });
+      }
+      cfg.follow = body.follow === 'pin' ? 'pin' : 'newest-cli';
+      if (body.follow === 'pin' && !cfg.sessionId) return send(res, 400, { ok: false, why: 'no_session_to_pin' });
+      cfg.skip = [];
+      writeCfg(cfg);
+      const inst = await resolveInstance(true);
+      return send(res, 200, { ok: true, attached: inst });
+    }
+
+    if (req.method === 'GET' && p === '/api/conversation') {
+      const inst = await resolveInstance();
+      if (!inst.sessionId) return send(res, 200, { ok: false, why: 'no_instance', turns: [] });
+      const limit = Math.min(Number(u.searchParams.get('limit') || 14), 60);
+      const r = await gw(`/api/sessions/${encodeURIComponent(inst.sessionId)}/messages?limit=${limit}&order=latest`, {}, 20000);
+      const rows = (r.ok && (r.body.data || [])) || [];
+      const turns = rows.map((m) => ({
+        role: m.role || m.type || 'unknown',
+        text: typeof m.content === 'string' ? m.content : flatten(m.content),
+        at: m.created_at || m.at || m.timestamp || null,
+      })).filter((t) => t.text && (t.role === 'user' || t.role === 'assistant'));
+      return send(res, 200, { ok: r.ok, sessionId: inst.sessionId, short: inst.short, turns });
+    }
+
+    if (req.method === 'POST' && p === '/api/say') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      const out = await say(text);
+      return send(res, out.ok ? 200 : 502, out);
+    }
+
+    if (req.method === 'POST' && p === '/api/say/stream') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      return streamSay(res, text);
+    }
+
+    if (req.method === 'POST' && p === '/api/tell') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      const told = await tellMom(text, 'asked by hand from the portal');
+      return send(res, told.ok ? 200 : 502, told);
+    }
+
+    if (req.method === 'POST' && p === '/api/stt') {
+      const type = String(req.headers['content-type'] || '');
+      const ext = type.includes('wav') ? 'wav' : type.includes('ogg') ? 'ogg' : type.includes('mp4') || type.includes('m4a') ? 'm4a' : type.includes('mpeg') ? 'mp3' : 'webm';
+      let buf;
+      try {
+        buf = await readBody(req);
+      } catch (e) {
+        return send(res, e.code === 'too_large' ? 413 : 400, { ok: false, why: e.code || 'bad_body' });
+      }
+      if (buf.length < 1200) return send(res, 400, { ok: false, why: 'too_short', bytes: buf.length });
+      const out = await transcribe(buf, ext);
+      log('stt', buf.length, 'bytes ->', JSON.stringify(out.text || '').slice(0, 80), out.ms + 'ms');
+      return send(res, out.ok ? 200 : 503, out);
+    }
+
+    return send(res, 404, { ok: false, why: 'no_such_route', path: p, method: req.method });
+  } catch (e) {
+    log('handler error', p, e.stack || e.message);
+    if (!res.headersSent) return send(res, 500, { ok: false, why: 'handler_error', detail: e.message });
+    try { res.end(); } catch {}
+  }
+});
+
+function flatten(content) {
+  if (Array.isArray(content)) {
+    return content.map((c) => (typeof c === 'string' ? c : c && (c.text || c.content) ? (c.text || c.content) : '')).filter(Boolean).join('\n');
+  }
+  if (content && typeof content === 'object') return content.text || content.content || '';
+  return '';
+}
+
+server.listen(PORT, HOST, async () => {
+  log(`listening on http://${HOST}:${PORT}`);
+  const inst = await resolveInstance(true);
+  log(`talking to instance ${inst.short || '(none)'} (${inst.from}) via ${HERMES_BIN}`);
+  if (!fs.existsSync(HERMES_BIN)) log('WARNING: hermes binary not found at ' + HERMES_BIN);
+  if (!apiKey()) log('WARNING: no API_SERVER_KEY in ' + ENV_FILE + ' — session reads will 401');
+  if (!sttAvailable()) log('WARNING: whisper missing (' + WHISPER_BIN + ' / ' + WHISPER_MODEL + ') — mic uploads will 503');
+  pumpState().then((v) => log('state', JSON.stringify(v))).catch(() => {});
+  setInterval(() => pumpState().catch(() => {}), 30000).unref();
+});

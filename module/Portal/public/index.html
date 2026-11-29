@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--
+  A STARTING POINT, not a finished page. The shape below (header / output pages / Hermes panel / footer nav) is the
+  operator's own concept — /concept has the original sketch it came from. Edit this file freely, by hand or by Echidna:
+  it is plain HTML, inline CSS and one small script, served as-is by the door, no build, no bundler, no framework.
+  Reload the page and the change is live.
+
+  Five things are load-bearing; everything else is dressing:
+    GET  api/pages                      the output half ({pages:[{title, lines[]}]})
+    GET  api/instance                   which session this page talks to
+    GET  api/conversation?limit=N       recent turns, to open with history
+    POST api/say/stream                 {text} -> SSE: turn, meta, delta, tool, done, fail
+    POST api/stt                        raw audio -> {ok, text}
+  Break the layout, not those five.
+-->
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#12161b">
+<title>Hydra · Portal</title>
+<style>
+  /* THE HANDSET. Two halves and a footer, like the concept: the output half is Hydra's pages, paged by the footer;
+     the Hermes half is the instance itself. Dark by default because the phone lives in a pocket, compact because a
+     thumb is the only pointer. */
+  :root{
+    --bg:#0f1318; --panel:#171d24; --panel-2:#12171c; --line:#232c35; --ink:#e6ebf0; --muted:#8b97a4;
+    --dim:#5b6672; --accent:#e0a35e; --good:#69c98d; --bad:#ec7a7a;
+    --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Menlo,Consolas,monospace;
+    --sans:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;overscroll-behavior:none}
+  body{display:flex;flex-direction:column;gap:6px;padding:6px;padding-top:calc(6px + env(safe-area-inset-top));
+    height:100dvh}
+
+  header{height:34px;min-height:34px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:0 10px;background:var(--panel);border-radius:5px;font-size:13px;font-weight:650}
+  header .left{display:flex;align-items:center;gap:8px;min-width:0}
+  header .led{width:6px;height:6px;border-radius:50%;background:var(--dim);flex:0 0 auto}
+  header .led.on{background:var(--good)} header .led.busy{background:var(--accent);animation:pulse 1.1s infinite}
+  header .led.bad{background:var(--bad)}
+  @keyframes pulse{50%{opacity:.25}}
+  #chip{background:var(--panel-2);border:1px solid var(--line);color:var(--muted);border-radius:999px;
+    padding:5px 9px;font:600 10.5px/1 var(--mono);cursor:pointer;max-width:44vw;overflow:hidden;
+    white-space:nowrap;text-overflow:ellipsis}
+  #chip b{color:var(--ink)}
+
+  /* ---- output half ---- */
+  #output{flex:1;min-height:90px;display:flex;flex-direction:column;background:var(--panel-2);
+    border:1px solid var(--line);border-radius:5px;overflow:hidden}
+  .page-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:9px 11px 5px}
+  .page-head h2{margin:0;font-size:11.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .page-head .n{font:600 10.5px/1 var(--mono);color:var(--dim)}
+  .page-body{flex:1;overflow-y:auto;padding:0 11px 10px;font-size:12.5px;line-height:1.5}
+  .page-body .line{display:flex;gap:8px;padding:6px 0;border-top:1px solid var(--line);color:var(--ink)}
+  .page-body .line:first-child{border-top:0}
+  .page-body .line .k{color:var(--accent);font:600 10.5px/1.6 var(--mono);flex:0 0 auto}
+  .page-body .line .v{min-width:0;word-break:break-word}
+  .page-body .empty{color:var(--dim);font-style:italic}
+  /* the fleet tree: one line per node, services folded behind it */
+  .tree details{margin:0}
+  .tree summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 2px;border-top:1px solid var(--line);
+    cursor:pointer;list-style:none;font-size:12.5px}
+  .tree summary::-webkit-details-marker{display:none}
+  .tree details:first-child summary{border-top:0}
+  .tree .caret{color:var(--accent);width:9px;flex:0 0 auto;transition:transform .12s}
+  .tree details[open] .caret{transform:rotate(90deg)}
+  .tree .node-name{font:700 12px var(--mono);color:var(--ink)}
+  .tree .status{color:var(--muted);font:500 10.5px/1 var(--mono);border:1px solid var(--line);border-radius:999px;padding:3px 6px}
+  .tree .status.alive{color:var(--good);border-color:rgba(105,201,141,.35)}
+  .tree .status.gone,.tree .status.absent{color:var(--bad);border-color:rgba(236,122,122,.35)}
+  .tree .status.stalled{color:var(--accent);border-color:rgba(224,163,94,.35)}
+  .tree .service{display:flex;gap:10px;justify-content:space-between;margin:2px 0 2px 16px;padding:5px 8px;
+    border-left:2px solid var(--line);color:#c6d0db;font-size:11.5px}
+  .tree .service .p{color:var(--dim);font:10px var(--mono);text-align:right;flex:0 0 auto}
+  .tree .service.off{opacity:.5}
+
+  /* ---- conversation half ---- */
+  #hermes{flex:0 0 38%;min-height:150px;display:flex;flex-direction:column;background:var(--panel);
+    border-radius:5px;padding:7px;gap:6px}
+  .hermes-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);padding:0 3px}
+  .hermes-head strong{color:var(--ink);font-weight:600}
+  /* the source line: which brain answers, and the way to change it */
+  .source{display:flex;align-items:center;gap:6px;font:600 10.5px/1 var(--mono);color:var(--muted);
+    padding:1px 3px 3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .source .sk{color:var(--dim);letter-spacing:.12em;text-transform:uppercase;flex:0 0 auto}
+  .source b{color:var(--ink);font-weight:600;flex:0 0 auto}
+  .source .su{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+  .source .caret{margin-left:auto;color:var(--accent);flex:0 0 auto}
+  .source:active{opacity:.65}
+  #chat{flex:1;overflow-y:auto;background:var(--panel-2);border-radius:4px;padding:9px;font-size:13px;line-height:1.5}
+  .turn{margin:0 0 12px}
+  .turn:last-child{margin-bottom:2px}
+  .turn .who{font:600 9.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:4px}
+  .turn.you .text{white-space:pre-wrap;border-left:2px solid var(--accent);padding-left:9px;color:#cfd7e0}
+  .turn .text p{margin:0 0 9px} .turn .text p:last-child{margin-bottom:0}
+  .turn .text h1,.turn .text h2,.turn .text h3{margin:11px 0 6px;font-size:14px}
+  .turn .text ul,.turn .text ol{margin:0 0 9px;padding-left:18px}
+  .turn .text code{font-family:var(--mono);font-size:.87em;background:#1d242c;border-radius:3px;padding:1px 4px}
+  .turn .text pre{margin:0 0 9px;background:#0e1318;border:1px solid var(--line);border-radius:5px;padding:8px;overflow-x:auto}
+  .turn .text pre code{background:none;padding:0;font-size:11.5px}
+  .turn .text a{color:var(--accent)}
+  .turn .text table{border-collapse:collapse;font-size:11.5px;margin:0 0 9px;display:block;overflow-x:auto}
+  .turn .text th,.turn .text td{border:1px solid var(--line);padding:4px 6px;text-align:left}
+  .turn .meta{font:500 10px/1.3 var(--mono);color:var(--dim);margin-top:5px}
+  .wait{color:var(--muted);font:500 11.5px/1.4 var(--mono)}
+  .err{color:var(--bad);font-size:12px}
+  .tool{font:500 10.5px/1.4 var(--mono);color:var(--dim);margin:0 0 6px}
+  .tool .g{color:var(--accent)}
+
+  .composer{display:grid;grid-template-columns:1fr auto auto;gap:5px}
+  input[type=text]{min-width:0;padding:9px 10px;background:var(--panel-2);border:1px solid var(--line);
+    border-radius:4px;color:var(--ink);font:13.5px var(--sans);outline:none}
+  input[type=text]:focus{border-color:#3a4756}
+  button{border:0;border-radius:4px;background:#2a3644;color:var(--ink);padding:9px 12px;font:600 12px var(--sans);
+    cursor:pointer;min-width:38px}
+  button:active{background:#3a4a5c}
+  button.send{background:var(--accent);color:#1a1207}
+  button.mic.rec{background:#4a2f22;color:var(--accent);outline:1px solid var(--accent)}
+  button:disabled{opacity:.45}
+  .controls{display:flex;align-items:center;justify-content:space-between;gap:8px;font:500 10.5px/1 var(--mono);
+    color:var(--dim);padding:0 2px}
+  .controls label{display:flex;align-items:center;gap:5px;cursor:pointer}
+  .controls input{accent-color:var(--accent)}
+
+  /* ---- footer nav ---- */
+  nav{height:40px;min-height:40px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;
+    padding-bottom:env(safe-area-inset-bottom)}
+  nav button{background:#202a34;font-size:12px}
+  nav button.mid{background:#2f4557;font-weight:700}
+  nav button:disabled{opacity:.35}
+
+  @media (orientation:landscape){
+    #hermes{flex-basis:40%;min-height:110px}
+    .page-body{font-size:12px}
+  }
+
+  /* the sheet, kept for re-attaching */
+  .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:20;align-items:flex-end}
+  .sheet.open{display:flex}
+  .sheet .p{background:var(--panel);width:100%;max-height:82dvh;overflow-y:auto;border-radius:10px 10px 0 0;
+    padding:14px;border-top:1px solid var(--line)}
+  .sheet h3{margin:0 0 4px;font-size:13px}
+  .sheet p{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.45}
+  .opt{display:block;width:100%;text-align:left;background:var(--panel-2);border:1px solid var(--line);
+    border-radius:5px;padding:9px 11px;margin-bottom:6px;font:12px/1.4 var(--sans);color:var(--ink)}
+  .opt small{display:block;color:var(--dim);font:10.5px/1.4 var(--mono);margin-top:2px}
+  .opt.sel{border-color:var(--accent)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="left"><span class="led" id="led"></span><span>Hydra · Portal</span></div>
+  <button id="chip" title="which instance"><b id="chipId">…</b></button>
+</header>
+
+<section id="output">
+  <div class="page-head"><h2 id="pageTitle">reading…</h2><span class="n" id="pageN">1/1</span></div>
+  <div class="page-body" id="pageBody"><div class="empty">composing the page…</div></div>
+</section>
+
+<section id="hermes">
+  <div class="source" id="sourceLine" title="the brain behind this instance — tap to switch">
+    <span class="sk">Source</span><b id="srcProvider">…</b><span class="sep">·</span><span class="su" id="srcUrl">…</span><span class="sep">·</span><b id="srcModel">…</b><span class="caret">▾</span>
+  </div>
+  <div class="hermes-head"><strong>Hermes</strong><span id="src">attaching…</span></div>
+  <div id="chat"></div>
+  <div class="composer">
+    <input id="text" type="text" placeholder="Type a message" autocomplete="off" autocapitalize="sentences">
+    <button class="send" id="send" title="send">↑</button>
+    <button class="mic" id="mic" title="microphone">🎙</button>
+  </div>
+  <div class="controls">
+    <span id="micStatus">mic idle</span>
+    <label><input type="checkbox" id="tts"> speak answers</label>
+  </div>
+</section>
+
+<nav>
+  <button id="back">‹ Back</button>
+  <button class="mid" id="menu">Main Menu</button>
+  <button id="next">Next ›</button>
+</nav>
+
+<div class="sheet" id="sheet">
+  <div class="p">
+    <h3>Source</h3>
+    <p>The brain this session answers with. Switching runs a <code>/model</code> turn on the session itself, so it
+      applies from your next message.</p>
+    <div id="models"></div>
+    <h3 style="margin-top:14px">Which instance</h3>
+    <p>Follow the newest CLI session on this box, or pin this page to one conversation. Pinned keeps talking to that
+      transcript even after a new session is opened at the desk.</p>
+    <button class="opt" id="followOpt">Follow the newest CLI session <small>default · always the desk's current conversation</small></button>
+    <div id="sessions"></div>
+    <h3 style="margin-top:14px">Microphone</h3>
+    <p>Local keeps the audio on the LAN (whisper on this box, slower). Phone uses the handset's own recogniser.</p>
+    <button class="opt" id="micBtn">Microphone: <b id="micMode">local</b> <small>tap to switch</small></button>
+    <button class="opt" id="closeSheet">Close</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
+  const state = { instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local' };
+
+  /* ---------------------------------------------------------------- render helpers */
+  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noreferrer">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,'$1<a href="$2" target="_blank" rel="noreferrer">$2</a>');
+
+  function md(src){
+    const lines = String(src||'').replace(/\r/g,'').split('\n'), out = [];
+    let i=0, list=null, para=[];
+    const fp=()=>{ if(para.length){out.push('<p>'+inline(para.join(' '))+'</p>'); para=[];} };
+    const fl=()=>{ if(list){out.push('<'+list.t+'>'+list.i.map(x=>'<li>'+inline(x)+'</li>').join('')+'</'+list.t+'>'); list=null;} };
+    while(i<lines.length){
+      const l=lines[i];
+      if(/^```/.test(l)){ fp(); fl(); const b=[]; i++;
+        while(i<lines.length && !/^```/.test(lines[i])){ b.push(lines[i]); i++; } i++;
+        out.push('<pre><code>'+esc(b.join('\n'))+'</code></pre>'); continue; }
+      if(/^\s*$/.test(l)){ fp(); fl(); i++; continue; }
+      const h=l.match(/^(#{1,4})\s+(.*)$/);
+      if(h){ fp(); fl(); const n=Math.min(h[1].length,3); out.push('<h'+n+'>'+inline(h[2])+'</h'+n+'>'); i++; continue; }
+      if(/^(---+|\*\*\*+)\s*$/.test(l)){ fp(); fl(); out.push('<hr>'); i++; continue; }
+      const li=l.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+      if(li){ fp(); const t=/\d/.test(li[1])?'ol':'ul'; if(!list||list.t!==t){fl(); list={t,i:[]};} list.i.push(li[2]); i++; continue; }
+      if(/^\s*\|.*\|\s*$/.test(l) && i+1<lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i+1])){
+        fp(); fl();
+        const cells = r => r.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim());
+        const head=cells(l); i+=2; const rows=[];
+        while(i<lines.length && /^\s*\|.*\|\s*$/.test(lines[i])){ rows.push(cells(lines[i])); i++; }
+        out.push('<table><thead><tr>'+head.map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr></thead><tbody>'
+          +rows.map(r=>'<tr>'+r.map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>');
+        continue; }
+      para.push(l.trim()); i++;
+    }
+    fp(); fl();
+    return out.join('');
+  }
+
+  const scroll = () => { chat.scrollTop = chat.scrollHeight; };
+  const setLed = k => { led.className = 'led' + (k ? ' ' + k : ''); };
+
+  function addTurn(role, body, meta){
+    const d = document.createElement('div');
+    d.className = 'turn ' + (role === 'you' ? 'you' : 'me');
+    d.innerHTML = '<div class="who">' + (role === 'you' ? 'you' : 'hermes') + '</div><div class="text"></div>';
+    const t = d.querySelector('.text');
+    if (role === 'you') t.textContent = body; else t.innerHTML = md(body);
+    if (meta){ const m=document.createElement('div'); m.className='meta'; m.innerHTML=meta; d.appendChild(m); }
+    chat.appendChild(d); scroll();
+    return { d, t, setMeta(html){ const m=document.createElement('div'); m.className='meta'; m.innerHTML=html; d.appendChild(m); } };
+  }
+  function addNote(html){
+    const d=document.createElement('div'); d.className='turn'; d.innerHTML=html; chat.appendChild(d); scroll(); return d;
+  }
+
+  /* ------------------------------------------------------------------- the pages */
+  async function loadPages(){
+    try{
+      const d = await (await fetch('api/pages', {cache:'no-store'})).json();
+      if (!d || !d.pages || !d.pages.length) throw new Error('no pages');
+      state.pages = d.pages;
+      if (state.page >= state.pages.length) state.page = 0;
+      drawPage();
+    }catch(e){
+      $('pageTitle').textContent = 'output';
+      $('pageBody').innerHTML = '<div class="line"><span class="k">!</span><span class="v">the door could not compose its pages — ' + esc(e.message) + '</span></div>';
+      $('pageN').textContent = '–';
+    }
+  }
+  function drawPage(){
+    const p = state.pages[state.page]; if(!p) return;
+    $('pageTitle').textContent = p.title;
+    $('pageN').textContent = (state.page+1) + '/' + state.pages.length;
+    if (p.tree){
+      $('pageBody').innerHTML = '<div class="tree">' + p.tree.map((n, i) =>
+        '<details' + (i === 0 ? ' open' : '') + '><summary>'
+          + '<span class="caret">›</span>'
+          + '<span class="node-name">' + esc(n.ref) + '</span>'
+          + n.status.map((s, k) => '<span class="status ' + (k === 0 ? esc(n.verdict) : '') + '">' + esc(s) + '</span>').join('')
+          + '</summary>'
+          + (n.services.length
+              ? n.services.map(sv => '<div class="service' + (sv.ready ? '' : ' off') + '"><span>' + esc(sv.name) + '</span><span class="p">' + esc(sv.provider) + '</span></div>').join('')
+              : '<div class="service"><span>no services declared</span></div>')
+          + '</details>').join('') + '</div>';
+    } else {
+      $('pageBody').innerHTML = (p.lines && p.lines.length)
+        ? p.lines.map(l => '<div class="line"><span class="k">·</span><span class="v">' + esc(l) + '</span></div>').join('')
+        : '<div class="empty">nothing on this page</div>';
+    }
+    $('back').disabled = state.page === 0;
+    $('next').disabled = state.page >= state.pages.length - 1;
+    $('pageBody').scrollTop = 0;
+  }
+  $('back').onclick = () => { if(state.page>0){ state.page--; drawPage(); } };
+  $('next').onclick = () => { if(state.page<state.pages.length-1){ state.page++; drawPage(); } };
+  $('menu').onclick = () => { state.page = 0; drawPage(); loadPages(); };
+
+  /* ----------------------------------------------------------------- instance */
+  async function loadSource(){
+    try{
+      const d = await (await fetch('api/source', {cache:'no-store'})).json();
+      if(!d.ok) return;
+      state.source = d;
+      $('srcProvider').textContent = d.provider.name || d.provider.slug || '?';
+      $('srcUrl').textContent = String(d.provider.baseUrl || '').replace(/^https?:\/\//,'') || 'no endpoint';
+      $('srcModel').textContent = d.model || 'unknown';
+    }catch{}
+  }
+
+  async function loadModels(){
+    const box = $('models'); box.innerHTML = '<p>reading the provider…</p>';
+    try{
+      const d = await (await fetch('api/source', {cache:'no-store'})).json();
+      const models = d.models || [];
+      box.innerHTML = '';
+      if(!models.length){ box.innerHTML = '<p>the gateway listed no models for this provider.</p>'; return; }
+      for(const m of models){
+        const b = document.createElement('button');
+        b.className = 'opt' + (m.current ? ' sel' : '');
+        b.innerHTML = '<b>' + esc(m.id) + '</b><small>' + (m.current ? 'current' : 'tap to switch this session') + '</small>';
+        b.onclick = async () => {
+          b.innerHTML = '<b>' + esc(m.id) + '</b><small>switching…</small>';
+          try{
+            const r = await (await fetch('api/source', {method:'POST', headers:{'content-type':'application/json'},
+              body: JSON.stringify({model: m.id})})).json();
+            const line = String(r.message || r.detail || r.reason || '').split('\n')[0];
+            addNote('<div class="tool"><span class="g">⚙</span> ' + (r.ok ? 'source → ' + esc(m.id) : 'switch refused') + (line ? ' · ' + esc(line.slice(0,90)) : '') + '</div>');
+            if(r.alternatives && r.alternatives.length){ offerModels(r.alternatives); }
+          }catch(e){ addNote('<div class="err">' + esc(e.message) + '</div>'); }
+          sheet.classList.remove('open'); loadSource();
+        };
+        box.appendChild(b);
+      }
+    }catch(e){ box.innerHTML = '<p>' + esc(e.message) + '</p>'; }
+  }
+
+  $('sourceLine').onclick = async () => { sheet.classList.add('open'); await Promise.all([loadModels(), loadSessions()]); };
+
+  /* A refused switch is not a dead end: Hermes names the near misses, so offer them as one tap each. */
+  function offerModels(ids){
+    const d = document.createElement('div'); d.className = 'tool';
+    d.innerHTML = '<span class="g">→</span> ';
+    for(const id of ids){
+      const b = document.createElement('button');
+      b.className = 'opt';
+      b.style.cssText = 'display:inline-block;width:auto;margin:4px 4px 0 0;padding:5px 8px;font:600 11px var(--mono)';
+      b.textContent = id;
+      b.onclick = async () => {
+        b.textContent = 'switching…';
+        try{
+          const r = await (await fetch('api/source', {method:'POST', headers:{'content-type':'application/json'},
+            body: JSON.stringify({model: id})})).json();
+          const line = String(r.message || r.detail || r.reason || '').split('\n')[0];
+          addNote('<div class="tool"><span class="g">⚙</span> ' + (r.ok ? 'source → ' + esc(id) : 'switch refused') + (line ? ' · ' + esc(line.slice(0,90)) : '') + '</div>');
+        }catch(e){ addNote('<div class="err">' + esc(e.message) + '</div>'); }
+        d.remove(); loadSource();
+      };
+      d.appendChild(b);
+    }
+    chat.appendChild(d); scroll();
+  }
+
+  async function refreshInstance(){
+    try{
+      const d = await (await fetch('api/instance', {cache:'no-store'})).json();
+      state.instance = d;
+      $('chipId').textContent = d.short || 'none';
+      $('src').textContent = d.short ? ('session ' + d.short + (d.from === 'pin' ? ' · pinned' : ' · live')) : 'no instance';
+      setLed(d.sessionId ? 'on' : 'bad');
+    }catch{ setLed('bad'); $('src').textContent = 'door unreachable'; }
+  }
+
+  async function loadHistory(){
+    try{
+      const d = await (await fetch('api/conversation?limit=40', {cache:'no-store'})).json();
+      if(!d.ok || !d.turns) return;
+      chat.innerHTML = '';
+      const tail = d.turns.slice(-6);
+      for(const t of tail){
+        if(t.role==='user') addTurn('you', String(t.text||'').slice(0,2000));
+        else if(t.role==='assistant') addTurn('me', String(t.text||'').slice(0,4000));
+      }
+      if(!tail.length) addNote('<div class="wait">no earlier turns in this session — say something.</div>');
+    }catch{}
+  }
+
+  /* --------------------------------------------------------------- the turn */
+  function frames(buf, onFrame){
+    let i;
+    while((i=buf.indexOf('\n\n'))>-1){
+      const block=buf.slice(0,i); buf=buf.slice(i+2);
+      if(!block.trim()||block.startsWith(':')) continue;
+      let ev='message'; const data=[];
+      for(const line of block.split('\n')){
+        if(line.startsWith('event:')) ev=line.slice(6).trim();
+        else if(line.startsWith('data:')) data.push(line.slice(5).replace(/^ /,''));
+      }
+      let o={}; try{ o=JSON.parse(data.join('\n')||'{}'); }catch{}
+      onFrame(ev,o);
+    }
+    return buf;
+  }
+
+  async function ask(q){
+    if(state.busy) return;
+    state.busy = true; sendBtn.disabled = true; setLed('busy');
+    addTurn('you', q);
+    text.value = '';
+    const bubble = addTurn('me','');
+    bubble.t.innerHTML = '<div class="wait">a CLI turn on the desk session — starting…</div>';
+    let draft='', t0=Date.now(), toolEl=null, failed=false;
+
+    const speak = (final) => {
+      if(!$('tts').checked || !window.speechSynthesis || !final) return;
+      const u = new SpeechSynthesisUtterance(String(final).replace(/[#*`|>]/g,' ').slice(0,1200));
+      u.rate = 1.02; speechSynthesis.cancel(); speechSynthesis.speak(u);
+    };
+
+    try{
+      const res = await fetch('api/say/stream', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({text:q})});
+      if(!res.ok || !res.body) throw new Error('door answered ' + res.status);
+      const rd = res.body.getReader(), dec = new TextDecoder(); let buf='';
+      for(;;){
+        const {value,done} = await rd.read(); if(done) break;
+        buf = frames(buf + dec.decode(value,{stream:true}), (ev,d) => {
+          if(ev==='meta'){ bubble.t.innerHTML = '<div class="wait">' + esc(d.note || 'working…') + '</div>'; }
+          else if(ev==='delta'){ draft += d.text || '';
+            bubble.t.innerHTML = draft ? md(draft) : bubble.t.innerHTML; scroll(); }
+          else if(ev==='tool'){
+            if(!toolEl){ toolEl=document.createElement('div'); toolEl.className='tool'; bubble.d.insertBefore(toolEl, bubble.t); }
+            toolEl.innerHTML = '<span class="g">⚙</span> ' + esc((d.name||'step').replace(/_/g,' ')) + (d.preview?' · '+esc(String(d.preview).slice(0,50)):'');
+            setLed('busy');
+          }
+          else if(ev==='note'){
+            if(!draft){ bubble.t.innerHTML = '<div class="wait">' + esc(d.text || '') + '</div>'; }
+            else { addNote('<div class="tool"><span class="g">·</span> ' + esc(d.text || '') + '</div>'); }
+          }
+          else if(ev==='fail'){
+            failed = true;
+            const e=document.createElement('div'); e.className='err';
+            e.textContent = 'could not answer · ' + (d.reason||'failed') + (d.detail ? ' — ' + String(d.detail).slice(0,220) : '');
+            bubble.t.innerHTML=''; bubble.t.appendChild(e);
+          }
+          else if(ev==='done'){
+            const final = d.text || draft;
+            if(final){ bubble.t.innerHTML = md(final);
+              bubble.setMeta((((d.ms||Date.now()-t0)/1000).toFixed(1)) + 's'
+                + (d.usage && d.usage.output_tokens ? ' · ' + d.usage.output_tokens + ' tok' : '')
+                + ' · ' + esc(String(d.sessionId||'').slice(0,14)) + '…');
+              speak(final);
+            } else if(!failed){
+              const e=document.createElement('div'); e.className='err'; e.textContent='the instance answered with nothing.';
+              bubble.t.innerHTML=''; bubble.t.appendChild(e);
+            }
+            if(failed && d.told) addNote('<div class="tool"><span class="g">✉</span> told Mom as well</div>');
+            setLed('on');
+          }
+        });
+      }
+    }catch(e){
+      const n=document.createElement('div'); n.className='err'; n.textContent=e.message;
+      bubble.t.innerHTML=''; bubble.t.appendChild(n); setLed('bad');
+    }finally{
+      if(toolEl && toolEl.parentNode && !draft) toolEl.remove();
+      state.busy=false; sendBtn.disabled=false; scroll(); refreshInstance(); loadPages();
+    }
+  }
+
+  /* --------------------------------------------------------------------- mic */
+  let rec=null, chunks=[], recStart=0, level=null, recognition=null;
+
+  function recUI(on){ micBtn.classList.toggle('rec', on); if(!on) $('micStatus').textContent='mic idle'; }
+
+  async function startLocal(){
+    let stream;
+    try{ stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}); }
+    catch(e){ addNote('<div class="err">microphone refused: '+esc(e.message)+'</div>'); return; }
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus'
+      : MediaRecorder.isTypeSupported('audio/mp4')?'audio/mp4':'';
+    rec = new MediaRecorder(stream, mime?{mimeType:mime}:undefined);
+    chunks=[];
+    rec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      stream.getTracks().forEach(t=>t.stop());
+      if(level){ cancelAnimationFrame(level); level=null; }
+      recUI(false);
+      const blob = new Blob(chunks, {type: rec.mimeType || 'audio/webm'}); rec=null;
+      if(blob.size<1400){ addNote('<div class="err">nothing recorded</div>'); return; }
+      $('micStatus').textContent='transcribing…'; setLed('busy');
+      try{
+        const d = await (await fetch('api/stt',{method:'POST',headers:{'content-type':blob.type},body:blob})).json();
+        if(!d.ok){ addNote('<div class="err">could not transcribe · '+esc(d.why||'failed')+'</div>'); return; }
+        text.value = d.text || '';
+        addNote('<div class="tool"><span class="g">🎙</span> '+esc(d.engine)+' · '+((d.ms||0)/1000).toFixed(1)+'s'+(d.text?'':' · heard nothing')+'</div>');
+        if(d.text) ask(d.text);
+      }catch(e){ addNote('<div class="err">'+esc(e.message)+'</div>'); }
+      finally{ setLed('on'); $('micStatus').textContent='mic idle'; }
+    };
+    rec.start(250); recStart=Date.now(); recUI(true); setLed('busy');
+    $('micStatus').textContent='listening 0.0s';
+    try{
+      const ctx = new (window.AudioContext||window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const an = ctx.createAnalyser(); an.fftSize=512; src.connect(an);
+      const b = new Uint8Array(an.fftSize);
+      const tick = () => { an.getByteTimeDomainData(b); let p=0;
+        for(let i=0;i<b.length;i++) p=Math.max(p, Math.abs(b[i]-128)/128);
+        $('micStatus').textContent = 'listening ' + ((Date.now()-recStart)/1000).toFixed(1) + 's · ' + (p>0.05?'▮'.repeat(Math.min(6,Math.ceil(p*12))):'·');
+        level = requestAnimationFrame(tick); };
+      tick();
+    }catch{}
+  }
+
+  function startPhone(){
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if(!SR){ addNote('<div class="err">no recogniser in this browser — switch the mic to local</div>'); return; }
+    recognition = new SR(); recognition.lang='en-US'; recognition.interimResults=true; recognition.continuous=false;
+    let finalText='';
+    recognition.onresult = e => {
+      let interim='';
+      for(let i=e.resultIndex;i<e.results.length;i++){
+        const r=e.results[i];
+        if(r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
+      }
+      text.value = finalText + interim;
+    };
+    recognition.onerror = e => { addNote('<div class="err">recogniser: '+esc(e.error)+'</div>'); recUI(false); setLed('on'); };
+    recognition.onend = () => { recUI(false); setLed('on'); recognition=null;
+      const said = text.value.trim(); text.value=''; if(said) ask(said); };
+    recognition.start(); recUI(true); setLed('busy'); $('micStatus').textContent='listening (phone)…';
+  }
+
+  micBtn.onclick = () => {
+    if(state.busy) return;
+    if(state.mode==='phone'){ recognition ? recognition.stop() : startPhone(); return; }
+    rec ? rec.stop() : startLocal();
+  };
+
+  /* ------------------------------------------------------------------ composer */
+  sendBtn.onclick = () => { const v=text.value.trim(); if(v && !state.busy) ask(v); };
+  text.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); sendBtn.click(); } });
+
+  /* -------------------------------------------------------------------- sheet */
+  const sheet = $('sheet');
+  $('chip').onclick = async () => { sheet.classList.add('open'); await loadSessions(); };
+  $('closeSheet').onclick = () => sheet.classList.remove('open');
+  sheet.onclick = e => { if(e.target===sheet) sheet.classList.remove('open'); };
+
+  async function loadSessions(){
+    const box = $('sessions'); box.innerHTML = '<p>reading the instance…</p>';
+    try{
+      const d = await (await fetch('api/sessions', {cache:'no-store'})).json();
+      if(!d.ok || !d.sessions.length){ box.innerHTML='<p>the gateway lists no sessions.</p>'; return; }
+      const cur = state.instance && state.instance.sessionId;
+      box.innerHTML='';
+      for(const s of d.sessions){
+        const b = document.createElement('button');
+        b.className='opt' + (s.id===cur?' sel':'');
+        b.innerHTML='<b>'+esc(s.short||s.id)+'</b><small>'+esc(s.source||'?')+' · '+(s.messageCount??'?')+' turns · '+esc((s.title||'untitled').slice(0,40))+'</small>';
+        b.onclick = async () => {
+          await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId:s.id})});
+          sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
+        };
+        box.appendChild(b);
+      }
+    }catch(e){ box.innerHTML='<p>'+esc(e.message)+'</p>'; }
+  }
+  $('followOpt').onclick = async () => {
+    await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({follow:'newest-cli'})});
+    sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
+  };
+  $('micBtn').onclick = () => {
+    state.mode = state.mode==='local' ? 'phone' : 'local';
+    localStorage.setItem('portal.mic', state.mode);
+    $('micMode').textContent = state.mode;
+  };
+  $('micMode').textContent = state.mode;
+
+  /* --------------------------------------------------------------------- boot */
+  refreshInstance();
+  loadSource();
+  loadHistory();
+  loadPages();
+  setInterval(() => { if(!state.busy) { refreshInstance(); loadSource(); loadPages(); } }, 20000);
+})();
+</script>
+</body>
+</html>

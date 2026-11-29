@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<!-- REFERENCE SKETCH, not the working page. The operator's own concept for the communication node's shape, kept
+     verbatim as the starting point the live page was drawn from. Served at /concept; the working page is index.html.
+     The TODOs in here are deliberate: this file is a guideline, not a program. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1.0">
+<title>Hydra Communication Node</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 8px;
+    background: #15191f;
+    color: #e4e8ed;
+    font-family: Arial, sans-serif;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+header {
+    height: 34px;
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    background: #252c35;
+    border-radius: 5px;
+    font-size: 14px;
+    font-weight: bold;
+}
+
+#status {
+    color: #80cfa0;
+    font-size: 11px;
+}
+
+/* Main output area.
+   Pagination occurs inside this container.
+   Content can be replaced by Hydra output pages. */
+
+#output {
+    flex: 1;
+    min-height: 80px;
+    overflow: auto;
+    padding: 12px;
+    background: #20262e;
+    border: 1px solid #343d48;
+    border-radius: 5px;
+    font-size: 14px;
+}
+
+/* Hermes communication interface */
+
+#hermes {
+    flex: 0 0 36%;
+    min-height: 130px;
+    display: flex;
+    flex-direction: column;
+    background: #252c35;
+    border-radius: 5px;
+    padding: 8px;
+    gap: 7px;
+}
+
+.hermes-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+}
+
+#llm-source {
+    color: #91b7e5;
+    font-size: 11px;
+}
+
+#chat-window {
+    flex: 1;
+    min-height: 35px;
+    overflow-y: auto;
+    background: #171c22;
+    border-radius: 4px;
+    padding: 9px;
+    font-size: 12px;
+}
+
+.waiting {
+    color: #929ba7;
+    font-style: italic;
+}
+
+.message-input {
+    display: flex;
+    gap: 5px;
+}
+
+input {
+    min-width: 0;
+    flex: 1;
+    padding: 9px;
+    background: #171c22;
+    border: 1px solid #424d5a;
+    border-radius: 4px;
+    color: white;
+}
+
+button {
+    border: 0;
+    border-radius: 4px;
+    padding: 8px 12px;
+    background: #3c526a;
+    color: white;
+    cursor: pointer;
+}
+
+button:active {
+    background: #577a9d;
+}
+
+.controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+}
+
+.tts {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.navigation {
+    height: 42px;
+    min-height: 42px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+}
+
+.navigation button {
+    font-size: 12px;
+    background: #303b48;
+}
+
+.navigation button:nth-child(2) {
+    background: #426b8d;
+    font-weight: bold;
+}
+
+/* Landscape phone optimization */
+
+@media (orientation: landscape) {
+    body {
+        padding: 6px;
+        gap: 6px;
+    }
+
+    #hermes {
+        flex-basis: 34%;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <span>Hydra Communication Node</span>
+    <span id="status"> Connected</span>
+</header>
+
+<!-- HYDRA OUTPUT
+     Pagination happens here.
+     This container is independent of Hermes chat. -->
+
+<section id="output">
+    <div style="color:#91b7e5">
+        Hydra Output
+    </div>
+    <p>Communication node ready.</p>
+</section>
+
+<!-- HERMES INTERFACE -->
+
+<section id="hermes">
+
+    <div class="hermes-header">
+        <strong>Hermes</strong>
+        <span id="llm-source">LLM: Not connected</span>
+    </div>
+
+    <div id="chat-window">
+        <span class="waiting">
+            Waiting for wake word "Kate"...
+        </span>
+    </div>
+
+    <div class="message-input">
+        <input id="message"
+               type="text"
+               placeholder="Type a message..."
+               onkeydown="if(event.key==='Enter') sendMessage()">
+
+        <button onclick="sendMessage()">Send</button>
+        <button onclick="startMic()" title="Microphone"></button>
+    </div>
+
+    <div class="controls">
+        <span id="mic-status">Microphone idle</span>
+
+        <label class="tts">
+            Text to Speech
+            <input type="checkbox" id="tts"
+                   style="flex:none">
+        </label>
+    </div>
+
+</section>
+
+<!-- PRIMARY NAVIGATION -->
+
+<footer class="navigation">
+    <button onclick="navigate('back')"> Back</button>
+    <button onclick="navigate('menu')">Main Menu</button>
+    <button onclick="navigate('next')">Next </button>
+</footer>
+
+<script>
+function sendMessage() {
+    const input = document.getElementById("message");
+    const chat = document.getElementById("chat-window");
+
+    const message = input.value.trim();
+    if (!message) return;
+
+    chat.innerHTML +=
+        `<p><strong>You:</strong> ${escapeHtml(message)}</p>`;
+
+    input.value = "";
+    chat.scrollTop = chat.scrollHeight;
+
+    // TODO: Send message to Hermes API
+}
+
+function escapeHtml(value) {
+    return value.replace(/[&<>"']/g, char => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[char]);
+}
+
+function startMic() {
+    // TODO: Connect Hydra audio input / STT
+    document.getElementById("mic-status").textContent =
+        "Microphone requested";
+}
+
+function navigate(destination) {
+    // TODO: Hydra navigation API
+    console.log("Navigation:", destination);
+}
+</script>
+
+</body>
+</html>
