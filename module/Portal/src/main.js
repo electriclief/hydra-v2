@@ -816,6 +816,27 @@ async function speak(text) {
   }
 }
 
+/**
+ * Is the desk in the middle of a turn right now? The door cannot see the CLI process, but the store can: a live turn
+ * holds a lease row for the conversation. That is the only reliable signal, and it is the one the page's sync gate
+ * needs — without it the gate would sit open while the desk was busy, which is exactly the confusion it exists to end.
+ */
+function deskBusy(sessionId) {
+  if (!sessionId) return { busy: false, why: 'no session' };
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(process.env.LOCALAPPDATA || 'C:/Users/User/AppData/Local', 'hermes', 'state.db'), { readOnly: true });
+    const row = db.prepare('select holder, acquired_at, expires_at from session_turn_leases where conversation_id = ?').get(sessionId);
+    db.close();
+    if (!row) return { busy: false };
+    const now = Date.now() / 1000;
+    const live = Number(row.expires_at) > now;
+    return { busy: live, holder: String(row.holder || '').slice(0, 40), expiresIn: live ? Math.round(Number(row.expires_at) - now) : 0 };
+  } catch (e) {
+    return { busy: false, why: 'lease unreadable: ' + e.message };
+  }
+}
+
 /* --------------------------------------------------------------- publishing */
 
 let REF = null;
@@ -831,6 +852,7 @@ async function pumpState() {
     from: inst.from,
     gateway: gwHealth.ok ? 'up' : 'down',
     turn: activeTurn ? 'running' : 'idle',
+    desk: deskBusy(inst.sessionId),
     stt: sttAvailable() ? path.basename(WHISPER_MODEL) : 'missing',
     at: new Date().toISOString(),
   };
@@ -884,6 +906,7 @@ const server = http.createServer(async (req, res) => {
         cli: { bin: HERMES_BIN, exists: fs.existsSync(HERMES_BIN) },
         stt: { ok: sttAvailable(), engine: 'whisper.cpp', model: path.basename(WHISPER_MODEL), bin: WHISPER_BIN },
         turn: activeTurn ? 'running' : 'idle',
+        desk: deskBusy(inst.sessionId),
         key: apiKey() ? 'present' : 'missing',
         at: new Date().toISOString(),
       });

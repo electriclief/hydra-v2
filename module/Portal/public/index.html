@@ -77,6 +77,15 @@
   #board .st .nt{color:var(--dim);font-size:10.5px;flex:1 1 100%;padding-left:17px}
   @keyframes pulse{50%{opacity:.25}}
   .who{color:var(--dim);font:600 9.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase}
+  /* the sync gate: while the desk is mid-turn nothing else may happen, and the page says so over everything */
+  #sync{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;
+    background:rgba(8,10,13,.88);padding:18px}
+  #sync.on{display:flex}
+  #sync .card{max-width:360px;width:100%;border:1px solid var(--line);border-radius:12px;background:#11141a;
+    padding:16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  #sync b{font:700 11px/1 var(--mono);letter-spacing:.14em;color:var(--accent)}
+  #sync #syncT{font:600 32px/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
+  #sync p{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
   .display p{font-size:14.5px;line-height:1.5;margin:0 0 9px}
   .display p:last-child{margin-bottom:0}
   .linkchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
@@ -188,6 +197,14 @@
 </header>
 
 <section id="board"></section>
+
+<div id="sync" aria-live="polite">
+  <div class="card">
+    <b>SYNCING WITH THE DESK</b>
+    <span id="syncT">0.0s</span>
+    <p id="syncP">your message is in the transcript. the desk is finishing its current turn — no further action until the screens match.</p>
+  </div>
+</div>
 
 <section id="output">
   <div class="page-head"><h2 id="pageTitle">reading…</h2><span class="n" id="pageN">1/1</span></div>
@@ -449,6 +466,23 @@
    * spinner — the numbers are the point.
    */
   const board = { rows: [], run: 0, timer: null, draw: boardDraw };
+
+  /* The sync gate. While the desk is mid-turn the phone can do nothing useful — so it does nothing, loudly. */
+  let syncTimer = null, syncAt = 0;
+  function syncOn(note){
+    if(note) $('syncP').textContent = note;
+    if(!$('sync').classList.contains('on')){ syncAt = Date.now(); $('sync').classList.add('on'); }
+    sendBtn.disabled = true; micBtn.disabled = true;
+    if(!syncTimer) syncTimer = setInterval(() => {
+      $('syncT').textContent = ((Date.now() - syncAt) / 1000).toFixed(1) + 's';
+    }, 100);
+  }
+  function syncOff(){
+    $('sync').classList.remove('on');
+    micBtn.disabled = false; if(!state.busy) sendBtn.disabled = false;
+    if(syncTimer){ clearInterval(syncTimer); syncTimer = null; }
+    $('syncT').textContent = '0.0s';
+  }
   function boardReset(){
     board.rows = []; board.run = Date.now(); board.draw();
     if(!board.timer) board.timer = setInterval(board.draw, 200);
@@ -519,6 +553,7 @@
     if(state.busy) return;
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
+    syncOn();
     const sType = boardRow('typed on the phone → session'); boardDone(sType);
     boardNote(sType, 'COMMUNICATION PORTAL HAS TYPED');
     const sThink = boardRow('desk thinking');
@@ -545,6 +580,7 @@
             setLed('busy');
           }
           else if(ev==='note'){
+            syncOn(d.text);
             if(!draft){ bubble.t.innerHTML = '<div class="wait">' + esc(d.text || '') + '</div>'; }
             else { addNote('<div class="tool"><span class="g">·</span> ' + esc(d.text || '') + '</div>'); }
           }
@@ -582,7 +618,7 @@
       bubble.t.innerHTML=''; bubble.t.appendChild(n); setLed('bad');
     }finally{
       if(toolEl && toolEl.parentNode && !draft) toolEl.remove();
-      state.busy=false; sendBtn.disabled=false; scroll(); refreshInstance(); loadPages();
+      state.busy=false; sendBtn.disabled=false; syncOff(); scroll(); refreshInstance(); loadPages();
     }
   }
 
@@ -657,6 +693,17 @@
   };
 
   /* ------------------------------------------------------------------ composer */
+  async function watchTurn(){
+    try{
+      const r = await fetch('health', {cache:'no-store'});
+      const d = await r.json();
+      const busy = d && ((d.desk && d.desk.busy) || d.turn === 'running');
+      if(!state.busy && busy) syncOn('the desk is mid-turn — this page holds until both screens match');
+      else if(!state.busy) syncOff();
+    }catch{}
+  }
+  setInterval(watchTurn, 4000); if(document.readyState !== 'loading') setTimeout(watchTurn, 800);
+
   sendBtn.onclick = () => { const v=text.value.trim(); if(v && !state.busy) ask(v); };
   text.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); sendBtn.click(); } });
 
