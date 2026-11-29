@@ -710,25 +710,65 @@ const pruned = (s) => (s ? String(s).replace(/\s+/g, ' ').slice(0, 300) : undefi
 
 /* --------------------------------------------------------------- echidna */
 
+const ECHIDNA_CANDIDATES = [
+  process.env.PORTAL_ECHIDNA,
+  'http://127.0.0.1:8138',
+  'http://192.168.1.123:8138',
+].filter(Boolean).map((s) => String(s).replace(/\/$/, ''));
+
+/** Which Echidna door answers? Loopback first (the door runs on this box), the LAN address as the fallback. */
+async function echidnaDoor() {
+  for (const base of ECHIDNA_CANDIDATES) {
+    const h = await j(`${base}/health`, {}, 3000);
+    if (h.ok && h.body && String(h.body.door || '') === 'echidna') {
+      return { base, busy: !!h.body.busy, session: h.body.session || null };
+    }
+  }
+  return null;
+}
+
 /**
  * The other voice on this page. The raw session answers as the agent; Echidna answers as the woman who keeps it simple —
  * her own door (:8138) already runs the agent bound to her, with the monitor board in front of her, so the portal asks
  * her rather than impersonating her. `POST /api/say` answers `{ok, turns[]}`: the last turn with role "echidna" is the
  * reply, and her transcript keeps it.
+ *
+ * Failures are reported with what actually happened — the address that answered /health, whether she said she was busy,
+ * and the transport error — because "unreachable" with no cause is a dead end for whoever is holding the phone.
  */
 async function askEchidna(text) {
   const t0 = Date.now();
-  const r = await j(`${ECHIDNA}/api/say`, {
+  const door = await echidnaDoor();
+  if (!door) {
+    return { ok: false, reason: 'echidna_unreachable', ms: Date.now() - t0,
+      detail: `no Echidna door answered /health at ${ECHIDNA_CANDIDATES.join(' or ')}` };
+  }
+  let r = await j(`${door.base}/api/say`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
   }, 300000);
+  if (r.status === 0) {   // one retry on a transport failure, then report the real cause
+    await sleep(1500);
+    r = await j(`${door.base}/api/say`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }, 300000);
+  }
   const turns = (r.ok && r.body && Array.isArray(r.body.turns)) ? r.body.turns : [];
   const mine = turns.filter((t) => (t.role || '') === 'echidna').pop();
-  if (!r.ok || !mine || !mine.text) {
-    return { ok: false, reason: r.status ? 'echidna_refused' : 'echidna_unreachable', detail: `no answer from ${ECHIDNA}`, ms: Date.now() - t0 };
+  if (r.status === 0) {
+    const why = (r.body && (r.body.detail || r.body.why)) || 'transport failure';
+    return { ok: false, reason: 'echidna_unreachable', ms: Date.now() - t0,
+      detail: `${door.base} answered /health but not the turn: ${why}${door.busy ? ' (she reported busy)' : ''}` };
   }
-  return { ok: true, answer: String(mine.text), ms: Date.now() - t0, at: mine.at || null, turns: turns.length };
+  if (!r.ok || !mine || !mine.text) {
+    const body = r.body && typeof r.body === 'object' ? (r.body.error || r.body.why || r.body.detail) : String(r.body || '').slice(0, 160);
+    return { ok: false, reason: door.busy ? 'echidna_busy' : 'echidna_refused', ms: Date.now() - t0, status: r.status,
+      detail: `${door.base} answered ${r.status}${body ? ': ' + body : ''}${door.busy ? ' (she is mid-turn)' : ''}` };
+  }
+  return { ok: true, answer: String(mine.text), ms: Date.now() - t0, at: mine.at || null, turns: turns.length, door: door.base };
 }
 
 /* --------------------------------------------------------------- tts */
@@ -859,6 +899,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/health') {
       const inst = await resolveInstance();
       const g = await j(`${GATEWAY}/health`, {}, 4000);
+      const ech = await echidnaDoor();
       return send(res, 200, {
         ok: true,
         door: 'portal',
@@ -866,6 +907,7 @@ const server = http.createServer(async (req, res) => {
         transport: 'cli-resume',
         instance: { sessionId: inst.sessionId, short: inst.short, source: inst.source, from: inst.from, follow: inst.follow },
         gateway: { ok: g.ok, detail: g.ok ? `${GATEWAY} (${g.body.version || 'hermes'})` : `${GATEWAY} — ${g.body.detail || g.status}` },
+        echidna: ech ? { ok: true, door: ech.base, busy: ech.busy } : { ok: false, tried: ECHIDNA_CANDIDATES },
         cli: { bin: HERMES_BIN, exists: fs.existsSync(HERMES_BIN) },
         stt: { ok: sttAvailable(), engine: 'whisper.cpp', model: path.basename(WHISPER_MODEL), bin: WHISPER_BIN },
         turn: activeTurn ? 'running' : 'idle',

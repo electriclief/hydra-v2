@@ -198,7 +198,7 @@
 
 <nav>
   <button id="back">‹ Back</button>
-  <button class="mid" id="menu">Main Menu</button>
+  <button class="mid" id="refresh">Refresh</button>
   <button id="next">Next ›</button>
 </nav>
 
@@ -331,7 +331,8 @@
   }
   $('back').onclick = () => { if(state.page>0){ state.page--; drawPage(); } };
   $('next').onclick = () => { if(state.page<state.pages.length-1){ state.page++; drawPage(); } };
-  $('menu').onclick = () => { state.page = 0; drawPage(); loadPages(); };
+  /* Refresh is a hard reload: a new document, a new boot, every fetch run again — no stale page state. */
+  $('refresh').onclick = () => { location.replace(location.pathname + '?r=' + Date.now()); };
 
   /* ----------------------------------------------------------------- instance */
   async function loadSource(){
