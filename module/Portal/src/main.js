@@ -1639,6 +1639,37 @@ const server = http.createServer(async (req, res) => {
     /* The relay that makes the phone's microphone legal: localhost is a secure origin, so a page served from
      * 127.0.0.1:8765 may use getUserMedia. This hands that relay to the phone as a script — Termux runs it with one line.
      */
+    /* One line on the phone: this script installs openssh in Termux, authorises the door's key and keeps sshd across
+     * reboots. The key is served from here so the phone never has to carry it around by hand. */
+    if (req.method === 'GET' && p === '/api/termux/ready') {
+      const rec = { user: String(u.searchParams.get('user') || ''), port: Number(u.searchParams.get('port') || 8022),
+                    ip: String(u.searchParams.get('ip') || '') || String(req.socket.remoteAddress || '').replace('::ffff:', ''),
+                    at: new Date().toISOString() };
+      try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(path.join(DATA, 'termux.json'), JSON.stringify(rec, null, 2)); } catch {}
+      log('termux ready', JSON.stringify(rec));
+      return send(res, 200, { ok: true, rec });
+    }
+
+    if (req.method === 'GET' && p === '/api/termux') {
+      let rec = null;
+      try { rec = JSON.parse(fs.readFileSync(path.join(DATA, 'termux.json'), 'utf8')); } catch {}
+      return send(res, 200, { ok: true, termux: rec });
+    }
+
+    if (req.method === 'GET' && (p === '/termux.sh' || p === '/phone/termux.sh')) {
+      const src = fs.readFileSync(path.join(ROOT, 'phone', 'termux.sh'));
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': src.length, 'cache-control': 'no-store' });
+      return res.end(src);
+    }
+
+    if (req.method === 'GET' && p === '/api/termux/key') {
+      const keyFile = path.join(process.env.USERPROFILE || 'C:/Users/User', '.ssh', 'id_ed25519_termux.pub');
+      let key = '';
+      try { key = String(fs.readFileSync(keyFile, 'utf8')).trim(); } catch (e) { return send(res, 500, { ok: false, why: 'no_key', path: keyFile }); }
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(key + '\n');
+    }
+
     if (req.method === 'GET' && (p === '/proxy.py' || p === '/phone/proxy.py')) {
       const src = fs.readFileSync(path.join(ROOT, 'phone', 'proxy.py'));
       res.writeHead(200, { 'content-type': 'text/x-python; charset=utf-8', 'content-length': src.length, 'cache-control': 'no-store' });
