@@ -439,6 +439,84 @@ function sttAvailable() {
   return fs.existsSync(WHISPER_BIN) && fs.existsSync(WHISPER_MODEL);
 }
 
+const MIC_FILE = path.join(DATA, 'mic.json');
+
+function micSource() {
+  try { return String(JSON.parse(fs.readFileSync(MIC_FILE, 'utf8')).url || ''); } catch { return ''; }
+}
+
+/** Cut `secs` of a streaming WAV into a standalone file: read fmt, find data, keep byteRate*secs bytes. */
+function cutWav(buf, secs) {
+  if (!buf || buf.length < 44) return null;
+  let fmt = null, dataStart = -1, off = 12;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString('ascii', off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    if (id === 'fmt ' && off + 24 <= buf.length) {
+      fmt = { audioFormat: buf.readUInt16LE(off + 8), channels: buf.readUInt16LE(off + 10),
+              sampleRate: buf.readUInt32LE(off + 12), byteRate: buf.readUInt32LE(off + 16), bits: buf.readUInt16LE(off + 22) };
+    } else if (id === 'data') { dataStart = off + 8; break; }
+    if (!Number.isFinite(size) || size < 0 || size > 1e7) break;
+    off += 8 + size + (size % 2);
+  }
+  if (!fmt || !fmt.byteRate || dataStart < 0) return null;
+  const need = Math.floor(fmt.byteRate * secs);
+  if (buf.length - dataStart < need) return null;
+  const body = buf.subarray(dataStart, dataStart + need);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + body.length, 4); h.write('WAVE', 8);
+  h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(fmt.audioFormat, 20);
+  h.writeUInt16LE(fmt.channels, 22); h.writeUInt32LE(fmt.sampleRate, 24); h.writeUInt32LE(fmt.byteRate, 28);
+  h.writeUInt16LE(Math.round(fmt.channels * fmt.bits / 8), 32); h.writeUInt16LE(fmt.bits, 34);
+  h.write('data', 36); h.writeUInt32LE(body.length, 40);
+  return Buffer.concat([h, body]);
+}
+
+/** Pull `secs` of audio off a live stream. The source never ends, so the slice is the terminator. */
+function pullMic(url, secs) {
+  return new Promise((resolve) => {
+    let settled = false, req = null;
+    const finish = (v) => { if (settled) return; settled = true; try { req && req.destroy(); } catch {} resolve(v); };
+    let u;
+    try { u = new URL(url); } catch (e) { return finish({ ok: false, why: 'bad_url', detail: e.message }); }
+    const mod = u.protocol === 'https:' ? require('node:https') : require('node:http');
+    req = mod.get({ hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80),
+                   path: u.pathname + u.search, timeout: 15000, headers: { 'user-agent': 'hydra-portal' } }, (r) => {
+      if (r.statusCode !== 200) { r.resume(); return finish({ ok: false, why: 'source_' + r.statusCode, source: url }); }
+      const chunks = []; let total = 0;
+      r.on('data', (c) => {
+        chunks.push(c); total += c.length;
+        if (total > 12 * 1024) {
+          const cut = cutWav(Buffer.concat(chunks), secs);
+          if (cut) finish({ ok: true, wav: cut, read: total });
+        }
+        if (total > 6 * 1024 * 1024) finish({ ok: false, why: 'not_a_wav_stream', source: url });
+      });
+      r.on('end', () => finish({ ok: false, why: 'stream_ended', source: url }));
+      r.on('error', (e) => finish({ ok: false, why: 'read_error', detail: e.message }));
+    });
+    req.on('timeout', () => finish({ ok: false, why: 'source_timeout', source: url }));
+    req.on('error', (e) => finish({ ok: false, why: 'source_unreachable', detail: e.message, source: url }));
+    setTimeout(() => finish({ ok: false, why: 'pull_deadline', source: url }), (secs + 12) * 1000);
+  });
+}
+
+/** Whisper-tiny mishears the household's names, and the names are the whole point of the conversation. */
+const NAME_FIXES = [
+  [/\b(a kidna|a kidney|eh kidna|echidna|ekidna|i kidna)\b/gi, 'Echidna'],
+  [/\b(hydra|hider|he dra)\b/gi, 'Hydra'],
+  [/\b(sophion|sofa on|sophie on|so fee on)\b/gi, 'Sophion'],
+  [/\b(kate|katie|cade)\b/gi, 'Kate'],
+  [/\b(destiny|destiney|destiny's)\b/gi, 'Destiny'],
+  [/\b(xpsw|x p s w|ex p s w)\b/gi, 'XPSW'],
+  [/\b(980 ti|980ti|nine eighty ti)\b/gi, 'GTX-980ti'],
+];
+function fixNames(text) {
+  let out = String(text || '');
+  for (const [re, good] of NAME_FIXES) out = out.replace(re, good);
+  return out;
+}
+
 async function transcribe(buf, ext) {
   const t0 = Date.now();
   if (!sttAvailable()) {
@@ -1553,6 +1631,39 @@ const server = http.createServer(async (req, res) => {
       return send(res, told.ok ? 200 : 502, told);
     }
 
+    /* ---------------------------------------------------------------- the phone's own microphone ---
+     * Chrome will not give a page the mic on a plain http origin, and no wrapper that only embeds the page changes that.
+     * So the phone broadcasts instead: IP Webcam (Audio Only mode) serves http://<phone>:8080/audio.wav, and the door
+     * pulls a slice of that stream and transcribes it. The browser never asks for a permission it cannot get.
+     */
+    if (req.method === 'GET' && p === '/api/mic') {
+      return send(res, 200, { ok: true, source: micSource(), listening: false, hint: 'POST /api/mic/source {url}, then POST /api/mic/listen {secs}' });
+    }
+
+    if (req.method === 'POST' && p === '/api/mic/source') {
+      const body = await readJson(req);
+      const url = String((body && body.url) || '').trim();
+      if (!/^https?:\/\/[^\s]+$/i.test(url)) return send(res, 400, { ok: false, why: 'need_http_url' });
+      try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(MIC_FILE, JSON.stringify({ url, at: new Date().toISOString() }, null, 2)); }
+      catch (e) { return send(res, 500, { ok: false, why: 'save_failed', detail: e.message }); }
+      log('mic source', url);
+      return send(res, 200, { ok: true, source: url });
+    }
+
+    if (req.method === 'POST' && p === '/api/mic/listen') {
+      const body = await readJson(req);
+      const url = String((body && body.url) || micSource() || '').trim();
+      const secs = Math.max(2, Math.min(15, Number((body && body.secs) || 4)));
+      if (!url) return send(res, 400, { ok: false, why: 'no_source', hint: 'POST /api/mic/source {url} first' });
+      const t0 = Date.now();
+      const pull = await pullMic(url, secs);
+      if (!pull.ok) return send(res, 502, { ...pull, source: url, ms: Date.now() - t0 });
+      const out = await transcribe(pull.wav, 'wav');
+      if (out && out.text) out.text = fixNames(out.text);
+      log('mic listen', url, secs + 's', JSON.stringify(out.text || '').slice(0, 70), (Date.now() - t0) + 'ms');
+      return send(res, out.ok ? 200 : 503, { ...out, source: url, secs, bytes: pull.wav.length, ms: Date.now() - t0 });
+    }
+
     if (req.method === 'POST' && p === '/api/stt') {
       const type = String(req.headers['content-type'] || '');
       const ext = type.includes('wav') ? 'wav' : type.includes('ogg') ? 'ogg' : type.includes('mp4') || type.includes('m4a') ? 'm4a' : type.includes('mpeg') ? 'mp3' : 'webm';
@@ -1564,6 +1675,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (buf.length < 1200) return send(res, 400, { ok: false, why: 'too_short', bytes: buf.length });
       const out = await transcribe(buf, ext);
+      if (out && out.text) out.text = fixNames(out.text);
       log('stt', buf.length, 'bytes ->', JSON.stringify(out.text || '').slice(0, 80), out.ms + 'ms');
       return send(res, out.ok ? 200 : 503, out);
     }

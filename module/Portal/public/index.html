@@ -244,6 +244,7 @@
   <div class="controls">
     <span id="micStatus">mic idle</span>
     <label><input type="checkbox" id="tts" checked> speak answers</label>
+    <button class="opt" id="streamBtn" title="IP Webcam → Audio Only → Start server">Phone mic: <b id="streamMode">off</b></button>
   </div>
 </section>
 
@@ -984,6 +985,65 @@
   setInterval(watchTurn, 4000); if(document.readyState !== 'loading') setTimeout(watchTurn, 800);
 
   sendBtn.onclick = () => { const v=text.value.trim(); if(v && !state.busy) ask(v); };
+
+  /* ---------------------------------------------------------- the phone's own microphone
+     Chrome refuses getUserMedia on a plain http origin and no wrapper that only embeds this page changes that. So the
+     phone broadcasts instead — IP Webcam in Audio Only mode serves http://<phone>:8080/audio.wav — and the door pulls
+     four seconds at a time and transcribes it. Nothing here asks the browser for a permission it cannot have. */
+  const streamBtn = $('streamBtn'), streamMode = $('streamMode');
+  let streamOn = false, streamTimer = null;
+  async function streamRead() {
+    try { const d = await (await fetch('api/mic', { cache: 'no-store' })).json();
+          state.micSource = d.source || ''; }
+    catch { state.micSource = ''; }
+    streamMode.textContent = streamOn ? 'on' : (state.micSource ? 'ready' : 'off');
+  }
+  function streamStop(why) {
+    streamOn = false; clearTimeout(streamTimer); streamTimer = null;
+    if (streamBtn) streamBtn.classList.remove('rec');
+    $('micStatus').textContent = why || 'mic idle';
+    streamMode.textContent = state.micSource ? 'ready' : 'off';
+  }
+  async function streamTick() {
+    if (!streamOn) return;
+    if (state.busy || speakingSrc) { streamTimer = setTimeout(streamTick, 1200); return; }
+    $('micStatus').textContent = 'listening to the phone…';
+    try {
+      const r = await fetch('api/mic/listen', { method: 'POST', headers: { 'content-type': 'application/json' },
+                                               body: JSON.stringify({ secs: 4 }) });
+      const d = await r.json();
+      if (!d.ok) {
+        if (d.why && /unreachable|timeout|source_|not_a_wav|stream_ended/.test(d.why)) {
+          streamStop('phone mic unreachable (' + d.why + ')');
+          addNote('<div class="err">the phone stream did not answer: ' + esc(d.why) + ' — is IP Webcam running and is the phone still awake?</div>');
+          return;
+        }
+      } else if (d.text && d.text.trim().length > 1) {
+        $('micStatus').textContent = 'heard: ' + d.text.slice(0, 40);
+        text.value = '';
+        ask(d.text.trim());
+        return;
+      }
+    } catch (e) { /* a dropped pull is not an error worth a note */ }
+    streamTimer = setTimeout(streamTick, 400);
+  }
+  if (streamBtn) streamBtn.onclick = async () => {
+    if (streamOn) { streamStop(); return; }
+    if (!state.micSource) {
+      const url = prompt('Phone microphone stream URL\n(IP Webcam → Audio Only → Start server)', 'http://192.168.1.138:8080/audio.wav');
+      if (!url) return;
+      const r = await fetch('api/mic/source', { method: 'POST', headers: { 'content-type': 'application/json' },
+                                                body: JSON.stringify({ url }) });
+      const d = await r.json();
+      if (!d.ok) { addNote('<div class="err">could not save the mic source: ' + esc(d.why || '?') + '</div>'); return; }
+      state.micSource = d.source;
+    }
+    streamOn = true; streamBtn.classList.add('rec');
+    streamMode.textContent = 'on';
+    $('micStatus').textContent = 'listening to the phone';
+    streamTick();
+  };
+  streamRead();
   text.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); sendBtn.click(); } });
 
   /* -------------------------------------------------------------------- sheet */
