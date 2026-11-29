@@ -126,6 +126,35 @@
   adjacent, not joined.</p>
 </section>
 
+<section id="switchboard">
+  <h2>Which service holds the card</h2>
+  <p>The Scheduler is also the node's switchboard: one service holds the GPU at a time, and which one is answered by
+  State, not by a local opinion. An asker writes <code>node.&lt;ref&gt;.intent</code> —
+  <code>{service, model?, port?, ctx?, by, at}</code> — into the TARGET node's own registry (the MCP tool does this for
+  a peer by following the <code>node.&lt;ref&gt;</code> link in State). That node's own loop reads the intent on its
+  next tick and:</p>
+  <ol>
+    <li><b>loads the definition</b> from Services — a name the catalog does not know is refused
+      (<code>NO_DEFINITION</code>), and so is weights path that is not on disk (<code>MODEL_MISSING</code>);</li>
+    <li><b>takes the guard's service lease</b> (<code>data/standby/standby.pin</code>) <em>before</em> starting
+      anything, so the Idle Service yields and cannot fight a load for the card;</li>
+    <li><b>raises the service</b> through ProcessWrapper as <code>&lt;service&gt;:agent</code>
+      (<code>cmd /c &lt;launch&gt;</code>), the launch filled from this node's
+      <code>node.json → switch.services.&lt;name&gt;</code> (exe, model, mmproj, port, ctx, extra);</li>
+    <li><b>waits for /health</b> — a 503 is loading, not failure — then publishes
+      <code>node.&lt;ref&gt;.active</code> and <code>node.&lt;ref&gt;.progress</code>.</li>
+  </ol>
+  <p><code>service: "idle-mining"</code> is the hand-back: the service row is stopped, the lease released, and the
+  guard resumes the Idle Service at once (a released service lease skips the 30-minute grace — that grace protects a
+  person's render, not a clean hand-back). A failure stops what it started, releases the lease and publishes
+  <code>failed</code> with a typed code; the card returns to the Idle Service rather than sitting dark. The lease is
+  rewritten every tick and the guard ignores one older than two minutes, so a dead switchboard cannot pin a node out
+  of mining.</p>
+  <p><b>The weights are not in the source tree.</b> The service definition says what llama.cpp IS; the node's
+  <code>node.json</code> says which launch and which GGUF on THIS box. Two nodes can both switch to
+  <code>llama-chat</code> and serve different models — that is the instance layer doing its job, not a fork.</p>
+</section>
+
 <section id="wiring">
   <h2>Wiring, for humans</h2>
   <p>What the Scheduler needs in order to run a job:</p>
@@ -154,15 +183,18 @@
       <tr><td><code>GET /api/queue</code></td><td>a poller</td><td><code>{running, queued[]}</code></td></tr>
       <tr><td><code>GET /api/stats</code></td><td>a poller</td><td><code>{total, queued, running, done, failed, cancelled}</code></td></tr>
       <tr><td><code>GET /api/resident</code></td><td>the menu</td><td><code>{runner, resident}</code> — derived from the runner, never stored; <code>null</code> for the dummy</td></tr>
-      <tr><td><code>POST /mcp</code></td><td>an agent</td><td><code>scheduler_submit · scheduler_jobs · scheduler_status</code></td></tr>
+      <tr><td><code>GET /api/active</code></td><td>a reader, an agent</td><td><code>{ok, node, stateUrl, active, intent, idle}</code> — read from that node's own State; <code>?node=&lt;ref&gt;</code> asks about a peer</td></tr>
+      <tr><td><code>POST /api/switch</code></td><td>an agent</td><td><code>{node?, service, model?, port?, ctx?, note?}</code> → 202 <code>{ok, node, service, intentAt, stateUrl}</code>; the TARGET node's Scheduler acts on it within ~5 s</td></tr>
+      <tr><td><code>POST /mcp</code></td><td>an agent</td><td><code>scheduler_submit · scheduler_jobs · scheduler_status · node_switch · node_active</code></td></tr>
       <tr><td><code>node.&lt;ref&gt;.scheduler</code> · <code>…scheduler.booked.&lt;jobId&gt;</code></td><td>State <code>:8127</code></td><td>one summary entry + one entry per queued/running job</td></tr>
+      <tr><td><code>node.&lt;ref&gt;.intent</code> · <code>.active</code> · <code>.progress</code></td><td>State <code>:8127</code></td><td>the wish, what is serving it now (with lease, pid, port, model, error), and the bar a display can draw</td></tr>
       <tr><td><code>data/jobs.json</code></td><td>the node's own disk</td><td><code>{jobs:[{id, service, inputs, status, steps[], result, …}]}</code></td></tr>
     </tbody>
   </table>
   <p class="note">One more fact worth stating plainly: the Scheduler door carries no token — <code>/api/*</code>
   and <code>/mcp</code> are open to whoever can reach the port, which defaults to <code>127.0.0.1</code>.
-  Its own gate is <code>public/ts/selftest.ts</code>, 51 cases covering the queue's semantics, the
-  HTTP surface and the pure publish step.</p>
+  Its own gate is <code>public/ts/selftest.ts</code>, 84 cases covering the queue's semantics, the
+  HTTP surface, the pure publish step and the switchboard's intent → lease → service path.</p>
   <p class="note">This is wiring in words, not a type. The shapes live in
   <code>public/ts/scheduler.ts</code>, <code>graph.ts</code>, <code>publish.ts</code>,
   <code>runner-local.ts</code> and <code>apiServer.ts</code>; if this page and those files disagree, the
@@ -226,12 +258,19 @@
     { "name": "/api/queue", "to": "pollers", "kind": "http" },
     { "name": "/api/stats", "to": "pollers", "kind": "http" },
     { "name": "/api/resident", "to": "the menu", "kind": "http" },
+    { "name": "/api/active", "to": "readers, agents", "kind": "http" },
+    { "name": "/api/switch", "to": "agents", "kind": "http" },
     { "name": "/mcp", "to": "agents", "kind": "mcp" },
     { "name": "scheduler_submit", "to": "MCP", "kind": "tool" },
     { "name": "scheduler_jobs", "to": "MCP", "kind": "tool" },
     { "name": "scheduler_status", "to": "MCP", "kind": "tool" },
+    { "name": "node_switch", "to": "MCP", "kind": "tool" },
+    { "name": "node_active", "to": "MCP", "kind": "tool" },
     { "name": "node.<ref>.scheduler", "to": "State", "kind": "entry" },
     { "name": "node.<ref>.scheduler.booked.<jobId>", "to": "State", "kind": "entry" },
+    { "name": "node.<ref>.intent", "to": "State", "kind": "entry" },
+    { "name": "node.<ref>.active", "to": "State", "kind": "entry" },
+    { "name": "node.<ref>.progress", "to": "State", "kind": "entry" },
     { "name": "data/jobs.json", "to": "the node's disk", "kind": "file" }
   ]
 }

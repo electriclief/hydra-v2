@@ -178,7 +178,6 @@ function startPublisher(options, getJobs, getStats, log = () => {
       if (await drop(options.stateUrl, name)) published = published.filter((n) => n !== name);
     }
     if (!process.env.SCHEDULER_PREFIX) {
-      // idle/standby is a NODE fact ("this box is free for work"); a tier instance has no such thing to report
       const idle = idlePublish(jobs, options.ref, readStandbyPolicy(options.root ?? null), /* @__PURE__ */ new Date(), bootAt);
       await register(options.stateUrl, idle.name, idle.content);
     }

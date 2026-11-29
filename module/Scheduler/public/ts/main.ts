@@ -13,6 +13,7 @@ import { Scheduler, createDummyRunner } from './scheduler.js';
 import { createLocalRunner } from './runner-local.js';
 import { startApiServer } from './apiServer.js';
 import { refFromNodeJson, startPublisher } from './publish.js';
+import { startSwitchboard } from './switchboard.js';
 
 // --- Interface Definitions ---
 
@@ -28,6 +29,8 @@ export interface MainOptions {
   runner: 'dummy' | 'local';
   /** Where a local job's own folder is created. */
   dataRoot: string;
+  /** The switchboard: follow node.<ref>.intent and hold the card with the service it names. */
+  switchboard: boolean;
 }
 
 export interface RunningScheduler {
@@ -45,6 +48,7 @@ export const DEFAULTS: MainOptions = {
   quiet: false,
   runner: 'dummy',
   dataRoot: 'C:/AI/hydra-local/data/jobs',
+  switchboard: true,
 };
 
 // --- Function Definitions ---
@@ -91,6 +95,10 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     } else if (arg === '--data-root') {
       options.dataRoot = next().trim() || options.dataRoot;
       i++;
+    } else if (arg === '--no-switch') {
+      options.switchboard = false;
+    } else if (arg === '--switch') {
+      options.switchboard = true;
     }
   }
   return { options, help };
@@ -108,12 +116,13 @@ export function printHelp(): void {
       '  --file <path>      the book                (default ./data/jobs.json, env SCHEDULER_FILE)',
       '  --memory           keep the book in RAM only',
       '  --concurrency <n>  jobs at once            (default 1 — one GPU, one job)',
+      '  --no-switch        do not follow node.<ref>.intent (the Idle Service only)',
       '  --quiet            no banner',
       '  --help             this text',
       '',
       'Doors:  / (the book) · /health · /api/queue · /api/stats · GET|POST /api/jobs ·',
       '        GET /api/jobs/:id · POST /api/jobs/:id/cancel ·',
-      '        /mcp (scheduler_submit · scheduler_jobs · scheduler_status)',
+      '        /mcp (scheduler_submit · scheduler_jobs · scheduler_status · node_switch · node_active)',
       '',
       'The runner is a DUMMY: it records the job and executes nothing. That is deliberate — the',
       'wiring (submit · queue · run · status) is real, so a real runner replaces one file.',
@@ -138,6 +147,18 @@ export async function startScheduler(overrides: Partial<MainOptions> = {}): Prom
   // that does not mine has no file, and the line says "no standby report" rather than inventing a miner.
   const nodeRef = process.env.SCHEDULER_REF ?? refFromNodeJson(moduleRoot) ?? 'scheduler';
   const standbyFile = path.resolve(moduleRoot, '..', 'data', 'standby', 'guard.state.json');
+  const stateUrl = process.env.SCHEDULER_STATE_URL ?? 'http://127.0.0.1:8127';
+  // Which service holds this node's card is answered by State, not by this process's opinion: the switchboard
+  // follows node.<ref>.intent and is the only thing that takes the lease and raises the row.
+  const board = options.switchboard
+    ? startSwitchboard({
+        root: moduleRoot,
+        ref: nodeRef,
+        stateUrl,
+        intervalMs: Number(process.env.SCHEDULER_SWITCH_MS ?? 5000),
+        log: (line) => { if (!options.quiet) console.log(line); },
+      })
+    : null;
   const api = await startApiServer({
     scheduler,
     port: options.port,
@@ -145,7 +166,8 @@ export async function startScheduler(overrides: Partial<MainOptions> = {}): Prom
     ref: nodeRef,
     standbyFile,
     // the footer reads the same surface a peer would: this node's State, not a private file
-    stateUrl: process.env.SCHEDULER_STATE_URL ?? 'http://127.0.0.1:8127',
+    stateUrl,
+    switchboard: board ?? undefined,
   });
 
   // the book, published: a booking nobody else can see is a private note, not a LAN booking
@@ -166,7 +188,8 @@ export async function startScheduler(overrides: Partial<MainOptions> = {}): Prom
     console.log(`  book      ${options.file ?? 'in memory only'} — ${stats.total} job(s)`);
     console.log('  page      /  — the book, newest first');
     console.log('  api       POST /api/jobs {service, inputs, note} · GET /api/jobs · GET /api/jobs/:id · POST /api/jobs/:id/cancel · /api/queue · /api/stats');
-    console.log('  agent     POST /mcp — scheduler_submit · scheduler_jobs · scheduler_status');
+    console.log('  agent     POST /mcp — scheduler_submit · scheduler_jobs · scheduler_status · node_switch · node_active');
+    console.log('  switch    node.<ref>.intent in State decides which service holds the card (POST /api/switch)');
     console.log('  runner    DUMMY — it executes nothing, and says so. A real runner replaces createDummyRunner().');
   }
   return {
@@ -174,6 +197,7 @@ export async function startScheduler(overrides: Partial<MainOptions> = {}): Prom
     api,
     options,
     stop: async () => {
+      board?.stop();
       publisher.stop();
       await api.stop();
     },

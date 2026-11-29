@@ -4,6 +4,7 @@ import path from "node:path";
 import { Scheduler, createDummyRunner } from "./scheduler.js";
 import { startApiServer, renderPage, statusParts } from "./apiServer.js";
 import { idlePublish, schedulerPublish } from "./publish.js";
+import { createSwitchboard, isIdleService, planSwitch, readNodeLayer } from "./switchboard.js";
 function ok(label, cond, extra = "") {
   console.assert(cond, `FAIL ${label}${extra ? " :: " + extra : ""}`);
   globalThis.__pass = (globalThis.__pass ?? 0) + (cond ? 1 : 0);
@@ -155,8 +156,8 @@ async function runTests() {
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })
     })).json();
     ok(
-      "the keyring is the three tools",
-      tools.result.tools.map((t) => t.name).join(",") === "scheduler_submit,scheduler_jobs,scheduler_status",
+      "the keyring is the five tools",
+      tools.result.tools.map((t) => t.name).join(",") === "scheduler_submit,scheduler_jobs,scheduler_status,node_switch,node_active",
       tools.result.tools.map((t) => t.name).join(",")
     );
     const called = await (await fetch(base + "/mcp", {
@@ -299,6 +300,154 @@ async function runTests() {
     ok("the countdown is in the future", typeof parts.idleInS === "number" && parts.idleInS > 0, String(parts.idleInS));
     const old = statusParts(s2, "123", { miner: false, resumeAt: new Date(Date.now() + 5e3).toISOString() }, "state", null);
     ok("an older guard timer is only a fallback", old.idleSource === "guard", String(old.idleSource));
+  }
+  {
+    const lab = fs.mkdtempSync(path.join(os.tmpdir(), "switch-"));
+    fs.mkdirSync(path.join(lab, "Menu", "data"), { recursive: true });
+    fs.mkdirSync(path.join(lab, "models"), { recursive: true });
+    fs.mkdirSync(path.join(lab, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(lab, "models", "tiny.gguf"), "not a real gguf", "utf8");
+    fs.writeFileSync(path.join(lab, "bin", "llama-server.exe"), "not a real exe", "utf8");
+    const modelsDir = path.join(lab, "models").replace(/\\/g, "/");
+    const exe = path.join(lab, "bin", "llama-server.exe").replace(/\\/g, "/");
+    fs.writeFileSync(path.join(lab, "Menu", "data", "node.json"), JSON.stringify({
+      ref: "lab",
+      modelsDirs: { "llama-chat": modelsDir },
+      switch: {
+        idle: "idle-mining",
+        services: {
+          "llama-chat": { exe, model: "tiny.gguf", port: 8099, ctx: 4096, timeoutMs: 200 }
+        }
+      }
+    }), "utf8");
+    const layer = readNodeLayer(lab);
+    ok(
+      "the instance layer names the node and its switch services",
+      layer.ref === "lab" && Boolean(layer.switch?.services?.["llama-chat"]),
+      JSON.stringify(layer)
+    );
+    const def = {
+      name: "llama-chat",
+      provider: { launch: '{{exe}} -m "{{model}}" --host 0.0.0.0 --port {{port}} -c {{ctx}} -ngl {{ngl}} {{mmprojArg}}' },
+      variables: { init: [{ name: "port", default: 8080 }, { name: "ctx", default: 32768 }] },
+      models: [{ file: "default.gguf" }]
+    };
+    const plan = planSwitch(
+      def,
+      { exe, model: "tiny.gguf", modelsDir, port: 8099, ctx: 4096 },
+      layer.modelsDirs,
+      { service: "llama-chat", at: "t" }
+    );
+    ok(
+      "the launch is filled from the instance layer",
+      plan.ok === true && plan.launch.includes("--port 8099") && plan.launch.includes(`${modelsDir}/tiny.gguf`),
+      JSON.stringify(plan)
+    );
+    ok("an absent projector flag vanishes whole", plan.ok === true && !plan.launch.includes("mmproj"));
+    const noModel = planSwitch(
+      { name: "x", provider: { launch: "bin --port {{port}}" }, variables: { init: [{ name: "port", default: 8080 }] } },
+      {},
+      {},
+      { service: "x", at: "t" }
+    );
+    ok("a service with no model is refused BY NAME", noModel.ok === false && noModel.code === "NO_MODEL", JSON.stringify(noModel));
+    const missingModel = planSwitch(
+      { name: "x", provider: { launch: "bin -m {{model}} --port {{port}}" }, variables: { init: [{ name: "port", default: 8080 }] }, models: [{ file: "C:/nowhere/none.gguf" }] },
+      {},
+      {},
+      { service: "x", at: "t" }
+    );
+    ok(
+      "weights that are not on disk are refused before anything moves",
+      missingModel.ok === false && missingModel.code === "MODEL_MISSING",
+      JSON.stringify(missingModel)
+    );
+    ok("kind:idle is the Idle Service", isIdleService({ kind: "idle" }, "anything", "idle-mining"));
+    ok("llama-chat is not the Idle Service", !isIdleService({ name: "llama-chat" }, "llama-chat", "idle-mining"));
+    const entries = /* @__PURE__ */ new Map();
+    let rows = [];
+    let up = true;
+    const launches = [];
+    const killed = [];
+    const clock = { now: /* @__PURE__ */ new Date("2026-01-02T03:04:05.000Z") };
+    const leasePath = path.join(lab, "data", "standby", "standby.pin");
+    const board = createSwitchboard({
+      root: lab,
+      ref: "lab",
+      stateUrl: "http://state",
+      intervalMs: 5,
+      leasePath,
+      statePath: path.join(lab, "switchboard.json"),
+      definition: async (n) => n === "llama-chat" ? def : n === "idle-mining" ? { name: "idle-mining", kind: "idle" } : null,
+      processes: async () => rows,
+      launch: async (b) => {
+        launches.push(b);
+        rows = [{ id: "r1", name: String(b.name), tag: "switch", life: "running" }];
+        return { id: "r1", pid: 111 };
+      },
+      kill: async (id) => {
+        killed.push(id);
+        rows = rows.filter((r) => r.id !== id);
+        return true;
+      },
+      healthy: async () => up,
+      pull: async (name) => entries.has(name) ? { ok: true, content: entries.get(name) } : null,
+      register: async (name, content) => {
+        entries.set(name, content);
+        return true;
+      },
+      drop: async (name) => entries.delete(name),
+      now: () => clock.now,
+      log: () => {
+      }
+    });
+    await board.tick();
+    ok(
+      "with no intent the Idle Service holds the node",
+      board.status().service === "idle-mining" && board.status().state === "idle",
+      JSON.stringify(board.status())
+    );
+    ok("and the active branch is published", entries.has("node.lab.active"));
+    entries.set("node.lab.intent", { service: "llama-chat", at: "2026-01-02T03:04:07.000Z", by: "mcp" });
+    clock.now = /* @__PURE__ */ new Date("2026-01-02T03:04:08.000Z");
+    await board.tick();
+    const lease = JSON.parse(fs.readFileSync(leasePath, "utf8"));
+    ok(
+      "a switch takes the guard lease BEFORE the row exists",
+      lease.service === "llama-chat" && lease.by === "switchboard",
+      JSON.stringify(lease)
+    );
+    ok(
+      "the service is raised through ProcessWrapper as cmd /c",
+      launches.length === 1 && launches[0].command === "cmd.exe" && String(launches[0].args?.[1]).includes("--port 8099"),
+      JSON.stringify(launches[0])
+    );
+    ok("and the node reports it serving", board.status().state === "serving" && board.status().port === 8099, JSON.stringify(board.status()));
+    entries.set("node.lab.intent", { service: "idle-mining", at: "2026-01-02T03:04:09.000Z", by: "mcp" });
+    clock.now = /* @__PURE__ */ new Date("2026-01-02T03:04:10.000Z");
+    await board.tick();
+    ok("handing back stops the service row", killed.includes("r1"), JSON.stringify(killed));
+    ok("the lease is released so the miner may return", !fs.existsSync(leasePath));
+    ok("the node says the Idle Service holds it", board.status().service === "idle-mining" && board.status().state === "idle");
+    entries.set("node.lab.intent", { service: "nope", at: "2026-01-02T03:04:11.000Z", by: "mcp" });
+    clock.now = /* @__PURE__ */ new Date("2026-01-02T03:04:12.000Z");
+    await board.tick();
+    ok(
+      "a service the catalog does not know is refused, nothing launched",
+      board.status().state === "failed" && board.status().error?.code === "NO_DEFINITION" && launches.length === 1,
+      JSON.stringify(board.status())
+    );
+    up = false;
+    rows = [];
+    entries.set("node.lab.intent", { service: "llama-chat", at: "2026-01-02T03:04:13.000Z", by: "mcp" });
+    clock.now = /* @__PURE__ */ new Date("2026-01-02T03:04:14.000Z");
+    await board.tick();
+    ok(
+      "a service that never answers /health is failed and its lease released",
+      board.status().state === "failed" && board.status().error?.code === "API_SILENT" && !fs.existsSync(leasePath),
+      JSON.stringify(board.status())
+    );
+    fs.rmSync(lab, { recursive: true, force: true });
   }
   fs.rmSync(root, { recursive: true, force: true });
   const pass = g.__pass ?? 0;

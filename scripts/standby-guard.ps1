@@ -14,6 +14,12 @@ param(
 # node has been free for $ResumeGraceSeconds the miner comes back. A pin file forces the
 # miner to stay up.
 #
+# A SERVICE LEASE (data/standby/standby.pin carrying {service, by:"switchboard", at}) is a
+# heartbeat, not a marker: the node's switchboard rewrites it every few seconds while its
+# service holds the card. A lease whose `at` is older than two minutes has no owner behind
+# it — it is treated as released, because honouring a dead lease would pin the card out of
+# the Idle Service with nobody to release it.
+#
 # This runs as a DECLARED watchdog inside the Hydra shell (Basic_App/electron/main.cjs,
 # WATCHDOG_TABLE) so it appears in the Process tab and dies when the window closes.
 # It must never be installed as a scheduled task or a Startup-folder script.
@@ -602,6 +608,7 @@ LogIt "owns $StandbyName -> $StateUrl"
 $freeSince = $null
 $busySince = $null
 $wasPinned = $false
+$script:staleLeaseLogged = $false
 $lastMode = $null
 $lastPublishError = $null
 $tick = 0
@@ -639,7 +646,35 @@ while ($true) {
   # WHO took the card matters: a service lease carries service:true, a person's pin does not. The grace period exists
   # so the guard does not steal a card mid-render; a service that has finished with the card should hand it back now.
   $pinKind = 'operator'
-  if ($pinned) { try { $pj = Get-Content $PinFile -Raw | ConvertFrom-Json; if ($pj.service) { $pinKind = 'service' } } catch { } }
+  $leaseAgeS = $null
+  $leaseService = $null
+  if ($pinned) {
+    try {
+      $pj = Get-Content $PinFile -Raw | ConvertFrom-Json
+      if ($pj.service) {
+        $pinKind = 'service'
+        $leaseService = [string]$pj.service
+        # the switchboard renews `at` every tick; an old one is a lease nobody is feeding
+        try {
+          $leaseAt = [datetime]::Parse([string]$pj.at, [System.Globalization.CultureInfo]::InvariantCulture)
+          $leaseAgeS = [int]((Get-Date) - $leaseAt).TotalSeconds
+        } catch { }
+      }
+    } catch { }
+  }
+  # A STALE service lease is not an order, it is litter: the owner stopped renewing it. Two minutes is many missed
+  # beats; ignoring it returns the card to the Idle Service instead of pinning a node forever.
+  if ($pinKind -eq 'service' -and $null -ne $leaseAgeS -and $leaseAgeS -gt 120) {
+    if (-not $script:staleLeaseLogged) {
+      LogIt ("LEASE   service lease is stale (" + $leaseAgeS + "s, service " + $leaseService + ") - treated as released")
+      Send-Event 'standby.lease' @{ ref = $Ref; why = 'stale service lease released'; service = $leaseService; at = (Get-Date).ToString('s') }
+      $script:staleLeaseLogged = $true
+    }
+    $pinned = $false
+    $pinKind = 'operator'
+  } elseif ($pinKind -eq 'service') {
+    $script:staleLeaseLogged = $false
+  }
   $servicePinNow = ($pinned -and $pinKind -eq 'service')
   # The release can land on a tick where some OTHER work has the card (a transcription, a request in flight), so the
   # resume intent is recorded here and honoured the moment the card is free - not only on the tick the pin vanished.

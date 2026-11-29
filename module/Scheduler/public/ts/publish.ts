@@ -57,13 +57,16 @@ export interface SchedulerPublish {
  * republishes another's facts becomes a single point of failure for a truth it does not own.
  */
 export function schedulerPublish(jobs: Job[], stats: Stats, ref: string, previously: string[] = []): SchedulerPublish {
+  // A tier instance (a LAN or broker book) publishes under its own prefix and never claims `node.<ref>`:
+  // SCHEDULER_PREFIX separates one book's entries from the node's own without a second code path.
+  const PREFIX = process.env.SCHEDULER_PREFIX || `node.${ref}`;
   const entries: Record<string, unknown> = {};
   const now = new Date().toISOString();
   const active = jobs.filter((job) => PUBLISHED.has(job.status));
   const seen = new Set<string>();
 
   for (const job of active) {
-    const name = `node.${ref}.scheduler.booked.${job.id}`;
+    const name = `${PREFIX}.scheduler.booked.${job.id}`;
     seen.add(name);
     entries[name] = {
       id: job.id,
@@ -76,7 +79,7 @@ export function schedulerPublish(jobs: Job[], stats: Stats, ref: string, previou
     };
   }
 
-  entries[`node.${ref}.scheduler`] = {
+  entries[`${PREFIX}.scheduler`] = {
     at: now,
     queued: stats.queued,
     running: stats.running,
@@ -88,7 +91,7 @@ export function schedulerPublish(jobs: Job[], stats: Stats, ref: string, previou
     nextAt: active.length ? (active[0].startedAt ?? active[0].createdAt) : null,
   };
 
-  const stale = previously.filter((name) => name.startsWith(`node.${ref}.scheduler.booked.`) && !seen.has(name));
+  const stale = previously.filter((name) => name.startsWith(`${PREFIX}.scheduler.booked.`) && !seen.has(name));
   return { entries, stale };
 }
 
@@ -283,9 +286,12 @@ export function startPublisher(
       if (await drop(options.stateUrl, name)) published = published.filter((n) => n !== name);
     }
     // the idle branch is this module's own fact, published every tick: the guard reads it to decide when the card
-    // may go back to the Idle Service, so a reader never has to guess at the book
-    const idle = idlePublish(jobs, options.ref, readStandbyPolicy(options.root ?? null), new Date(), bootAt);
-    await register(options.stateUrl, idle.name, idle.content);
+    // may go back to the Idle Service, so a reader never has to guess at the book. A tier instance (SCHEDULER_PREFIX)
+    // must NOT publish it: idle is a NODE fact, and a LAN book claiming it would overwrite the node's own answer.
+    if (!process.env.SCHEDULER_PREFIX) {
+      const idle = idlePublish(jobs, options.ref, readStandbyPolicy(options.root ?? null), new Date(), bootAt);
+      await register(options.stateUrl, idle.name, idle.content);
+    }
     if (written || stale.length) log(`[publish] ${written} booked entries, ${stale.length} dropped`);
   };
 

@@ -282,11 +282,54 @@ function createSchedulerTools(scheduler, extras = {}) {
           )
         };
       }
+    },
+    {
+      name: "node_switch",
+      description: `Choose which service holds a node's card. Writes node.<ref>.intent into the TARGET node's own State; that node's Scheduler picks it up within ~5 s, takes the service lease, raises the service through ProcessWrapper and publishes node.<ref>.active and node.<ref>.progress. service:"idle-mining" hands the card back to the Idle Service. Omit node for this node.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          node: { type: "string", description: "The node ref to switch (e.g. 1660, jims, robert, gvtx980). Omit for this node." },
+          service: { type: "string", description: "The service name from that node's catalog, e.g. llama-chat or idle-mining." },
+          model: { type: "string", description: "Optional GGUF filename to override the node's default brain." },
+          port: { type: "number", description: "Optional port override." },
+          ctx: { type: "number", description: "Optional context size override." },
+          note: { type: "string", description: "A line carried with the wish." }
+        },
+        required: ["service"]
+      },
+      async run(args) {
+        const board = extras.switchboard;
+        if (!board) return { text: "this door was started without its switchboard, so it cannot switch anything", isError: true };
+        const out = await board.request({
+          node: typeof args.node === "string" ? args.node : void 0,
+          service: String(args.service ?? ""),
+          model: typeof args.model === "string" ? args.model : void 0,
+          port: Number.isFinite(Number(args.port)) ? Number(args.port) : void 0,
+          ctx: Number.isFinite(Number(args.ctx)) ? Number(args.ctx) : void 0,
+          note: typeof args.note === "string" ? args.note : void 0
+        });
+        return { text: JSON.stringify(out, null, 2), isError: out.ok !== true };
+      }
+    },
+    {
+      name: "node_active",
+      description: "What is serving a node right now: node.<ref>.active, the intent that asked for it, and the Scheduler's idle branch \u2014 read from that node's own State, not from this door. Omit node for this node.",
+      inputSchema: {
+        type: "object",
+        properties: { node: { type: "string", description: "The node ref to read. Omit for this node." } }
+      },
+      async run(args) {
+        const board = extras.switchboard;
+        if (!board) return { text: "this door was started without its switchboard", isError: true };
+        const out = await board.read(typeof args.node === "string" ? args.node : void 0);
+        return { text: JSON.stringify(out, null, 2), isError: out.ok !== true };
+      }
     }
   ];
 }
 async function startApiServer(options) {
-  const tools = createSchedulerTools(options.scheduler, { ref: options.ref, standbyFile: options.standbyFile, stateUrl: options.stateUrl });
+  const tools = createSchedulerTools(options.scheduler, { ref: options.ref, standbyFile: options.standbyFile, stateUrl: options.stateUrl, switchboard: options.switchboard });
   const handleRpc = (body) => {
     const msg = body;
     const id = msg?.id ?? null;
@@ -401,6 +444,37 @@ async function startApiServer(options) {
         const runner = options.scheduler.options.runner;
         const resident = typeof runner.resident === "function" ? runner.resident() : null;
         sendJson(res, 200, { ok: true, runner: runner.kind, resident });
+        return;
+      }
+      if (method === "GET" && p === "/api/active") {
+        if (!options.switchboard) {
+          sendJson(res, 503, { ok: false, code: "NO_SWITCHBOARD", message: "this door was started without its switchboard" });
+          return;
+        }
+        sendJson(res, 200, await options.switchboard.read(url.searchParams.get("node") ?? void 0));
+        return;
+      }
+      if (method === "POST" && p === "/api/switch") {
+        if (!options.switchboard) {
+          sendJson(res, 503, { ok: false, code: "NO_SWITCHBOARD", message: "this door was started without its switchboard" });
+          return;
+        }
+        let body = {};
+        try {
+          body = JSON.parse(await readBody(req) || "{}");
+        } catch (e) {
+          sendJson(res, 400, { error: { code: "bad_json", message: e instanceof Error ? e.message : String(e) } });
+          return;
+        }
+        const out = await options.switchboard.request({
+          node: typeof body.node === "string" ? body.node : void 0,
+          service: String(body.service ?? ""),
+          model: typeof body.model === "string" ? body.model : void 0,
+          port: Number.isFinite(Number(body.port)) ? Number(body.port) : void 0,
+          ctx: Number.isFinite(Number(body.ctx)) ? Number(body.ctx) : void 0,
+          note: typeof body.note === "string" ? body.note : void 0
+        });
+        sendJson(res, out.ok === true ? 202 : 400, out);
         return;
       }
       if (p.startsWith("/api/jobs/")) {

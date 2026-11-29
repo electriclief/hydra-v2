@@ -4,6 +4,7 @@ import { Scheduler, createDummyRunner } from "./scheduler.js";
 import { createLocalRunner } from "./runner-local.js";
 import { startApiServer } from "./apiServer.js";
 import { refFromNodeJson, startPublisher } from "./publish.js";
+import { startSwitchboard } from "./switchboard.js";
 const DEFAULTS = {
   port: 8132,
   host: "127.0.0.1",
@@ -11,7 +12,8 @@ const DEFAULTS = {
   concurrency: 1,
   quiet: false,
   runner: "dummy",
-  dataRoot: "C:/AI/hydra-local/data/jobs"
+  dataRoot: "C:/AI/hydra-local/data/jobs",
+  switchboard: true
 };
 function parseArgs(argv, env = process.env) {
   const options = { ...DEFAULTS };
@@ -54,6 +56,10 @@ function parseArgs(argv, env = process.env) {
     } else if (arg === "--data-root") {
       options.dataRoot = next().trim() || options.dataRoot;
       i++;
+    } else if (arg === "--no-switch") {
+      options.switchboard = false;
+    } else if (arg === "--switch") {
+      options.switchboard = true;
     }
   }
   return { options, help };
@@ -70,12 +76,13 @@ function printHelp() {
       "  --file <path>      the book                (default ./data/jobs.json, env SCHEDULER_FILE)",
       "  --memory           keep the book in RAM only",
       "  --concurrency <n>  jobs at once            (default 1 \u2014 one GPU, one job)",
+      "  --no-switch        do not follow node.<ref>.intent (the Idle Service only)",
       "  --quiet            no banner",
       "  --help             this text",
       "",
       "Doors:  / (the book) \xB7 /health \xB7 /api/queue \xB7 /api/stats \xB7 GET|POST /api/jobs \xB7",
       "        GET /api/jobs/:id \xB7 POST /api/jobs/:id/cancel \xB7",
-      "        /mcp (scheduler_submit \xB7 scheduler_jobs \xB7 scheduler_status)",
+      "        /mcp (scheduler_submit \xB7 scheduler_jobs \xB7 scheduler_status \xB7 node_switch \xB7 node_active)",
       "",
       "The runner is a DUMMY: it records the job and executes nothing. That is deliberate \u2014 the",
       "wiring (submit \xB7 queue \xB7 run \xB7 status) is real, so a real runner replaces one file."
@@ -96,6 +103,16 @@ async function startScheduler(overrides = {}) {
   const moduleRoot = path.resolve(fileURLToPath(import.meta.url), "..", "..", "..", "..");
   const nodeRef = process.env.SCHEDULER_REF ?? refFromNodeJson(moduleRoot) ?? "scheduler";
   const standbyFile = path.resolve(moduleRoot, "..", "data", "standby", "guard.state.json");
+  const stateUrl = process.env.SCHEDULER_STATE_URL ?? "http://127.0.0.1:8127";
+  const board = options.switchboard ? startSwitchboard({
+    root: moduleRoot,
+    ref: nodeRef,
+    stateUrl,
+    intervalMs: Number(process.env.SCHEDULER_SWITCH_MS ?? 5e3),
+    log: (line) => {
+      if (!options.quiet) console.log(line);
+    }
+  }) : null;
   const api = await startApiServer({
     scheduler,
     port: options.port,
@@ -103,7 +120,8 @@ async function startScheduler(overrides = {}) {
     ref: nodeRef,
     standbyFile,
     // the footer reads the same surface a peer would: this node's State, not a private file
-    stateUrl: process.env.SCHEDULER_STATE_URL ?? "http://127.0.0.1:8127"
+    stateUrl,
+    switchboard: board ?? void 0
   });
   const publisher = startPublisher(
     {
@@ -124,7 +142,8 @@ async function startScheduler(overrides = {}) {
     console.log(`  book      ${options.file ?? "in memory only"} \u2014 ${stats.total} job(s)`);
     console.log("  page      /  \u2014 the book, newest first");
     console.log("  api       POST /api/jobs {service, inputs, note} \xB7 GET /api/jobs \xB7 GET /api/jobs/:id \xB7 POST /api/jobs/:id/cancel \xB7 /api/queue \xB7 /api/stats");
-    console.log("  agent     POST /mcp \u2014 scheduler_submit \xB7 scheduler_jobs \xB7 scheduler_status");
+    console.log("  agent     POST /mcp \u2014 scheduler_submit \xB7 scheduler_jobs \xB7 scheduler_status \xB7 node_switch \xB7 node_active");
+    console.log("  switch    node.<ref>.intent in State decides which service holds the card (POST /api/switch)");
     console.log("  runner    DUMMY \u2014 it executes nothing, and says so. A real runner replaces createDummyRunner().");
   }
   return {
@@ -132,6 +151,7 @@ async function startScheduler(overrides = {}) {
     api,
     options,
     stop: async () => {
+      board?.stop();
       publisher.stop();
       await api.stop();
     }
