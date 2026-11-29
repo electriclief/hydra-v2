@@ -871,23 +871,35 @@ async function llmJSON(system, user, maxTokens) {
  * apart — a card saying something the voice never said — so the stage takes the spoken line as its only input, and
  * what the page shows is by construction a compression of what she said out loud.
  */
-async function tier2(answer) {
+async function tier2(answer, ask) {
   const t0 = Date.now();
+  /* Short by default is right — a glance, a sentence, done. But when he asks for an explanation the voice has to
+     carry the explanation; a summary of a lecture he asked for is him being short-changed by his own assistant. */
+  const wantsDepth = /\b(explain|in detail|in depth|detail(s|ed)?|walk me through|why|how does|how do|teach|elaborate|break (it|this) down|full|story|what did we (make|build)|tell me about)\b/i.test(String(ask || ''));
+  /* Two very different instructions, and the reason matters: an instruction-heavy "do not summarise, do not skip a
+     point" prompt sent the reasoning model into a 4000-token deliberation that never produced content at all
+     (finish_reason: length, empty message, twice). One plain sentence — "say it out loud as a short talk" — gets
+     124 words in 3.6s. Pressure makes it think; an audience makes it talk. */
+  const style = wantsDepth
+    ? 'Say this answer out loud as a short talk of about 120 words, two or three paragraphs of ordinary speech. '
+      + 'Keep everything important.'
+    : 'HARD LIMIT: 35 words, at most two sentences. Keep the one number or name that matters most; drop the rest.';
   const r = await llmJSON(
-    'You condense one answer into what a person would actually say out loud. Reply with JSON only: {"spoken":"..."}. '
-    + 'HARD LIMIT: 35 words, at most two sentences. Plain, warm, wise-woman English. No lists, no markdown, no '
-    + 'parentheses, no chaining clauses with commas — if it needs a comma to hold together, it is too long. Keep the '
-    + 'one number or name that matters most; drop the rest. Never invent anything the answer did not say.',
-    answer, 900);
+    'You turn one written answer into what a person would actually say out loud. Reply with JSON only: {"spoken":"..."}. '
+    + style + ' Plain, warm, wise-woman English. No lists, no markdown, no parentheses, no chaining clauses with '
+    + 'commas. Never invent anything the answer did not say.',
+    answer, wantsDepth ? 2200 : 900);
   if (r.ok && r.body && r.body.spoken) {
     let spoken = String(r.body.spoken).replace(/\s+/g, ' ').trim();
-    const sentences = spoken.split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 2);
+    const maxSentences = wantsDepth ? 24 : 2;   /* short sentences are fine; a count of eight cut the talk off mid-thought */
+    const maxWords = wantsDepth ? 220 : 40;
+    const sentences = spoken.split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, maxSentences);
     spoken = sentences.join(' ');
     const words = spoken.split(' ');
-    if (words.length > 40) spoken = words.slice(0, 40).join(' ').replace(/[,;:]$/, '') + '.';
-    return { ok: true, spoken: spoken.slice(0, 400), by: 'model', ms: Date.now() - t0 };
+    if (words.length > maxWords) spoken = words.slice(0, maxWords).join(' ').replace(/[,;:]$/, '') + '.';
+    return { ok: true, spoken: spoken.slice(0, 1400), by: 'model', depth: wantsDepth ? 'full' : 'brief', ms: Date.now() - t0 };
   }
-  return { ok: true, spoken: heuristicSpoken(answer), by: 'fallback', why: r.why, ms: Date.now() - t0 };
+  return { ok: true, spoken: heuristicSpoken(answer), by: 'fallback', why: r.why, depth: wantsDepth ? 'full' : 'brief', ms: Date.now() - t0 };
 }
 
 async function tier3(spoken) {
@@ -907,15 +919,16 @@ async function tier3(spoken) {
 }
 
 /** The pipeline the operator drew, executed in that order and returning every stage. */
-async function condense(answer) {
+async function condense(answer, ask) {
   const t0 = Date.now();
-  const t2 = await tier2(answer);
+  const t2 = await tier2(answer, ask);
   const t3 = await tier3(t2.spoken);
   return {
     ok: true,
     spoken: t2.spoken,
     bite: t3.bite,
     icon: t3.icon,
+    depth: t2.depth || 'brief',
     by: t2.by === 'model' && t3.by === 'model' ? 'model' : `${t2.by}+${t3.by}`,
     why: t2.why || t3.why || null,
     ms: Date.now() - t0,
@@ -1169,12 +1182,24 @@ function lastAssistant(sessionId) {
   try {
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(path.join(process.env.LOCALAPPDATA || 'C:/Users/User/AppData/Local', 'hermes', 'state.db'), { readOnly: true });
-    const row = db.prepare(`select id, content, timestamp from messages
+    const row = db.prepare(`select id, content, timestamp, rowid from messages
                               where session_id = ? and role = 'assistant' and length(coalesce(content,'')) > 24
                               order by rowid desc limit 1`).get(sessionId);
     db.close();
     return row || null;
   } catch { return null; }
+}
+
+function lastUserMessage(sessionId, beforeRowid) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(process.env.LOCALAPPDATA || 'C:/Users/User/AppData/Local', 'hermes', 'state.db'), { readOnly: true });
+    const row = db.prepare(`select content from messages
+                              where session_id = ? and role = 'user' and rowid < ?
+                              order by rowid desc limit 1`).get(sessionId, beforeRowid);
+    db.close();
+    return row ? String(row.content || '') : '';
+  } catch { return ''; }
 }
 
 let watching = false;
@@ -1188,7 +1213,8 @@ async function followDeskTurns() {
     const said = Number(row.timestamp) || 0;
     const shown = DISPLAY && DISPLAY.at ? Date.parse(DISPLAY.at) / 1000 : 0;
     if (said <= shown + 1) return;
-    const c = await condense(row.content);
+    const asked = lastUserMessage(inst.sessionId, row.rowid);
+    const c = await condense(row.content, asked);
     setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon, said: row.id });
     log('display follows the desk', String(row.id), c.by);
   } catch { /* a poll that fails is not news */ } finally { watching = false; }
@@ -1333,7 +1359,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
-      const c = await condense(text);
+      const c = await condense(text, String((body && body.ask) || ''));
       if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon });
       return send(res, 200, c);
     }

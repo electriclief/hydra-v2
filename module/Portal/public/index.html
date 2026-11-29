@@ -277,7 +277,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
-  const state = { instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local',
+  const state = { lastAsk: '', instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local',
                   persona: (localStorage.getItem('portal.persona') || (localStorage.getItem('portal.route') === 'v1' ? 'agent' : 'echidna')) };
 
   /* One AudioContext, created and resumed inside the operator's tap. Android Chrome will not start an <audio>
@@ -650,7 +650,7 @@
     let spoken = final, bite = null, icon = null;
     try{
       const r = await (await fetch('api/condense', {method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({text: final})})).json();
+        body: JSON.stringify({text: final, ask: state.lastAsk || ''})})).json();
       if(r && r.ok){
         spoken = r.spoken || final; bite = r.bite || null; icon = r.icon || null;
         boardNote(s, r.by === 'model' ? 'tier 2 + tier 3 from the model' : (r.why || 'fallback tiers'));
@@ -751,7 +751,8 @@
 
   /** The V1 road: a request to the gateway, answered in ~2s, no queue and no desk turn to wait behind. */
   async function askGateway(q){
-    state.busy = true; sendBtn.disabled = true; setLed('busy');
+
+    state.lastAsk = q;    state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
     const sType = boardRow('typed on the phone → gateway'); boardDone(sType, 'v1 road');
     const sRun = boardRow('gateway · hermes-agent');
@@ -782,6 +783,7 @@
   /** The agent road when a warm child is up: one POST, no process per message. */
   async function askWarm(q){
     state.busy = true; sendBtn.disabled = true;
+    state.lastAsk = q;
     boardReset();
     const sType = boardRow('typed on the phone → warm child'); boardDone(sType, 'no boot');
     const sRun = boardRow('the session is answering');
@@ -804,6 +806,7 @@
 
   async function ask(q){
     if(state.busy) return;
+    state.lastAsk = q;
     unlockAudio();   /* synchronous, inside the tap — the one moment Chrome grants audio for this page */
     if(state.road === 'agent' && state.warm && state.warm.ok) return askWarm(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
