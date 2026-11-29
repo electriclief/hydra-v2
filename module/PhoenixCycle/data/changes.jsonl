@@ -1,0 +1,6 @@
+{"at":"2026-11-29T12:44:58.418Z","by":"boot","verb":"reconcile","entries":0,"landed":0}
+{"at":"2026-11-29T12:45:10.057Z","by":"probe","verb":"create","id":"cycle.selftest.nag","rev":1,"engine":"accepted"}
+{"at":"2026-11-29T12:45:13.631Z","by":"echidna","verb":"create","id":"cycle.mcp.probe","rev":1,"engine":"accepted"}
+{"at":"2026-11-29T12:45:21.877Z","by":"probe","verb":"remove","id":"cycle.selftest.nag","why":"self-test cleanup","engine":"removed"}
+{"at":"2026-11-29T12:45:22.635Z","by":"probe","verb":"remove","id":"cycle.mcp.probe","why":"self-test cleanup","engine":"removed"}
+{"at":"2026-11-29T12:46:02.192Z","by":"boot","verb":"reconcile","entries":0,"landed":0}

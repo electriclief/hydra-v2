@@ -1,0 +1,9 @@
+{
+  "name": "PhoenixCycle",
+  "kind": "upkeep-controller",
+  "port": 8161,
+  "start": "\"%LOCALAPPDATA%\\hermes\\node\\node.exe\" src/main.js --port 8161 --host 0.0.0.0",
+  "wiredAtBoot": true,
+  "what": "The Phoenix Cycle — the CONTROLLER. Entries are upkeep expressed as data: this door validates them, holds them as idempotent desired state (data/entries.json, rev-stamped, atomic writes), and reconciles them onto the engine at :8146, which it never exposes. Reads receipts back, and turns every failure into ONE event, phoenix.entry.failed {id, owner, outcome, detail, fix}, for Echidna to pick up. The executor underneath is an engine, not a design.",
+  "note": "Holds no policy: behaviour changes by writing an entry, never by patching this module. Its charter keeps the engine from ever starting AI work; a session cycle is expressed as entries, not as code in either door."
+}
