@@ -64,6 +64,15 @@
       <code>ggml-tiny.en.bin</code> on the CPU — this box is a Xeon E5-2650 v2, so a five-second clip costs ~5 s.
       Phone mode uses the browser's recogniser: instant, but the audio is transcribed by the phone. The choice is
       per-device in <code>localStorage</code>, and the notice line always says which one transcribed.</p>
+    <p><b>The fleet page is State's, not a second opinion.</b> The Nodes page is built from the Menu door's own
+      <code>/api/tree</code> — the same parse of State the Hydra app's tree draws — so a node that was just rebooted
+      flips on the next poll instead of waiting for Mirror's aggregate to catch up. Each row keeps the portal's own
+      dress: a fold per node, its services behind it, and a <code>beat …s ago</code> that ticks once a second from the
+      node's absolute heartbeat time. Mirror stays as the labelled fallback when the Menu door is silent.</p>
+    <p><b>Tiers are made for a listener.</b> Tier 2 (spoken) and tier 3 (the bite) are model calls; the door only makes
+      them while a portal page has asked within the last 25 s. A desk conversation with no page open costs no tier
+      calls, and the first page to connect gets the newest desk answer condensed once. <code>/health</code> says
+      <code>clients: connected|none</code>, so the gate can be read rather than assumed.</p>
     <p><b>Tell Mom is the fallback, not the road.</b> If the gateway is down, refuses the key, or the session is gone,
       the door POSTs the same text to Tell Mom (<code>:8139/api/tell</code>, <code>wants:"answer"</code>) so it still
       lands on the Echidna pane and Discord, and the page says so. A failed answer is never dressed as silence.</p>
@@ -78,6 +87,7 @@
       <thead><tr><th>needs</th><th>why</th><th>required</th></tr></thead>
       <tbody>
         <tr><td><code>http://127.0.0.1:8642</code> — Hermes gateway</td><td><code>GET /api/sessions</code>, <code>GET /api/sessions/{id}/messages</code>, <code>POST /api/sessions/{id}/chat[/stream]</code></td><td>yes</td></tr>
+        <tr><td><code>http://127.0.0.1:8133</code> — the Menu door's tree</td><td><code>GET /api/tree</code> for the Nodes page: the same parse of State the Hydra app draws</td><td>no — Mirror is the labelled fallback</td></tr>
         <tr><td><code>API_SERVER_KEY</code> in <code>%LOCALAPPDATA%\hermes\.env</code></td><td>session continuation and turn execution are key-gated</td><td>yes</td></tr>
         <tr><td><code>C:/AI/speech/stage/whisper/Release/whisper-cli.exe</code></td><td>local speech to text</td><td>for the mic</td></tr>
         <tr><td><code>C:/AI/speech/models/ggml-tiny.en.bin</code></td><td>the acoustic model</td><td>for the mic</td></tr>
@@ -91,8 +101,8 @@
       <tbody>
         <tr><td><code>GET /</code></td><td>the page (output pages, mic, text, streamed rendered answers)</td></tr>
         <tr><td><code>GET /concept</code></td><td>the operator's original sketch, verbatim — the starting point the page was drawn from</td></tr>
-        <tr><td><code>GET /api/pages</code></td><td><code>{everyMs, count, pages:[{kind,title,lines[]}|{kind,title,tree:[{ref,name,verdict,status[],services[]}]}]}</code> — the output half, composed per request from Mirror and TrainOfThought; the fleet page is a node tree, the rest are lines</td></tr>
-        <tr><td><code>GET /health</code></td><td><code>{ok, door, port, instance:{sessionId,source,from}, gateway:{ok,detail}, stt:{ok,model}, key}</code></td></tr>
+        <tr><td><code>GET /api/pages</code></td><td><code>{everyMs, count, pages:[{kind,title,lines[]}|{kind,title,source,tree:[{ref,name,verdict,status[],beatAt,checkedAt,doing,services[]}]}]}</code> — the output half, composed per request: the fleet page from the Menu's <code>/api/tree</code> (one parse of State, Mirror as the labelled fallback), the rest from TrainOfThought and the display</td></tr>
+        <tr><td><code>GET /health</code></td><td><code>{ok, door, port, instance:{sessionId,source,from}, gateway:{ok,detail}, stt:{ok,model}, clients:"connected"|"none", key}</code></td></tr>
         <tr><td><code>GET /api/instance</code></td><td><code>{sessionId, short, source, title, messageCount, from, follow}</code></td></tr>
         <tr><td><code>POST /api/instance/attach</code></td><td><code>{sessionId}</code> pins; <code>{follow:"newest-cli"}</code> follows</td></tr>
         <tr><td><code>GET /api/sessions</code></td><td>the pickable list, newest first</td></tr>
@@ -120,7 +130,7 @@
   "module": "Portal",
   "port": 8888,
   "kind": "door",
-  "needs": ["hermes-gateway:8642", "api_server_key", "whisper-cli", "ggml-tiny.en", "ffmpeg", "tellmom:8139", "state:8127", "resolver:8136"],
+  "needs": ["hermes-gateway:8642", "api_server_key", "whisper-cli", "ggml-tiny.en", "ffmpeg", "tellmom:8139", "state:8127", "resolver:8136", "menu:8133"],
   "gives": ["page:/", "health", "api/instance", "api/instance/attach", "api/sessions", "api/conversation", "api/say", "api/say/stream", "api/say/gateway", "api/condense", "api/stt", "api/tts", "api/tell", "state:node.<ref>.portal"]
 }
     </script>

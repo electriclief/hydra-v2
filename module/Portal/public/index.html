@@ -120,6 +120,11 @@
     border-left:2px solid var(--line);color:#c6d0db;font-size:11.5px}
   .tree .service .p{color:var(--dim);font:10px var(--mono);text-align:right;flex:0 0 auto}
   .tree .service.off{opacity:.5}
+  .tree .tick{color:var(--dim);font:10px var(--mono);white-space:nowrap}
+  .tree summary .tick{margin-left:auto}
+  .tree .doing{margin:2px 0 3px 18px;color:var(--muted);font-size:11px}
+  .tree .checked{margin:2px 0 3px 18px;color:var(--dim);font-size:11px}
+  .tree .src{margin-top:8px;color:var(--dim);font:10px var(--mono);text-align:right}
 
   /* ---- conversation half ---- */
   #hermes{flex:0 0 38%;min-height:150px;display:flex;flex-direction:column;background:var(--panel);
@@ -285,6 +290,9 @@
   const state = { lastAsk: '', instance:null, busy:false, pages:[], page:0,
     mode: trusted ? 'local' : (localStorage.getItem('portal.mic') || 'local'),
                   persona: (localStorage.getItem('portal.persona') || (localStorage.getItem('portal.route') === 'v1' ? 'agent' : 'echidna')) };
+  /* Which node rows are open, by ref. The tree is rebuilt on every poll (6 s) and a <details> cannot survive that,
+     so the map — not the element — remembers. Ticking ages are absolute times (`data-at`) painted once a second. */
+  const treeOpen = {};
 
   /* One AudioContext, created and resumed inside the operator's tap. Android Chrome will not start an <audio>
      that was created after an async gap, but a resumed context plays whenever we ask it to. */
@@ -374,8 +382,23 @@
       $('pageN').textContent = '–';
     }
   }
+  function secsAt(iso){ const t = Date.parse(String(iso || '')); return isFinite(t) ? Math.max(0, (Date.now() - t) / 1000) : null; }
+  function agoText(s){ if(s == null || !isFinite(s)) return ''; if(s < 2) return 'just now'; if(s < 90) return Math.round(s) + 's ago'; if(s < 5400) return Math.round(s/60) + 'm ago'; return Math.round(s/3600) + 'h ago'; }
+  /* The ticking numbers: every [data-at] in the page body is repainted from its own timestamp once a second, so ages
+     move between polls instead of jumping every six seconds. */
+  function tickAges(){
+    for (const el of document.querySelectorAll('#pageBody [data-at]')) {
+      const s = secsAt(el.getAttribute('data-at'));
+      if (s == null) continue;
+      el.textContent = (el.dataset.prefix || '') + agoText(s);
+    }
+  }
+  setInterval(tickAges, 1000);
+
   function drawPage(){
     const p = state.pages[state.page]; if(!p) return;
+    const sameKind = state.drawnKind === p.kind;
+    const scroll = $('pageBody').scrollTop;
     $('pageTitle').textContent = p.title;
     $('pageN').textContent = state.page + '/' + Math.max(0, state.pages.length - 1) + (p.at ? ' · ' + String(p.at).slice(11,16) : '');
     if (p.kind === 'display'){
@@ -389,16 +412,25 @@
         b.onclick = () => { state.page = Number(b.dataset.p); drawPage(); };
       }
     } else if (p.tree){
-      $('pageBody').innerHTML = '<div class="tree">' + p.tree.map((n, i) =>
-        '<details' + '' + '><summary>'
+      /* Live ages, painted from absolute times: a number that only moves when a poll lands reads as a frozen page. */
+      $('pageBody').innerHTML = '<div class="tree">' + p.tree.map((n) =>
+        '<details class="tnode" data-ref="' + esc(n.ref) + '"' + (treeOpen[n.ref] ? ' open' : '') + '><summary>'
           + '<span class="caret">›</span>'
           + '<span class="node-name">' + esc(n.ref) + '</span>'
           + n.status.map((s, k) => '<span class="status ' + (k === 0 ? esc(n.verdict) : '') + '">' + esc(s) + '</span>').join('')
+          + (n.beatAt ? '<span class="tick" data-at="' + esc(n.beatAt) + '" data-prefix="beat ">beat ' + agoText(secsAt(n.beatAt)) + '</span>' : '')
           + '</summary>'
+          + (n.checkedAt
+              ? '<div class="checked">last checked <span class="tick" data-at="' + esc(n.checkedAt) + '">' + agoText(secsAt(n.checkedAt)) + '</span>'
+                + (n.misses ? ' · ' + n.misses + ' misses' : '') + '</div>'
+              : '')
+          + (n.doing ? '<div class="doing">' + esc(n.doing) + '</div>' : '')
           + (n.services.length
-              ? n.services.map(sv => '<div class="service' + (sv.ready ? '' : ' off') + '"><span>' + esc(sv.name) + '</span><span class="p">' + esc(sv.provider) + '</span></div>').join('')
+              ? n.services.map(sv => '<div class="service' + (sv.ready ? '' : ' off') + '"' + (sv.what ? ' title="' + esc(sv.what) + '"' : '') + '><span>' + esc(sv.name) + '</span><span class="p">' + esc(sv.provider) + '</span></div>').join('')
               : '<div class="service"><span>no services declared</span></div>')
-          + '</details>').join('') + '</div>';
+          + '</details>').join('')
+        + (p.source ? '<div class="src">source · ' + esc(p.source) + '</div>' : '')
+        + '</div>';
     } else {
       $('pageBody').innerHTML = (p.lines && p.lines.length)
         ? p.lines.map(l => '<div class="line"><span class="k">·</span><span class="v">' + esc(l) + '</span></div>').join('')
@@ -406,8 +438,18 @@
     }
     $('back').disabled = state.page === 0;
     $('next').disabled = state.page >= state.pages.length - 1;
-    $('pageBody').scrollTop = 0;
+    /* The page repaints while it is being read (the fleet ticks), so keep the reader's place; reset only when the page
+       itself changed. */
+    $('pageBody').scrollTop = sameKind ? scroll : 0;
+    state.drawnKind = p.kind;
+    tickAges();
   }
+  /* toggle does not bubble; it is caught on the way down. The ref is the key: elements are rebuilt, refs are stable. */
+  $('pageBody').addEventListener('toggle', (ev) => {
+    const d = ev.target;
+    if (!d || !d.classList || !d.classList.contains('tnode') || !d.dataset) return;
+    if (d.open) treeOpen[d.dataset.ref] = true; else delete treeOpen[d.dataset.ref];
+  }, true);
   $('back').onclick = () => { if(state.page>0){ state.page--; drawPage(); } };
   $('next').onclick = () => { if(state.page<state.pages.length-1){ state.page++; drawPage(); } };
   /* Refresh is a hard reload: a new document, a new boot, every fetch run again — no stale page state. */
@@ -510,12 +552,15 @@
       const d = await (await fetch('api/pages', {cache:'no-store'})).json();
       const p0 = d && d.pages && d.pages[0];
       if(!p0 || p0.kind !== 'display') return;
+      state.pages = d.pages; state.count = d.count || d.pages.length;
+      if(state.page >= state.pages.length) state.page = 0;
+      /* Every tab redraws, not just page 0: the Nodes tab sat on last night's snapshot because only the display tab
+         was ever repainted from the poll — and it is a live fleet view now, read from State, so it repaints on every
+         tick while it is showing, even when the answer itself has not moved. */
+      if(state.page !== 0) drawPage();
       if(seenDisplayAt === null){ seenDisplayAt = p0.at; spokenAt = p0.at; return; }
       if(p0.at === seenDisplayAt) return;
       seenDisplayAt = p0.at;
-      state.pages = d.pages; state.count = d.count || d.pages.length;
-      /* Every tab redraws, not just page 0: the Nodes tab sat on last night's snapshot because only the display
-         tab was ever repainted from the poll. */
       drawPage();
       /* A standing page (counts, "choose one") is furniture, not speech: she should not read the furniture. */
       if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }

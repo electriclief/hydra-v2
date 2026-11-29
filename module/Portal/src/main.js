@@ -50,6 +50,10 @@ const TELLMOM = String(process.env.PORTAL_TELLMOM || 'http://127.0.0.1:8139').re
 const RESOLVER = String(process.env.PORTAL_RESOLVER || 'http://127.0.0.1:8136').replace(/\/$/, '');
 const STATE = String(process.env.PORTAL_STATE || 'http://127.0.0.1:8127').replace(/\/$/, '');
 const MIRROR = String(process.env.PORTAL_MIRROR || 'http://127.0.0.1:8137').replace(/\/$/, '');
+/* The Menu door's /api/tree is the ONE parse of State that the operator already trusts in the Hydra app: live beats,
+   a verdict per node, and each node's services. The portal reads it instead of Mirror's aggregate so both surfaces
+   agree about a node the moment it is rebooted, not on Mirror's slower cadence. */
+const MENU = String(process.env.PORTAL_MENU || 'http://127.0.0.1:8133').replace(/\/$/, '');
 const TOT = String(process.env.PORTAL_TOT || 'http://127.0.0.1:8135').replace(/\/$/, '');
 const TTS_PORT = Number(process.env.PORTAL_TTS_PORT || 8144);
 /** Which cast voice the phone speaks with. `narrator` is the chronicler — a low male register (am_onyx, 122 Hz).
@@ -654,11 +658,44 @@ function standingDisplay(counts, rows) {
            bite: `${active} active · ${waiting} waiting`, icon: '🐍' };
 }
 
+/* One node, in the portal's own dress: verdict first, then what it is doing, then its services behind the fold. The
+ * ages are absolute times (beatAt / checkedAt) so the page can tick them once a second without asking the door again —
+ * a number that only moves when a poll lands reads as a frozen page. */
+function treeRow(n) {
+  const svc = n.services || {};
+  const list = Array.isArray(svc.list) ? svc.list : [];
+  const m = n.miner || {};
+  const up = n.up === true;
+  const verdict = up ? (n.verdict === 'stale' ? 'stalled' : 'alive') : (n.heartbeatAgeS == null ? 'absent' : 'gone');
+  const status = [verdict];
+  if (m.algo && (m.hashrate || m.rateHuman)) status.push(`${m.algo} ${m.hashrate || m.rateHuman}`);
+  else if (n.doing && n.doing.label) status.push(String(n.doing.label));
+  if (svc.installed) status.push(`${svc.ready}/${svc.installed} svc`);
+  const at = (ageS) => (ageS == null ? null : new Date(Date.now() - Number(ageS) * 1000).toISOString());
+  return {
+    ref: n.ref,
+    name: n.name || n.ref,
+    verdict,
+    status,
+    up,
+    beatAt: at(n.heartbeatAgeS),
+    checkedAt: up ? null : at(n.seenAgeS),
+    misses: n.misses == null ? null : Number(n.misses),
+    doing: n.progress && n.progress.label
+      ? String(n.progress.label) + (n.progress.detail ? ' — ' + String(n.progress.detail) : '')
+      : (n.doing && n.doing.detail ? String(n.doing.detail) : ''),
+    services: list.map((s) => ({
+      name: s.name || s.slug, provider: s.provider || '', ready: s.ready !== false, what: s.what || '',
+    })),
+  };
+}
+
 async function composePages(user = '') {
   const inst = await resolveInstance();
-  const [mir, tot] = await Promise.all([
+  const [mir, tot, menu] = await Promise.all([
     j(`${MIRROR}/api/lan.json`, {}, 5000),
     j(`${TOT}/api/thoughts`, {}, 5000),
+    j(`${MENU}/api/tree`, {}, 6000),
   ]);
   const pages = [];
   const counts = mir.ok && mir.body && mir.body.counts;
@@ -684,8 +721,23 @@ async function composePages(user = '') {
 
   // Page 1 is the fleet as a tree: one collapsible line per node, its services folded behind it. This is the operator's
   // own sketch — a node is a name and the things it is running, not a paragraph.
-  if (!nodes.length) {
-    pages.push({ kind: 'nodes', title: 'Nodes', lines: [`the fleet view is not answering at ${MIRROR} — the node list is unknown, not empty`] });
+  // The rows are read from the Menu's own /api/tree — the SAME parse of State the Hydra app's tree draws — so a node
+  // that was just rebooted flips here on the next poll, not whenever Mirror's aggregate next refreshes. Mirror stays as
+  // the fallback, and the page says which one it is reading.
+  const fleet = menu.ok && menu.body && menu.body.ok && Array.isArray(menu.body.nodes) ? menu.body : null;
+  if (fleet) {
+    const order = { up: 0, stale: 1, down: 2 };
+    const tree = fleet.nodes.slice()
+      .sort((a, b) => (order[a.verdict] ?? 3) - (order[b.verdict] ?? 3) || String(a.ref).localeCompare(String(b.ref)))
+      .map(treeRow);
+    pages.push({
+      kind: 'nodes',
+      title: `Nodes · ${fleet.counts ? `${fleet.counts.up}/${fleet.counts.nodes} up` : tree.length + ' listed'}`,
+      tree,
+      source: `state · ${MENU}/api/tree`,
+    });
+  } else if (!nodes.length) {
+    pages.push({ kind: 'nodes', title: 'Nodes', lines: [`neither the node tree (${MENU}) nor the fleet view (${MIRROR}) is answering — the node list is unknown, not empty`] });
   } else {
     const order = { self: 0, alive: 0, stalled: 1, gone: 2, absent: 3 };
     const tree = nodes.slice().sort((a, b) => (order[a.verdict] ?? 4) - (order[b.verdict] ?? 4)).map((n) => {
@@ -703,6 +755,11 @@ async function composePages(user = '') {
         name: n.name || n.ref,
         verdict: v,
         status,
+        up: v === 'alive' || v === 'self',
+        beatAt: null,
+        checkedAt: null,
+        misses: null,
+        doing: '',
         services: (n.services || []).map((s) => ({
           name: s.name || s.slug,
           provider: s.provider || '',
@@ -714,6 +771,7 @@ async function composePages(user = '') {
       kind: 'nodes',
       title: `Nodes · ${counts ? `${counts.alive}/${counts.nodes} up` : tree.length + ' listed'}`,
       tree,
+      source: `mirror · ${MIRROR} (the state tree is silent)`,
     });
   }
 
@@ -1405,12 +1463,39 @@ function lastUserMessage(sessionId, beforeRowid) {
   } catch { return ''; }
 }
 
+/* WHO IS ON THE OTHER END. Tier 2 and tier 3 are model calls made for a listener: without a portal page connected
+ * there is nobody to speak to and nobody to show a bite, and an overnight desk conversation was paying two calls per
+ * turn for an empty room. A page counts as connected while it is asking — the page fetches /api/pages on its own beat,
+ * and /, /api/pages, /api/voice and /api/condense all come from a page — with a 25 s window so a sleeping handset
+ * (timers throttled) stops the spend instead of holding it open forever. */
+const CLIENTS = new Map();
+const CLIENT_MS = 25000;
+function markClient(ip) {
+  const now = Date.now();
+  CLIENTS.set(String(ip || '?'), now);
+  if (CLIENTS.size > 32) for (const [k, t] of CLIENTS) if (now - t > CLIENT_MS * 8) CLIENTS.delete(k);
+}
+function clientsConnected(now = Date.now()) {
+  for (const t of CLIENTS.values()) if (now - t <= CLIENT_MS) return true;
+  return false;
+}
+
 let watching = false;
+let lastIdleLog = 0;
 let FOLLOWED_ID = 0;   /* the newest desk answer already carried to the phone, by row id */
 async function followDeskTurns() {
   if (watching) return;
   watching = true;
   try {
+    /* No page, no tiers. The row id is NOT advanced while nobody is connected, so the first page to arrive gets the
+       newest desk answer condensed once — the same catch-up a reconnect deserves. */
+    if (!clientsConnected()) {
+      if (Date.now() - lastIdleLog > 60000) {
+        lastIdleLog = Date.now();
+        log('display watch', 'no portal page connected — tier 2/3 held');
+      }
+      return;
+    }
     const inst = await resolveInstance();
     const row = inst.sessionId ? lastAssistant(inst.sessionId) : null;
     if (!row) { log('display watch', 'no assistant turn in the store'); return; }
@@ -1615,6 +1700,13 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = u.pathname.replace(/\/+$/, '') || '/';
 
+  /* A page-shaped request is a live receiver for the tier gate: the page itself polls /api/pages, and a turn, a voice
+     event or a condense only ever comes from an open page (a named path like /Sophion serves the same page). */
+  if (p === '/' || p === '/index.html' || p === '/api/pages' || p === '/api/voice' || p === '/api/condense'
+      || (req.method === 'GET' && /^\/[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(p) && !RESERVED.has(p.slice(1).toLowerCase()))) {
+    markClient(req.socket.remoteAddress);
+  }
+
   try {
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) return serveFile(res, path.join(PUB, 'index.html'));
     /* /Sophion, /Jim, /Bernie — the page for whoever is holding the phone. Everyone is a user; nothing is guarded. */
@@ -1647,6 +1739,7 @@ const server = http.createServer(async (req, res) => {
         voice: TTS_VOICE,
         desk: deskBusy(inst.sessionId),
         deskkeys: fs.existsSync(DESKKEYS),
+        clients: clientsConnected() ? 'connected' : 'none',
         key: apiKey() ? 'present' : 'missing',
         at: new Date().toISOString(),
       });

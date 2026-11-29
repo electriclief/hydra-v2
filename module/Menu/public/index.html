@@ -560,6 +560,20 @@
   .nodes .bar { display: inline-block; width: 72px; height: 5px; border-radius: 3px; background: #232936; vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .nodes .bar i { display: block; height: 100%; background: var(--accent); }
   .nodes .counts { padding: 0 2px 6px; font-size: 12px; color: var(--muted); }
+  /* the node line opens onto its service list: the portal's disclosure, in the tree's own dress. The whole list is
+     rebuilt on every poll, so the page remembers which rows were open by ref (see OPEN in the tree script). */
+  .nodes details.fold > summary { list-style: none; cursor: pointer; position: relative; padding-left: 11px; }
+  .nodes details.fold > summary::-webkit-details-marker { display: none; }
+  .nodes details.fold > summary::before { content: '▸'; position: absolute; left: 0; top: 1px; color: var(--muted); font-size: 10px; line-height: 18px; }
+  .nodes details.fold[open] > summary::before { content: '▾'; }
+  .nodes details.fold > summary:hover .ref { color: #fff; }
+  .nodes .svc-list { margin: 5px 0 1px 11px; padding-left: 9px; border-left: 1px solid var(--border); }
+  .nodes .svc-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 12px; color: var(--text); }
+  .nodes .svc-row + .svc-row { border-top: 1px solid #232936; }
+  .nodes .svc-row.off { opacity: .5; }
+  .nodes .svc-name { min-width: 0; overflow-wrap: anywhere; }
+  .nodes .svc-provider { flex: 0 0 auto; color: var(--muted); font: 11px/1.5 ui-monospace, Consolas, monospace; }
+  .nodes .svc-none { padding: 3px 0 1px 11px; font-size: 12px; color: var(--muted); }
   .notice b { color: var(--text); }
 
   @media (max-width: 820px) {
@@ -1743,6 +1757,21 @@
     return Math.round(s / 3600) + 'h ago';
   }
 
+  /* Which nodes the operator has opened. The whole list is rebuilt every 4 s; without this a dropdown would close
+     itself four seconds after it opened, which is the one behaviour that makes a live list feel broken. */
+  var OPEN = {};
+
+  function svcRows(n) {
+    var list = (n.services && n.services.list) || [];
+    if (!list.length) return '';
+    return '<div class="svc-list">' + list.map(function (s) {
+      return '<div class="svc-row' + (s.ready ? '' : ' off') + '"' + (s.what ? ' title="' + esc(s.what) + '"' : '') + '>'
+        + '<span class="svc-name">' + esc(s.name) + '</span>'
+        + '<span class="svc-provider">' + esc(s.provider || '') + '</span>'
+        + '</div>';
+    }).join('') + '</div>';
+  }
+
   function row(n) {
     var label = n.name || n.ref;
     var state = (!n.registry && n.up) ? 'MINER' : (n.up ? (n.verdict === 'stale' ? 'STALE' : 'UP') : 'DOWN');
@@ -1767,16 +1796,16 @@
         (n.progress.detail ? ' — ' + esc(n.progress.detail) : '') +
         (n.progress.ageS == null ? '' : ' · updated ' + ago(n.progress.ageS)) + '</div>';
     }
-    if (n.services && n.services.list && n.services.list.length) {
-      var shown = n.services.list.slice(0, 6);
-      var extra = n.services.list.length - shown.length;
-      html += '<div class="sub" title="' + esc(n.services.list.map(function (s) { return s.name; }).join(', ')) + '">services: ' +
-        shown.map(function (s) {
-          return '<b' + (s.ready ? ' style="color:#8fd18f"' : '') + '>' + esc(s.name) + (s.ready ? '*' : '') + '</b>';
-        }).join(' · ') + (extra > 0 ? ' · +' + extra + ' more' : '') + '</div>';
+    // the count stays on the line; the names live behind the fold — one click, the full list with its providers
+    if (n.services && n.services.installed) {
+      html += '<div class="sub">services: ' + n.services.ready + '/' + n.services.installed + ' ready' +
+        (n.services.list && n.services.list.length ? ' · open for the list' : '') + '</div>';
     }
     if (!n.up && n.seenAgeS != null) html += '<div class="sub">last checked ' + ago(n.seenAgeS) + (n.misses ? ' · ' + n.misses + ' misses' : '') + '</div>';
-    return '<li>' + html + '</li>';
+    var list = (n.services && n.services.list) || [];
+    if (!list.length) return '<li>' + html + '</li>';
+    return '<li><details class="fold" data-ref="' + esc(n.ref) + '"' + (OPEN[n.ref] ? ' open' : '') + '>'
+      + '<summary>' + html + '</summary>' + svcRows(n) + '</details></li>';
   }
 
   function render(tree) {
@@ -1790,6 +1819,14 @@
       tree.counts.running + ' processes · ' + tree.counts.servicesReady + '/' + tree.counts.services + ' services ready';
     list.innerHTML = tree.nodes.map(row).join('');
   }
+
+  /* toggle does not bubble, so it is caught on the way down. The ref is the key: the element is rebuilt every poll
+     and a rebuilt element cannot remember anything, but the ref survives. */
+  list.addEventListener('toggle', function (ev) {
+    var d = ev.target;
+    if (!d || !d.classList || !d.classList.contains('fold') || !d.dataset) return;
+    if (d.open) OPEN[d.dataset.ref] = true; else delete OPEN[d.dataset.ref];
+  }, true);
 
   function poll() {
     if (busy) return;
