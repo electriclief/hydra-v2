@@ -480,13 +480,14 @@
       if(h && h.build){
         if(pageBuild === null) pageBuild = h.build;
         else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page — but never mid-turn, where a reload looks exactly like a crash */
-          if(!state.busy){ location.reload(); return; } pageBuild = h.build; }
+          if(!state.busy){ location.reload(); return; } /* busy: leave pageBuild stale, so the next idle poll reloads */ }
         const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
         const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice;
       }
     }catch(e){}
   }
-  setInterval(stampBuild, 45000);
+  setInterval(stampBuild, 20000);
+  document.addEventListener('visibilitychange', () => { if(!document.hidden) stampBuild(); });
   stampBuild();
 
   /* Page 0 belongs to the last thing said, even when it was said at the desk. Poll it, and speak a display that is
@@ -596,6 +597,10 @@
   }
   function boardDraw(){
     const el = $('board'); if(!el) return;
+    if(board.rows.length && board.rows.every(r => r.t1 != null)){
+      const last = Math.max(...board.rows.map(r => r.t1));
+      if(performance.now() - last > 8000){ board.rows = []; }   /* no path should be able to strand the block */
+    }
     if(!board.rows.length){ el.innerHTML = ''; el.classList.remove('live'); return; }
     el.classList.add('live');
     const total = ((Date.now() - board.run) / 1000).toFixed(1);
@@ -827,7 +832,7 @@
       bubble.t.innerHTML=''; bubble.t.appendChild(n); setLed('bad');
     }finally{
       if(toolEl && toolEl.parentNode && !draft) toolEl.remove();
-      state.busy=false; sendBtn.disabled=false; syncOff(); boardFinish(); scroll(); refreshInstance(); loadPages();
+      state.busy=false; sendBtn.disabled=false; syncOff(); boardFinish(); stampBuild(); scroll(); refreshInstance(); loadPages();
     }
   }
 
