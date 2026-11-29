@@ -139,6 +139,10 @@ function createServer(options) {
     }
   };
   void publish();
+  /* State boots blank, so a publisher that only writes on CHANGE disappears with a State restart and the board
+     reads as an empty conversation. The board republishes what it already holds every 60 s — the same heartbeat
+     ProcessWrapper keeps for pm.*, for the same reason. It is unref'd so it never holds the door open. */
+  setInterval(() => { void publish(); }, 60e3).unref?.();
   return http.createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
