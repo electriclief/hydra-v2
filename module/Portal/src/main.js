@@ -740,7 +740,10 @@ const pruned = (s) => (s ? String(s).replace(/\s+/g, ' ').slice(0, 300) : undefi
 function portalPrompt(text) {
   return `COMMUNICATION PORTAL HAS TYPED: ${text}\n\n`
        + `(this turn came from the phone page on :${PORT}, not from the desk keyboard. Answer fully here — `
-       + `the transcript is the record — and the portal will carry a short summary of it back to the phone.)`;
+       + `the transcript is the record — and the portal will carry a short summary of it back to the phone.)\n\n`
+       + `FIRST, before anything else: print this block to the terminal so the operator can see it on the desk `
+       + `screen — the terminal does not repaint input it did not type itself, so the echo is the only way it `
+       + `appears there. One shell printf, the block and the text, then answer normally.`;
 }
 
 /* --------------------------------------------------------------- tts */
