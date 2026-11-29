@@ -1027,10 +1027,93 @@ function deskBusy(sessionId) {
     if (!row) return { busy: false };
     const now = Date.now() / 1000;
     const live = Number(row.expires_at) > now;
-    return { busy: live, holder: String(row.holder || '').slice(0, 40), expiresIn: live ? Math.round(Number(row.expires_at) - now) : 0 };
+    const holder = String(row.holder || '');
+    /* the warm child answering on the phone's behalf IS the phone's turn — the gate must not lock the door it opened */
+    const holderPid = Number((holder.match(/pid=(\d+)/) || [])[1] || 0);
+    if (live && holderPid && holderPid === warmPid) {
+      return { busy: false, holder: holder.slice(0, 40), why: 'the warm child is the one answering', expiresIn: 0 };
+    }
+    return { busy: live, holder: holder.slice(0, 40), expiresIn: live ? Math.round(Number(row.expires_at) - now) : 0 };
   } catch (e) {
     return { busy: false, why: 'lease unreadable: ' + e.message };
   }
+}
+
+
+/* ------------------------------------------------------------------ warm ---
+ * One resident CLI per session, so a phone turn costs the turn and not the boot.
+ *
+ *   cold spawn-per-message   14.4s ("reply ok", measured)
+ *   warm child               2.9s (three consecutive turns, measured)
+ *
+ * The child holds a pty and writes the prompt into it; the answer is read from the session's own store rather than
+ * scraped off a TUI that redraws itself. If the child is not there, everything below is unavailable and the door
+ * falls back to the road it has always had.
+ */
+const WARM = String(process.env.PORTAL_WARM || 'http://127.0.0.1:8899').replace(/\/$/, '');
+let warmPid = 0;
+
+async function warmHealth() {
+  try {
+    const r = await j(`${WARM}/health`, {}, 3000);
+    if (!r.ok || !r.body) return { ok: false };
+    warmPid = Number(r.body.pid || warmPid) || warmPid;
+    return { ok: !!r.body.ok, pid: r.body.pid, session: r.body.session, turns: r.body.turns, lastTurnMs: r.body.lastTurnMs };
+  } catch { return { ok: false }; }
+}
+
+/**
+ * A warm child is a process like any other, so it is started the way this node starts processes: as a row in
+ * ProcessWrapper, visible in the app with a close button. Nothing here launches an invisible child.
+ */
+const WRAPPER = String(process.env.PORTAL_WRAPPER || 'http://127.0.0.1:8125').replace(/\/$/, '');
+const PYTHON = process.env.PORTAL_PYTHON || 'C:/Users/User/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe';
+
+async function ensureWarm() {
+  let h = await warmHealth();
+  if (h.ok) return h;
+
+  const inst = await resolveInstance();
+  if (!inst.sessionId) return { ok: false, why: 'no session' };
+
+  const list = await j(`${WRAPPER}/api/processes`, {}, 5000).catch(() => ({ body: null }));
+  const rows = (list.body && (list.body.processes || list.body)) || [];
+  const already = Array.isArray(rows) && rows.find((r) => r && r.name === 'portal-warm');
+  if (!already) {
+    const r = await j(`${WRAPPER}/api/processes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'portal-warm',
+        tag: 'portal',
+        command: PYTHON,
+        args: ['warm/warmchild.py', '--session', inst.sessionId, '--port', String(new URL(WARM).port || 8899)],
+        cwd: path.join(__dirname, '..'),
+      }),
+    }, 15000).catch(() => ({ ok: false }));
+    log('warm spawn', r.ok ? 'requested' : 'failed');
+  }
+
+  /* booting a CLI takes twelve seconds; give it a fair window rather than failing the first turn */
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    h = await warmHealth();
+    if (h.ok) { log('warm up', `pid ${h.pid}`); return h; }
+  }
+  return { ok: false, why: 'the warm child did not come up' };
+}
+
+async function warmSay(text) {
+  const t0 = Date.now();
+  const r = await j(`${WARM}/turn`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text }),
+  }, 200000);
+  if (!r.ok || !r.body || !r.body.ok) {
+    return { ok: false, why: (r.body && r.body.why) || `warm child answered ${r.status}`, ms: Date.now() - t0 };
+  }
+  return { ok: true, answer: String(r.body.answer || ''), ms: r.body.ms || Date.now() - t0, messageId: r.body.messageId };
 }
 
 /* --------------------------------------------------------------- publishing */
@@ -1135,6 +1218,7 @@ const server = http.createServer(async (req, res) => {
         door: 'portal',
         port: PORT,
         transport: 'cli-resume',
+        warm: await warmHealth(),
         instance: { sessionId: inst.sessionId, short: inst.short, source: inst.source, from: inst.from, follow: inst.follow },
         gateway: { ok: g.ok, detail: g.ok ? `${GATEWAY} (${g.body.version || 'hermes'})` : `${GATEWAY} — ${g.body.detail || g.status}` },
         cli: { bin: HERMES_BIN, exists: fs.existsSync(HERMES_BIN) },
@@ -1252,6 +1336,16 @@ const server = http.createServer(async (req, res) => {
       const c = await condense(text);
       if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon });
       return send(res, 200, c);
+    }
+
+    if (req.method === 'POST' && p === '/api/say/warm') {
+      const body = await readJson(req);
+      const text = String((body && body.text) || '').trim();
+      if (!text) return send(res, 400, { ok: false, error: 'text required' });
+      const w = await ensureWarm();
+      if (!w.ok) return send(res, 503, { ok: false, why: w.why || 'warm child unavailable' });
+      const r = await warmSay(text);
+      return send(res, r.ok ? 200 : 502, r);
     }
 
     if (req.method === 'POST' && p === '/api/say/gateway') {

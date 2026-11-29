@@ -477,6 +477,7 @@
   async function stampBuild(){
     try{
       const h = await (await fetch('health', {cache:'no-store'})).json();
+      if(h && h.warm) state.warm = h.warm;
       if(h && h.build){
         if(pageBuild === null) pageBuild = h.build;
         else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page — but never mid-turn, where a reload looks exactly like a crash */
@@ -510,7 +511,11 @@
         spokenAt = p0.at;
         unlockAudio();
         const line = (p0.lines && p0.lines[0]) || p0.bite;
-        if(line) speakAnswer(line, true).catch(() => {});
+        const key = String(line || '').slice(0, 80);
+        if(line && !(key === saidWhat && Date.now() - saidAt < 20000)){
+          saidWhat = key; saidAt = Date.now();
+          speakAnswer(line, true).catch(() => {});
+        }
       }
     }catch(e){}
   }
@@ -669,20 +674,28 @@
     return spoken;
   }
 
+  let speakingSrc = null, saidWhat = '', saidAt = 0;
+  function stopSpeaking(){
+    if(speakingSrc){ try{ speakingSrc.stop(); }catch(e){} speakingSrc = null; }
+    for(const a of document.querySelectorAll('audio.portal')){ try{ a.pause(); }catch(e){} a.remove(); }
+  }
   async function playAudio(bytes, type, who){
+    stopSpeaking();   /* one voice at a time: the turn and the display poll were both speaking */
     if(actx && actx.state === 'running'){
       try{
         const decoded = await actx.decodeAudioData(bytes.slice(0));
         const src = actx.createBufferSource();
         src.buffer = decoded; src.connect(actx.destination);
-        await new Promise(resolve => { src.onended = resolve; src.start(0); });
+        speakingSrc = src;
+        await new Promise(resolve => { src.onended = () => { if(speakingSrc === src) speakingSrc = null; resolve(); }; src.start(0); });
         return true;
       }catch(e){ addNote('<div class="err">could not decode the audio: ' + esc(e.message) + '</div>'); }
     }
     if(actx && actx.state === 'suspended') await actx.resume().catch(() => {});
     const url = URL.createObjectURL(new Blob([bytes], {type: type}));
     const a = new Audio(url);
-    a.onended = () => URL.revokeObjectURL(url);
+    a.className = 'portal';
+    a.onended = () => { URL.revokeObjectURL(url); a.remove(); };
     try{
       await a.play();
     }catch(err){
@@ -766,9 +779,33 @@
   }
   const failedLed = () => $('led').classList.contains('bad');
 
+  /** The agent road when a warm child is up: one POST, no process per message. */
+  async function askWarm(q){
+    state.busy = true; sendBtn.disabled = true;
+    boardReset();
+    const sType = boardRow('typed on the phone → warm child'); boardDone(sType, 'no boot');
+    const sRun = boardRow('the session is answering');
+    addNote('<div class="turn me">' + esc(q) + '</div>');
+    scroll();
+    try{
+      const r = await (await fetch('api/say/warm', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({text:q})})).json();
+      if(!r || !r.ok) throw new Error((r && (r.why || r.error)) || 'warm child failed');
+      boardDone(sRun, ((r.ms||0)/1000).toFixed(1) + 's warm');
+      const bubble = addBubble(r.answer);
+      state.busy = false; sendBtn.disabled = false;
+      boardFinish(); stampBuild(); scroll(); loadPages();
+      tiers(r.answer, bubble);
+    }catch(e){
+      boardDone(sRun, 'failed: ' + e.message);
+      addNote('<div class="err">' + esc(e.message) + '</div>');
+      state.busy = false; sendBtn.disabled = false; boardFinish();
+    }
+  }
+
   async function ask(q){
     if(state.busy) return;
     unlockAudio();   /* synchronous, inside the tap — the one moment Chrome grants audio for this page */
+    if(state.road === 'agent' && state.warm && state.warm.ok) return askWarm(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     boardReset();
     if(state.persona === 'echidna') workingBite('listening…');
