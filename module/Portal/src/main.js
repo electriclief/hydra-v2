@@ -52,6 +52,10 @@ const STATE = String(process.env.PORTAL_STATE || 'http://127.0.0.1:8127').replac
 const MIRROR = String(process.env.PORTAL_MIRROR || 'http://127.0.0.1:8137').replace(/\/$/, '');
 const TOT = String(process.env.PORTAL_TOT || 'http://127.0.0.1:8135').replace(/\/$/, '');
 const TTS_PORT = Number(process.env.PORTAL_TTS_PORT || 8144);
+/** Which cast voice the phone speaks with. `narrator` is the chronicler — a low male register (am_onyx, 122 Hz).
+ *  The portal speaks as `kate` (kokoro af_bella, ~250 Hz), the female voice the operator asked for. Override with
+ *  PORTAL_VOICE=<cast name>, or PORTAL_VOICE=af_sky / am_onyx for a raw kokoro id. */
+const TTS_VOICE = process.env.PORTAL_VOICE || 'kate';
 const HERMES_BIN = process.env.PORTAL_HERMES || path.join(HERMES_HOME, 'hermes-agent/.hermes/bin/hermes.exe');
 const WHISPER_BIN = process.env.PORTAL_WHISPER || 'C:/AI/speech/stage/whisper/Release/whisper-cli.exe';
 const WHISPER_MODEL = process.env.PORTAL_WHISPER_MODEL || 'C:/AI/speech/models/ggml-tiny.en.bin';
@@ -917,7 +921,7 @@ async function pickTts() {
   return { door: null, tried };
 }
 
-async function speak(text) {
+async function speak(text, voice) {
   const pick = await pickTts();
   if (!pick.door) {
     return { ok: false, reason: 'no_tts_door', tried: pick.tried,
@@ -930,7 +934,9 @@ async function speak(text) {
     const r = await fetch(`${pick.door}/say`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: String(text).slice(0, 1200), voice: 'narrator' }),
+      body: JSON.stringify(/^(af|am|bf|bm)_/.test(voice || '')
+        ? { text: String(text).slice(0, 1200), voice }
+        : { text: String(text).slice(0, 1200), character: voice || TTS_VOICE }),
       signal: ac.signal,
     });
     if (!r.ok) {
@@ -939,7 +945,7 @@ async function speak(text) {
     }
     const buf = Buffer.from(await r.arrayBuffer());
     return { ok: true, node: pick.ref, door: pick.door, bytes: buf.length, ms: Date.now() - t0, audio: buf,
-             contentType: r.headers.get('content-type') || 'audio/wav' };
+             voice: voice || TTS_VOICE, contentType: r.headers.get('content-type') || 'audio/wav' };
   } catch (e) {
     return { ok: false, reason: 'tts_error', node: pick.ref, detail: e.message };
   } finally {
@@ -1074,7 +1080,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req);
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
-      const out = await speak(text);
+      const out = await speak(text, String(body.voice || TTS_VOICE));
       if (!out.ok) {
         return send(res, out.reason === 'no_tts_door' ? 503 : 502,
           { ok: false, reason: out.reason, detail: out.detail, tried: out.tried });
@@ -1084,8 +1090,9 @@ const server = http.createServer(async (req, res) => {
         'content-length': out.audio.length,
         'cache-control': 'no-store',
         'x-portal-tts': out.node,
+        'x-portal-voice': out.voice || TTS_VOICE,
       });
-      log('tts', out.node, out.bytes, 'bytes', out.ms + 'ms');
+      log('tts', out.node, out.voice, out.bytes, 'bytes', out.ms + 'ms');
       return res.end(out.audio);
     }
 
