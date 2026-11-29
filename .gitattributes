@@ -1,0 +1,5 @@
+# shell and python that a phone downloads and executes must keep their LF endings:
+# a CRLF .sh piped to sh dies with "illegal option -" on the first `set -e`.
+*.sh text eol=lf
+*.py text eol=lf
+module/Portal/phone/* text eol=lf

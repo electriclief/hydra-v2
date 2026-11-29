@@ -1657,7 +1657,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && (p === '/termux.sh' || p === '/phone/termux.sh')) {
-      const src = fs.readFileSync(path.join(ROOT, 'phone', 'termux.sh'));
+      const src = Buffer.from(fs.readFileSync(path.join(ROOT, 'phone', 'termux.sh'), 'utf8').replace(/\r\n/g, '\n'), 'utf8');
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': src.length, 'cache-control': 'no-store' });
       return res.end(src);
     }
@@ -1671,7 +1671,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && (p === '/proxy.py' || p === '/phone/proxy.py')) {
-      const src = fs.readFileSync(path.join(ROOT, 'phone', 'proxy.py'));
+      const src = Buffer.from(fs.readFileSync(path.join(ROOT, 'phone', 'proxy.py'), 'utf8').replace(/\r\n/g, '\n'), 'utf8');
       res.writeHead(200, { 'content-type': 'text/x-python; charset=utf-8', 'content-length': src.length, 'cache-control': 'no-store' });
       return res.end(src);
     }
