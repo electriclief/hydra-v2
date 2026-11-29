@@ -51,6 +51,8 @@ const RESOLVER = String(process.env.PORTAL_RESOLVER || 'http://127.0.0.1:8136').
 const STATE = String(process.env.PORTAL_STATE || 'http://127.0.0.1:8127').replace(/\/$/, '');
 const MIRROR = String(process.env.PORTAL_MIRROR || 'http://127.0.0.1:8137').replace(/\/$/, '');
 const TOT = String(process.env.PORTAL_TOT || 'http://127.0.0.1:8135').replace(/\/$/, '');
+const ECHIDNA = String(process.env.PORTAL_ECHIDNA || 'http://127.0.0.1:8138').replace(/\/$/, '');
+const TTS_PORT = Number(process.env.PORTAL_TTS_PORT || 8144);
 const HERMES_BIN = process.env.PORTAL_HERMES || path.join(HERMES_HOME, 'hermes-agent/.hermes/bin/hermes.exe');
 const WHISPER_BIN = process.env.PORTAL_WHISPER || 'C:/AI/speech/stage/whisper/Release/whisper-cli.exe';
 const WHISPER_MODEL = process.env.PORTAL_WHISPER_MODEL || 'C:/AI/speech/models/ggml-tiny.en.bin';
@@ -343,6 +345,7 @@ async function say(text) {
       told, ms: r.ms, sessionId: (r.inst && r.inst.sessionId) || null, instance: (r.inst && r.inst.short) || null,
     };
   }
+  setDisplay('Session', r.text, 'session');
   return {
     ok: true,
     answer: r.text,
@@ -353,7 +356,6 @@ async function say(text) {
     ms: r.ms,
   };
 }
-
 /** The same turn, streamed: the CLI's stream-json deltas become the door's own named frames. */
 async function streamSay(res, text) {
   const inst = await resolveInstance();
@@ -393,6 +395,7 @@ async function streamSay(res, text) {
     const told = NOT_WORTH_TELLING.has(r.reason) ? null : await tellMom(text, r.reason);
     return done({ text: r.text || '', status: 'failed', told });
   }
+  setDisplay('Session', r.text, 'session');
   return done({ text: r.text, status: 'completed', usage: r.usage, sessionId: r.sessionId, ok: true });
 }
 
@@ -494,10 +497,37 @@ function serveFile(res, file) {
 /* ------------------------------------------------------------------- pages */
 
 /**
- * The output half of the screen: the facts a person glancing at the handset needs, as pages rather than a feed.
- * Every page is composed at request time from the door that owns the fact, and a source that will not answer is
- * stated with its address — an empty page would read as a quiet fleet, which is the opposite of the truth.
+ * Page 0 is the disposable display: whatever was said last, kept to a few lines, replaced on every response. The
+ * standing pages come after it, and the display carries links to them. Before anything has been said the display is a
+ * summary composed from facts — the way a person would open the conversation: "58 active, 5 waiting. Choose one, or
+ * start a new task?"
  */
+let DISPLAY = null;
+
+function setDisplay(title, text, voice) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return;
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const lines = [];
+  let cur = '';
+  for (const s of sentences) {
+    if ((cur + s).trim().length > 110 && cur) { lines.push(cur.trim()); cur = ''; }
+    cur += s + ' ';
+    if (lines.length >= 3) break;
+  }
+  if (cur.trim() && lines.length < 3) lines.push(cur.trim());
+  DISPLAY = { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session' };
+}
+
+function standingDisplay(counts, rows) {
+  const active = rows.filter((r) => r.state === 'active').length;
+  const waiting = rows.filter((r) => ['blocked', 'open', 'parked'].includes(r.state)).length;
+  const lines = [`${active} active, ${waiting} waiting.`];
+  if (counts) lines.push(`${counts.alive}/${counts.nodes} nodes answering · ${counts.ready}/${counts.services} services ready.`);
+  lines.push('Choose one, or start a new task.');
+  return { title: 'Echidna', lines, at: new Date().toISOString(), voice: 'standing' };
+}
+
 async function composePages() {
   const inst = await resolveInstance();
   const [mir, tot] = await Promise.all([
@@ -505,9 +535,24 @@ async function composePages() {
     j(`${TOT}/api/thoughts`, {}, 5000),
   ]);
   const pages = [];
-
   const counts = mir.ok && mir.body && mir.body.counts;
   const nodes = (mir.ok && mir.body && mir.body.nodes) || [];
+  const rows = (tot.ok && tot.body && tot.body.rows) || [];
+
+  const head = DISPLAY || standingDisplay(counts, rows);
+  pages.push({
+    kind: 'display',
+    title: head.title,
+    lines: head.lines,
+    at: head.at,
+    voice: head.voice,
+    links: [
+      { page: 1, label: 'Nodes' },
+      { page: 2, label: 'Next' },
+      { page: 3, label: 'Waiting' },
+      { page: 4, label: 'This door' },
+    ],
+  });
 
   // Page 1 is the fleet as a tree: one collapsible line per node, its services folded behind it. This is the operator's
   // own sketch — a node is a name and the things it is running, not a paragraph.
@@ -544,7 +589,6 @@ async function composePages() {
     });
   }
 
-  const rows = (tot.ok && tot.body && tot.body.rows) || [];
   if (!tot.ok) {
     pages.push({ kind: 'next', title: 'Next', lines: [`the train of thought is not answering at ${TOT}`] });
     pages.push({ kind: 'waiting', title: 'Waiting', lines: [`the train of thought is not answering at ${TOT}`] });
@@ -664,6 +708,99 @@ async function switchSource(model) {
 
 const pruned = (s) => (s ? String(s).replace(/\s+/g, ' ').slice(0, 300) : undefined);
 
+/* --------------------------------------------------------------- echidna */
+
+/**
+ * The other voice on this page. The raw session answers as the agent; Echidna answers as the woman who keeps it simple —
+ * her own door (:8138) already runs the agent bound to her, with the monitor board in front of her, so the portal asks
+ * her rather than impersonating her. `POST /api/say` answers `{ok, turns[]}`: the last turn with role "echidna" is the
+ * reply, and her transcript keeps it.
+ */
+async function askEchidna(text) {
+  const t0 = Date.now();
+  const r = await j(`${ECHIDNA}/api/say`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text }),
+  }, 300000);
+  const turns = (r.ok && r.body && Array.isArray(r.body.turns)) ? r.body.turns : [];
+  const mine = turns.filter((t) => (t.role || '') === 'echidna').pop();
+  if (!r.ok || !mine || !mine.text) {
+    return { ok: false, reason: r.status ? 'echidna_refused' : 'echidna_unreachable', detail: `no answer from ${ECHIDNA}`, ms: Date.now() - t0 };
+  }
+  return { ok: true, answer: String(mine.text), ms: Date.now() - t0, at: mine.at || null, turns: turns.length };
+}
+
+/* --------------------------------------------------------------- tts */
+
+/**
+ * Speech out is a SERVICE, not the phone's own voice: any node can host the TTS door, and the portal asks whoever is
+ * free. Candidates come from Mirror's declared services (a `tts`/`piper`/`kokoro` slug) plus this box; each is probed on
+ * the conventional port, and the first that answers `{door:"tts"}` speaks.
+ *
+ * The machine's own policy does the rest: a node that takes a service yields its miner, and the standby guard gives
+ * mining back after its idle window. That is Hydra's business, not this door's — the portal asks for speech and never
+ * kills a miner itself.
+ */
+async function ttsCandidates() {
+  const out = [];
+  const seen = new Set();
+  const add = (ref, ip, why) => {
+    if (!ip || seen.has(ip)) return;
+    seen.add(ip);
+    out.push({ ref, ip, url: `http://${ip}:${TTS_PORT}`, why });
+  };
+  add('self', '127.0.0.1', 'this box runs the TTS door');
+  const mir = await j(`${MIRROR}/api/lan.json`, {}, 5000);
+  const nodes = (mir.ok && mir.body && mir.body.nodes) || [];
+  for (const n of nodes) {
+    const svcs = (n.services || []).map((s) => `${s.slug || ''} ${s.provider || ''}`.toLowerCase());
+    if (n.ip && svcs.some((s) => /tts|piper|kokoro|speech-out/.test(s))) add(n.ref, n.ip, 'declares a speech service');
+  }
+  return out;
+}
+
+async function pickTts() {
+  const tried = [];
+  for (const c of await ttsCandidates()) {
+    const h = await j(`${c.url}/health`, {}, 2500);
+    const ok = h.ok && h.body && String(h.body.door || '') === 'tts';
+    tried.push({ ref: c.ref, ip: c.ip, port: TTS_PORT, up: ok, why: c.why, detail: ok ? (h.body.host || '') : (h.body && (h.body.error || h.body.why)) || `nothing answering on ${c.url}` });
+    if (ok) return { door: c.url, ref: c.ref, tried };
+  }
+  return { door: null, tried };
+}
+
+async function speak(text) {
+  const pick = await pickTts();
+  if (!pick.door) {
+    return { ok: false, reason: 'no_tts_door', tried: pick.tried,
+      detail: 'no node answered the TTS door on :' + TTS_PORT + ' — a declared service without a running door cannot speak' };
+  }
+  const t0 = Date.now();
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 120000);
+  try {
+    const r = await fetch(`${pick.door}/say`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: String(text).slice(0, 1200), voice: 'narrator' }),
+      signal: ac.signal,
+    });
+    if (!r.ok) {
+      const detail = (await r.text().catch(() => '')).slice(0, 200);
+      return { ok: false, reason: 'tts_failed', node: pick.ref, status: r.status, detail, tried: pick.tried };
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    return { ok: true, node: pick.ref, door: pick.door, bytes: buf.length, ms: Date.now() - t0, audio: buf,
+             contentType: r.headers.get('content-type') || 'audio/wav' };
+  } catch (e) {
+    return { ok: false, reason: 'tts_error', node: pick.ref, detail: e.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* --------------------------------------------------------------- publishing */
 
 let REF = null;
@@ -754,6 +891,39 @@ const server = http.createServer(async (req, res) => {
       return send(res, out.ok ? 200 : 502, out);
     }
 
+    if (req.method === 'POST' && p === '/api/say/echidna') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      const out = await askEchidna(text);
+      if (out.ok) setDisplay('Echidna', out.answer, 'echidna');
+      return send(res, out.ok ? 200 : 502, out);
+    }
+
+    if (req.method === 'GET' && p === '/api/tts') {
+      const pick = await pickTts();
+      return send(res, 200, { ok: !!pick.door, door: pick.door, ref: pick.ref || null, tried: pick.tried });
+    }
+
+    if (req.method === 'POST' && p === '/api/tts') {
+      const body = await readJson(req);
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
+      const out = await speak(text);
+      if (!out.ok) {
+        return send(res, out.reason === 'no_tts_door' ? 503 : 502,
+          { ok: false, reason: out.reason, detail: out.detail, tried: out.tried });
+      }
+      res.writeHead(200, {
+        'content-type': out.contentType,
+        'content-length': out.audio.length,
+        'cache-control': 'no-store',
+        'x-portal-tts': out.node,
+      });
+      log('tts', out.node, out.bytes, 'bytes', out.ms + 'ms');
+      return res.end(out.audio);
+    }
+
     if (req.method === 'GET' && p === '/api/pages') {
       return send(res, 200, await composePages());
     }
@@ -792,7 +962,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/conversation') {
       const inst = await resolveInstance();
       if (!inst.sessionId) return send(res, 200, { ok: false, why: 'no_instance', turns: [] });
-      const limit = Math.min(Number(u.searchParams.get('limit') || 14), 60);
+      const limit = Math.min(Number(u.searchParams.get('limit') || 200), 500);
       const r = await gw(`/api/sessions/${encodeURIComponent(inst.sessionId)}/messages?limit=${limit}&order=latest`, {}, 20000);
       const rows = (r.ok && (r.body.data || [])) || [];
       const turns = rows.map((m) => ({

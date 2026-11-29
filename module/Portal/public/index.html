@@ -59,6 +59,13 @@
   .page-body .line .k{color:var(--accent);font:600 10.5px/1.6 var(--mono);flex:0 0 auto}
   .page-body .line .v{min-width:0;word-break:break-word}
   .page-body .empty{color:var(--dim);font-style:italic}
+  .display p{font-size:14.5px;line-height:1.5;margin:0 0 9px}
+  .display p:last-child{margin-bottom:0}
+  .linkchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .linkchips button{background:var(--panel);border:1px solid var(--line);border-radius:999px;color:var(--muted);
+    font:600 10.5px/1 var(--mono);padding:6px 9px;cursor:pointer;min-width:0}
+  .linkchips button b{color:var(--accent);margin-right:4px}
+  .linkchips button:active{border-color:var(--accent)}
   /* the fleet tree: one line per node, services folded behind it */
   .tree details{margin:0}
   .tree summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 2px;border-top:1px solid var(--line);
@@ -82,6 +89,11 @@
     border-radius:5px;padding:7px;gap:6px}
   .hermes-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);padding:0 3px}
   .hermes-head strong{color:var(--ink);font-weight:600}
+  /* who is answering: the raw session, or Echidna */
+  .seg2{display:flex;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px}
+  .seg2 button{background:none;border:0;color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.06em;
+    text-transform:uppercase;padding:5px 8px;border-radius:999px;cursor:pointer;min-width:0}
+  .seg2 button.sel{background:var(--accent);color:#1a1207}
   /* the source line: which brain answers, and the way to change it */
   .source{display:flex;align-items:center;gap:6px;font:600 10.5px/1 var(--mono);color:var(--muted);
     padding:1px 3px 3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -166,7 +178,12 @@
   <div class="source" id="sourceLine" title="the brain behind this instance — tap to switch">
     <span class="sk">Source</span><b id="srcProvider">…</b><span class="sep">·</span><span class="su" id="srcUrl">…</span><span class="sep">·</span><b id="srcModel">…</b><span class="caret">▾</span>
   </div>
-  <div class="hermes-head"><strong>Hermes</strong><span id="src">attaching…</span></div>
+  <div class="hermes-head">
+    <div class="seg2" id="voice" title="who answers — the session itself, or Echidna">
+      <button data-v="session" class="sel">session</button><button data-v="echidna">echidna</button>
+    </div>
+    <span id="src">attaching…</span>
+  </div>
   <div id="chat"></div>
   <div class="composer">
     <input id="text" type="text" placeholder="Type a message" autocomplete="off" autocapitalize="sentences">
@@ -208,7 +225,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
-  const state = { instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local' };
+  const state = { instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local',
+                  voice: localStorage.getItem('portal.voice') || 'session' };
 
   /* ---------------------------------------------------------------- render helpers */
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -282,8 +300,16 @@
   function drawPage(){
     const p = state.pages[state.page]; if(!p) return;
     $('pageTitle').textContent = p.title;
-    $('pageN').textContent = (state.page+1) + '/' + state.pages.length;
-    if (p.tree){
+    $('pageN').textContent = state.page + '/' + Math.max(0, state.pages.length - 1) + (p.at ? ' · ' + String(p.at).slice(11,16) : '');
+    if (p.kind === 'display'){
+      $('pageBody').innerHTML = '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>'
+        + ((p.links||[]).length
+            ? '<div class="linkchips">' + p.links.map(l => '<button data-p="' + l.page + '"><b>' + l.page + '</b>' + esc(l.label) + '</button>').join('') + '</div>'
+            : '');
+      for (const b of $('pageBody').querySelectorAll('.linkchips button')) {
+        b.onclick = () => { state.page = Number(b.dataset.p); drawPage(); };
+      }
+    } else if (p.tree){
       $('pageBody').innerHTML = '<div class="tree">' + p.tree.map((n, i) =>
         '<details' + (i === 0 ? ' open' : '') + '><summary>'
           + '<span class="caret">›</span>'
@@ -384,7 +410,7 @@
 
   async function loadHistory(){
     try{
-      const d = await (await fetch('api/conversation?limit=40', {cache:'no-store'})).json();
+      const d = await (await fetch('api/conversation?limit=200', {cache:'no-store'})).json();
       if(!d.ok || !d.turns) return;
       chat.innerHTML = '';
       const tail = d.turns.slice(-6);
@@ -397,6 +423,54 @@
   }
 
   /* --------------------------------------------------------------- the turn */
+
+  /** Echidna answers on her own door: one turn of her own, in her own words. Slower (~20 s), much shorter. */
+  async function askEchidna(q){
+    state.busy = true; sendBtn.disabled = true; setLed('busy');
+    addTurn('you', q);
+    text.value = '';
+    const bubble = addTurn('me', '');
+    bubble.t.innerHTML = '<div class="wait">Echidna is reading the board…</div>';
+    const t0 = Date.now();
+    try{
+      const r = await (await fetch('api/say/echidna', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({text:q})})).json();
+      if(!r.ok){
+        bubble.t.innerHTML = '<div class="err">' + esc(r.reason || 'failed') + (r.detail ? ' — ' + esc(String(r.detail).slice(0,180)) : '') + '</div>';
+      } else {
+        bubble.t.innerHTML = md(r.answer);
+        bubble.setMeta(((r.ms||Date.now()-t0)/1000).toFixed(1) + 's · echidna');
+        speakAnswer(r.answer);
+      }
+    }catch(e){
+      bubble.t.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; setLed('bad');
+    }finally{
+      state.busy = false; sendBtn.disabled = false; scroll(); loadPages(); setLed('on');
+    }
+  }
+
+  /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. */
+  async function speakAnswer(final){
+    if(!$('tts').checked || !final) return;
+    const speech = String(final).replace(/[#*`|>]/g,' ').slice(0,1200);
+    try{
+      const r = await fetch('api/tts', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({text: speech})});
+      if(r.ok && (r.headers.get('content-type')||'').startsWith('audio')){
+        const url = URL.createObjectURL(await r.blob());
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        await a.play();
+        addNote('<div class="tool"><span class="g">🔊</span> spoken by ' + esc(r.headers.get('x-portal-tts') || 'the lan') + '</div>');
+        return;
+      }
+      const d = await r.json().catch(() => ({}));
+      addNote('<div class="tool"><span class="g">🔊</span> no TTS door answered (' + esc(d.reason || r.status) + ') — using the phone voice</div>');
+    }catch(e){}
+    if(!window.speechSynthesis) return;
+    const u = new SpeechSynthesisUtterance(speech); u.rate = 1.02;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
   function frames(buf, onFrame){
     let i;
     while((i=buf.indexOf('\n\n'))>-1){
@@ -415,6 +489,7 @@
 
   async function ask(q){
     if(state.busy) return;
+    if(state.voice === 'echidna') return askEchidna(q);
     state.busy = true; sendBtn.disabled = true; setLed('busy');
     addTurn('you', q);
     text.value = '';
@@ -422,11 +497,7 @@
     bubble.t.innerHTML = '<div class="wait">a CLI turn on the desk session — starting…</div>';
     let draft='', t0=Date.now(), toolEl=null, failed=false;
 
-    const speak = (final) => {
-      if(!$('tts').checked || !window.speechSynthesis || !final) return;
-      const u = new SpeechSynthesisUtterance(String(final).replace(/[#*`|>]/g,' ').slice(0,1200));
-      u.rate = 1.02; speechSynthesis.cancel(); speechSynthesis.speak(u);
-    };
+    const speak = (final) => { speakAnswer(final); };
 
     try{
       const res = await fetch('api/say/stream', {method:'POST', headers:{'content-type':'application/json'},
@@ -582,6 +653,19 @@
     await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({follow:'newest-cli'})});
     sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
   };
+  /* who answers: the session itself, or Echidna (her own door, her own words) */
+  for (const b of $('voice').querySelectorAll('button')) {
+    b.classList.toggle('sel', b.dataset.v === state.voice);
+    b.addEventListener('click', () => {
+      state.voice = b.dataset.v;
+      localStorage.setItem('portal.voice', state.voice);
+      for (const x of $('voice').querySelectorAll('button')) x.classList.toggle('sel', x === b);
+      addNote('<div class="tool"><span class="g">◉</span> ' + (state.voice === 'echidna'
+        ? 'answering as Echidna — the summary, in her words'
+        : 'answering as the session itself') + '</div>');
+    });
+  }
+
   $('micBtn').onclick = () => {
     state.mode = state.mode==='local' ? 'phone' : 'local';
     localStorage.setItem('portal.mic', state.mode);
