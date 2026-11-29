@@ -231,10 +231,23 @@ async function ensureDoors() {
     }
     console.log(`[doors] ProcessWrapper up on 8125 after ${Math.round((Date.now() - pwStart) / 1000)}s`);
   }
-  for (const d of DOOR_TABLE) {
+  /**
+   * THE BOOT IS A WAVE, NOT A LINE.
+   *
+   * The old loop spawned one door and then BLOCKED on that door's readiness before spawning the next, so the boot cost
+   * was the SUM of eighteen waits — and any door that took 20 s to bind held the other seventeen behind it (measured
+   * 29 Nov: 24 s burned on one step, 15.5 s on another, 57 s in total).
+   *
+   * Nothing about launching needs to be serial: every door is a blank node process and its loader runs inside its own
+   * child. So wave 0 is the board (State), wave 1 is every other door spawned at once with no wait between them, and
+   * only then one readiness pass over the set. Same 19 processes and the same threads — the concurrency is the children
+   * that already exist, not a pool. The list is a fixed table, so the ceiling is DOOR_TABLE.length: nothing here
+   * retries, loops, or spawns on a timer, and a door that never answers is REPORTED, never respawned.
+   */
+  const launchOne = async (d) => {
     if (await doorUp(d.port)) {
       console.log(`[doors] ${d.key} already up on ${d.port}`);
-      continue;
+      return { d, skipped: true };
     }
     try {
       const rec = await launchDoorViaPw(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.script || 'public/js/main.js');
@@ -243,10 +256,33 @@ async function ensureDoors() {
       console.log(`[doors] ${d.key} via PW failed (${e.message}) — hidden fallback`);
       spawnDoorHidden(d.dir, d.port, d.args || [], d.script || 'public/js/main.js');
     }
-    if (!(await waitDoor(d.port, '/', 25000))) {
-      console.log(`[doors] WARNING ${d.key} is not answering on ${d.port}`);
+    return { d, skipped: false };
+  };
+
+  // wave 0 — the board, alone: resolving belongs to State, and everything below may ask it at birth.
+  for (const d of DOOR_TABLE.filter((x) => x.port === 8127)) {
+    const t = Date.now();
+    const r = await launchOne(d);
+    if (!r.skipped && !(await waitDoor(d.port, '/', 30000))) {
+      console.log(`[doors] LATE ${d.key} is not answering on ${d.port} after ${((Date.now() - t) / 1000).toFixed(1)}s`);
     }
   }
+
+  // wave 1 — every other door at once, then ONE readiness pass over the set.
+  const waveStart = Date.now();
+  const launched = await Promise.all(DOOR_TABLE.filter((x) => x.port !== 8127).map(launchOne));
+  const late = [];
+  await Promise.all(
+    launched.map(async (r) => {
+      if (r.skipped) return;
+      if (!(await waitDoor(r.d.port, '/', 30000))) late.push(`${r.d.key}:${r.d.port}`);
+    }),
+  );
+  console.log(
+    `[doors] ${DOOR_TABLE.length - late.length}/${DOOR_TABLE.length} answering `
+      + `${((Date.now() - waveStart) / 1000).toFixed(1)}s after the wave began`
+      + (late.length ? ` — LATE: ${late.join(', ')}` : ''),
+  );
   await ensureWatchdogs();
   // A watchdog that is only raised at boot is a watchdog that dies once and stays dead - which is how the guard
   // disappeared for a minute while mining went unmanaged. Re-check on a slow interval; it is one GET per tick.
