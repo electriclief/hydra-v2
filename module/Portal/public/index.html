@@ -510,6 +510,8 @@
       if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }
       if(state.persona === 'echidna' && spokenAt !== p0.at){
         spokenAt = p0.at;
+        /* This page spoke a moment ago: the display line for that same answer is the same answer twice. */
+        if(Date.now() - saidAt < 25000) return;
         unlockAudio();
         const line = (p0.lines && p0.lines[0]) || p0.bite;
         const key = String(line || '').slice(0, 80);
@@ -692,9 +694,10 @@
     return spoken;
   }
 
-  let speakingSrc = null, saidWhat = '', saidAt = 0;
+  let speakingSrc = null, saidWhat = '', saidAt = 0, speakSeq = 0;
   function stopSpeaking(){
     if(speakingSrc){ try{ speakingSrc.stop(); }catch(e){} speakingSrc = null; }
+    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
     for(const a of document.querySelectorAll('audio.portal')){ try{ a.pause(); }catch(e){} a.remove(); }
   }
   async function playAudio(bytes, type, who){
@@ -736,10 +739,16 @@
   async function speakAnswer(final, force){
     if(!final) return;
     if(!$('tts').checked && !force) return;
+    /* ONE voice at a time, and the last request wins. The duplicate he kept hearing was two in-flight TTS fetches —
+       the turn's answer and the display poll's condensed line — resolving in either order and each starting playback. */
+    const seq = ++speakSeq;
+    stopSpeaking();
     const speech = String(final).replace(/[#*`|>]/g,' ').slice(0,1200);
+    saidWhat = speech.trim().slice(0,80); saidAt = Date.now();
     try{
       const r = await fetch('api/tts', {method:'POST', headers:{'content-type':'application/json'},
         body: JSON.stringify({text: speech})});
+      if(seq !== speakSeq) return;                       /* a newer answer already took the voice */
       if(r.ok && (r.headers.get('content-type')||'').startsWith('audio')){
         const bytes = await r.arrayBuffer();
         const type = r.headers.get('content-type') || 'audio/wav';
@@ -755,6 +764,7 @@
     }catch(e){
       addNote('<div class="err">speech failed: ' + esc(e.message) + '</div>');
     }
+    if(seq !== speakSeq) return;
     if(!window.speechSynthesis) return;
     const u = new SpeechSynthesisUtterance(speech); u.rate = 1.02;
     /* Prefer a female voice by name — the phone's default is often a male one, which is the whole complaint. */
@@ -766,6 +776,9 @@
     u.onerror = (ev) => addNote('<div class="err">the phone refused to speak: ' + esc(ev.error || 'unknown') + '</div>');
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
+
+  /* A seam for the door's own tests: two answers arriving at once must not both be spoken. */
+  window.__portalVoice = { say: (t, f) => speakAnswer(t, f), state: () => ({ seq: speakSeq, saidAt, saidWhat }) };
 
   /** The V1 road: a request to the gateway, answered in ~2s, no queue and no desk turn to wait behind. */
   async function askGateway(q){
