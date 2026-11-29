@@ -278,7 +278,9 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
-  const state = { lastAsk: '', instance:null, busy:false, pages:[], page:0, mode: localStorage.getItem('portal.mic') || 'local',
+  const trusted = (() => { try { return window.isSecureContext || /^(localhost|127\.0\.0\.1)$/.test(location.hostname); } catch(e){ return false; } })();
+  const state = { lastAsk: '', instance:null, busy:false, pages:[], page:0,
+    mode: trusted ? 'local' : (localStorage.getItem('portal.mic') || 'local'),
                   persona: (localStorage.getItem('portal.persona') || (localStorage.getItem('portal.route') === 'v1' ? 'agent' : 'echidna')) };
 
   /* One AudioContext, created and resumed inside the operator's tap. Android Chrome will not start an <audio>
@@ -513,7 +515,7 @@
       drawPage();
       /* A standing page (counts, "choose one") is furniture, not speech: she should not read the furniture. */
       if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }
-      if(state.persona === 'echidna' && spokenAt !== p0.at){
+      if(spokenAt !== p0.at){
         spokenAt = p0.at;
         /* This page spoke a moment ago: the display line for that same answer is the same answer twice. */
         if(Date.now() - saidAt < 25000) return;
@@ -927,6 +929,7 @@
 
   async function startLocal(){
     if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      voiceLog('mic: no mediaDevices (insecure origin)');
       addNote('<div class="err">no microphone on this page: Chrome only gives a page the mic on a secure origin (https, or localhost). '
         + 'This one is plain http on the LAN, so the API is not there at all.</div>'
         + '<div class="tool"><span class="g">·</span> fix without any TLS: chrome://flags/#unsafely-treat-insecure-origin-as-secure → add '
@@ -936,7 +939,8 @@
     }
     let stream;
     try{ stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}); }
-    catch(e){ addNote('<div class="err">microphone refused: '+esc(e.message)+'</div>'); return; }
+    catch(e){ voiceLog('mic: refused ' + String(e.name || e.message).slice(0,30));
+              addNote('<div class="err">microphone refused: '+esc(e.message)+'</div>'); return; }
     const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus'
       : MediaRecorder.isTypeSupported('audio/mp4')?'audio/mp4':'';
     rec = new MediaRecorder(stream, mime?{mimeType:mime}:undefined);
@@ -947,7 +951,9 @@
       if(level){ cancelAnimationFrame(level); level=null; }
       recUI(false);
       const blob = new Blob(chunks, {type: rec.mimeType || 'audio/webm'}); rec=null;
-      if(blob.size<1400){ addNote('<div class="err">nothing recorded</div>'); return; }
+      if(blob.size<1400){ voiceLog('mic: nothing recorded (' + blob.size + 'b)');
+                          addNote('<div class="err">nothing recorded — hold the mic a moment before pressing it again</div>'); return; }
+      voiceLog('mic: recorded ' + blob.size + 'b');
       $('micStatus').textContent='transcribing…'; setLed('busy');
       try{
         const d = await (await fetch('api/stt',{method:'POST',headers:{'content-type':blob.type},body:blob})).json();
@@ -989,6 +995,13 @@
     recognition.onerror = e => { addNote('<div class="err">recogniser: '+esc(e.error)+'</div>'); recUI(false); setLed('on'); };
     recognition.onend = () => { recUI(false); setLed('on'); recognition=null;
       const said = text.value.trim(); text.value=''; if(said) ask(said); };
+    recognition.onerror = (ev) => { voiceLog('mic: recogniser ' + (ev.error || 'error')); recUI(false); setLed('on');
+      addNote('<div class="err">the phone\'s recogniser failed (' + esc(ev.error || 'error') + ') — switch the microphone to local</div>'); };
+    recognition.onend = () => {
+      const got = text.value.trim();
+      voiceLog('mic: recogniser ended ' + (got ? 'with ' + got.length + ' chars' : 'with nothing'));
+      if(!got) addNote('<div class="tool"><span class="g">·</span> the phone heard nothing — try the local microphone</div>');
+    };
     recognition.start(); recUI(true); setLed('busy'); $('micStatus').textContent='listening (phone)…';
   }
 
