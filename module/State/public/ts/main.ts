@@ -11,7 +11,7 @@ import process from 'node:process';
 import { createStateRegistry, type State } from './stateRegistry.js';
 import { startApiServer, type ApiServer } from './apiServer.js';
 import { loadNodeManifest, registerNodeIdentity } from './nodeIdentity.js';
-import { attachPersistence, type Persistence } from './persistence.js';
+import { attachPersistence, type Persistence, DEFAULT_MAX_BYTES, DEFAULT_GENERATIONS } from './persistence.js';
 
 // --- Interface Definitions ---
 
@@ -140,7 +140,7 @@ export function banner(running: RunningState): string {
       ? `  identity ${running.identity.root}                (registered at boot from the node manifest — the node exists at N=1)`
       : '  identity none — no --node manifest, so this box publishes no name (a legal node, not a broken one)',
     running.persistence
-      ? `  file     ${running.persistence.file}  (${running.options.replay ? `replayed ${running.persistence.restored} entries, ` : 'no replay, '}written on every change)`
+      ? `  file     ${running.persistence.file}  (${running.options.replay ? `replayed ${running.persistence.restored} entries, ` : 'no replay, '}cap ${(DEFAULT_MAX_BYTES / 1048576).toFixed(1)} MB · ${DEFAULT_GENERATIONS} generations · ${running.persistence.lastBytes} bytes written)`
       : '  file     none — the board is memory only: a restart starts blank, and every door has to re-register',
     '  hold     entries live as long as their registrants — a replayed entry is data, never a live claim',
     running.options.token ? '  token    required for /api and /mcp (x-state-token) — the GUI asks for it' : '  token    none — bind is local only; pass --token to guard it',

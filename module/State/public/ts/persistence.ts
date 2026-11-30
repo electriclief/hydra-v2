@@ -10,10 +10,14 @@
  *         contracts are functions, and they belong to the registrant that comes back, not to the file.
  */
 
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import type { State, StateSnapshotEntry } from './stateRegistry.js';
+
+/** One file per writer, and three generations of it: enough to survive a torn write, small enough to be a file. */
+export const DEFAULT_MAX_BYTES = 1024 * 1024;
+export const DEFAULT_GENERATIONS = 3;
 
 // --- Interface Definitions ---
 
@@ -39,6 +43,10 @@ export interface Persistence {
   file: string;
   restored: number;
   lastWrite: string | null;
+  /** Bytes in the file as last written — the number the cap is measured against. */
+  lastBytes: number;
+  /** How many times the file has been rolled since this door attached. */
+  rotations: number;
   flush: () => void;
   stop: () => void;
 }
@@ -68,6 +76,42 @@ export function readBoard(file: string): PersistedBoard | null {
 }
 
 /**
+ * Read the newest board that still parses: the current file, then its generations, oldest last. A write that was cut
+ * off by a power loss leaves a file that is not JSON; the generation before it is a board that was whole, and booting
+ * from it costs one tick of staleness instead of every door re-registering into a blank registry.
+ */
+export function readBoardWithFallback(file: string, generations = DEFAULT_GENERATIONS): { board: PersistedBoard | null; from: string | null } {
+  const candidates = [file, ...Array.from({ length: Math.max(0, generations - 1) }, (_, i) => `${file}.${i + 1}`)];
+  for (const candidate of candidates) {
+    const board = readBoard(candidate);
+    if (board) return { board, from: candidate };
+  }
+  return { board: null, from: null };
+}
+
+/** Roll the generations: drop the oldest, shift every one down, so the current write has a predecessor on disk. */
+export function rotateBoard(file: string, generations = DEFAULT_GENERATIONS): boolean {
+  const keep = Math.max(1, Math.floor(generations));
+  if (keep < 2) return false;
+  let rolled = false;
+  /* From the oldest slot inward: .{keep-1} is dropped, .{keep-2} -> .{keep-1}, and the current file becomes .1. */
+  for (let i = keep - 1; i >= 1; i--) {
+    const from = i === 1 ? file : `${file}.${i - 1}`;
+    const to = `${file}.${i}`;
+    try {
+      if (existsSync(to)) rmSync(to, { force: true });
+      if (existsSync(from)) {
+        renameSync(from, to);
+        rolled = true;
+      }
+    } catch {
+      /* a generation that cannot move is not a reason to lose the board: the write below still lands */
+    }
+  }
+  return rolled;
+}
+
+/**
  * Put a board back into a registry. Each entry is registered under its recorded owner with takeover, because the file is
  * the previous generation of this same writer: the owner is who wrote it, and a replay is that writer speaking again.
  */
@@ -91,38 +135,56 @@ export function replayBoard(state: State, board: PersistedBoard): { restored: nu
   return { restored, refused };
 }
 
-/** Write the board atomically: a reader never sees half a file, and a crash leaves the previous generation intact. */
-export function writeBoard(file: string, state: State, by = 'state'): { at: string; count: number } {
+/** Write the board atomically: a reader never sees half a file, and a crash leaves the previous generation intact.
+ *  `maxBytes` does not truncate anything — it rolls a generation first, so a board that outgrows the cap keeps its
+ *  predecessor instead of losing it. An honest cap on a file that only ever grew would be a leak with a number on it. */
+export function writeBoard(
+  file: string,
+  state: State,
+  by = 'state',
+  options: { maxBytes?: number; generations?: number } = {},
+): { at: string; count: number; bytes: number; rolled: boolean } {
   const board: PersistedBoard = {
     at: new Date().toISOString(),
     by,
     entries: state.snapshot().map(toPersisted),
   };
+  const json = JSON.stringify(board, null, 1);
+  const bytes = Buffer.byteLength(json);
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  const rolled = bytes > maxBytes ? rotateBoard(file, options.generations ?? DEFAULT_GENERATIONS) : false;
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(board, null, 1), 'utf8');
+  writeFileSync(tmp, json, 'utf8');
   renameSync(tmp, file);
-  return { at: board.at, count: board.entries.length };
+  return { at: board.at, count: board.entries.length, bytes, rolled };
 }
 
 /** Attach both doors. Replay happens once, now; the writer follows every change until stop(). */
-export function attachPersistence(state: State, options: { file: string; replay?: boolean; everyMs?: number; by?: string }): Persistence {
+export function attachPersistence(
+  state: State,
+  options: { file: string; replay?: boolean; everyMs?: number; by?: string; maxBytes?: number; generations?: number },
+): Persistence {
   const file = options.file;
   const everyMs = Math.max(50, options.everyMs ?? 250);
   const by = options.by ?? 'state';
   let restored = 0;
   if (options.replay) {
-    const board = readBoard(file);
+    const { board } = readBoardWithFallback(file, options.generations ?? DEFAULT_GENERATIONS);
     if (board) restored = replayBoard(state, board).restored;
   }
   let timer: NodeJS.Timeout | null = null;
   let lastWrite: string | null = null;
+  let lastBytes = 0;
+  let rotations = 0;
   let stopped = false;
   const write = (): void => {
     timer = null;
     try {
-      const w = writeBoard(file, state, by);
+      const w = writeBoard(file, state, by, { maxBytes: options.maxBytes, generations: options.generations });
       lastWrite = w.at;
+      lastBytes = w.bytes;
+      if (w.rolled) rotations += 1;
     } catch {
       /* a full disk must not take the door down: the board is the copy of record, the file is the convenience */
     }
@@ -138,6 +200,12 @@ export function attachPersistence(state: State, options: { file: string; replay?
     restored,
     get lastWrite() {
       return lastWrite;
+    },
+    get lastBytes() {
+      return lastBytes;
+    },
+    get rotations() {
+      return rotations;
     },
     /* A manual flush means NOW — the debounce is a courtesy to bursts, not a condition for writing. */
     flush: () => {
@@ -227,4 +295,35 @@ export async function runTests(): Promise<void> {
   e.register('node.zzz', { ref: 'zzz' }, { owner: 'state' });
   q.stop();
   ok('stop flushes the tail', existsSync(join(dir, 'last.json')) && readBoard(join(dir, 'last.json'))?.entries.length === 1);
+
+  // 6. the cap rolls a generation instead of losing the old board
+  const { writeFileSync: put } = await import('node:fs');
+  const big = createStateRegistry();
+  const rotFile = join(dir, 'rotate.json');
+  const bp = attachPersistence(big, { file: rotFile, everyMs: 5000, maxBytes: 400, generations: 3 });
+  big.register('node.big.a', { blob: 'x'.repeat(300) }, { owner: 'state' });
+  bp.flush();
+  ok('a write over the cap is still written in full', existsSync(rotFile) && bp.lastBytes > 400);
+  ok('the first write has nothing to roll', bp.rotations === 0);
+  big.register('node.big.b', { blob: 'y'.repeat(300) }, { owner: 'state' });
+  bp.flush();
+  ok('the second write rolls the previous board down a generation', existsSync(`${rotFile}.1`) && bp.rotations === 1);
+
+  // 7. a torn current file falls back to the generation before it
+  put(rotFile, '{"at": "truncated by a power cut"');
+  const afterTorn = createStateRegistry();
+  const tp = attachPersistence(afterTorn, { file: rotFile, replay: true, generations: 3 });
+  ok('a torn file does not cost the board', readBoard(rotFile) === null && tp.restored >= 1);
+
+  // 8. the generations are capped: no .2 when one generation is asked for
+  const keep = createStateRegistry();
+  const capFile = join(dir, 'one-gen.json');
+  const kp = attachPersistence(keep, { file: capFile, everyMs: 5000, maxBytes: 200, generations: 2 });
+  keep.register('node.c1', { blob: 'a'.repeat(300) }, { owner: 'state' });
+  kp.flush();
+  keep.register('node.c2', { blob: 'b'.repeat(300) }, { owner: 'state' });
+  kp.flush();
+  keep.register('node.c3', { blob: 'c'.repeat(300) }, { owner: 'state' });
+  kp.flush();
+  ok('a two-generation file keeps exactly one predecessor', existsSync(`${capFile}.1`) && !existsSync(`${capFile}.2`));
 }

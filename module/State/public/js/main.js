@@ -2,7 +2,7 @@ import process from "node:process";
 import { createStateRegistry } from "./stateRegistry.js";
 import { startApiServer } from "./apiServer.js";
 import { loadNodeManifest, registerNodeIdentity } from "./nodeIdentity.js";
-import { attachPersistence } from "./persistence.js";
+import { attachPersistence, DEFAULT_MAX_BYTES, DEFAULT_GENERATIONS } from "./persistence.js";
 function parseArgs(argv, env = process.env) {
   const get = (names) => {
     for (let i = 0; i < argv.length; i++) {
@@ -87,7 +87,7 @@ function banner(running) {
     `  live     GET  ${api.url}/api/state/stream     (SSE \u2014 the change feed)`,
     `  MCP      POST ${api.url}/mcp                   (agents: initialize \u2192 tools/list \u2192 tools/call)`,
     running.identity ? `  identity ${running.identity.root}                (registered at boot from the node manifest \u2014 the node exists at N=1)` : "  identity none \u2014 no --node manifest, so this box publishes no name (a legal node, not a broken one)",
-    running.persistence ? `  file     ${running.persistence.file}  (${running.options.replay ? `replayed ${running.persistence.restored} entries, ` : "no replay, "}written on every change)` : "  file     none \u2014 the board is memory only: a restart starts blank, and every door has to re-register",
+    running.persistence ? `  file     ${running.persistence.file}  (${running.options.replay ? `replayed ${running.persistence.restored} entries, ` : "no replay, "}cap ${(DEFAULT_MAX_BYTES / 1048576).toFixed(1)} MB \xB7 ${DEFAULT_GENERATIONS} generations \xB7 ${running.persistence.lastBytes} bytes written)` : "  file     none \u2014 the board is memory only: a restart starts blank, and every door has to re-register",
     "  hold     entries live as long as their registrants \u2014 a replayed entry is data, never a live claim",
     running.options.token ? "  token    required for /api and /mcp (x-state-token) \u2014 the GUI asks for it" : "  token    none \u2014 bind is local only; pass --token to guard it"
   ].join("\n");
