@@ -33,7 +33,9 @@ const DOORS = {
 
 // Echidna's two doors are deliberately absent: one Echidna per LAN, and this node is a service node.
 const DOOR_TABLE = [
-  { key: 'state', dir: 'State', port: 8127 },
+  // The node publishes its own root at boot and keeps one board file per writer, replayed before the port opens: a
+  // reader that pulls this box the second it answers gets the tree, not a window where every door is still waking.
+  { key: 'state', dir: 'State', port: 8127, args: ['--node', 'data/node.json', '--file', 'data/board.json', '--replay'] },
   { key: 'services', dir: 'Services', port: 8128 },
   { key: 'rm', dir: 'ResourceManager', port: 8129 },
   { key: 'join', dir: 'Join', port: 8131 },
