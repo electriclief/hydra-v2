@@ -395,6 +395,41 @@
   }
   setInterval(tickAges, 1000);
 
+  /* THE PAGE MUST MOVE WITHOUT SOMEBODY TALKING TO IT. The nodes list only refreshed when a turn finished, which
+     is why the timer on this page sat still while the fleet changed. Poll the same /api/pages the rest of the app
+     uses; redraw only when the payload actually changed (a redraw keeps the scroll and the open folds, but there
+     is no reason to pay for it every six seconds). Reload the html when its version moves. */
+  let pagesSeen = '';
+  let pageVer = '';
+  let pageMisses = 0;
+  async function pollPages(){
+    if (state.busy) return;
+    try{
+      const d = await (await fetch('api/pages', {cache:'no-store'})).json();
+      if (!d || !d.pages || !d.pages.length) throw new Error('no pages');
+      pageMisses = 0;
+      const h = JSON.stringify(d.pages);
+      if (h === pagesSeen) return;
+      pagesSeen = h;
+      state.pages = d.pages;
+      if (state.page >= state.pages.length) state.page = 0;
+      drawPage();
+    }catch(e){
+      pageMisses++;
+      if (pageMisses === 2) loadPages();   // heal a page opened while the door was restarting
+    }
+  }
+  async function checkPageVersion(){
+    try{
+      const v = await (await fetch('api/page-version', {cache:'no-store'})).json();
+      const cur = String(v.page || '');
+      if (pageVer && cur && cur !== pageVer) { location.reload(); return; }
+      pageVer = cur;
+    }catch(e){}
+  }
+  setInterval(pollPages, 6000);
+  setInterval(checkPageVersion, 12000);
+
   function drawPage(){
     const p = state.pages[state.page]; if(!p) return;
     const sameKind = state.drawnKind === p.kind;

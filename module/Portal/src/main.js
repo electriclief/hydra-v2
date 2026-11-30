@@ -1707,7 +1707,7 @@ const server = http.createServer(async (req, res) => {
 
   /* A page-shaped request is a live receiver for the tier gate: the page itself polls /api/pages, and a turn, a voice
      event or a condense only ever comes from an open page (a named path like /Sophion serves the same page). */
-  if (p === '/' || p === '/index.html' || p === '/api/pages' || p === '/api/voice' || p === '/api/condense'
+  if (p === '/' || p === '/index.html' || p === '/api/pages' || p === '/api/page-version' || p === '/api/voice' || p === '/api/condense'
       || (req.method === 'GET' && /^\/[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(p) && !RESERVED.has(p.slice(1).toLowerCase()))) {
     markClient(req.socket.remoteAddress);
   }
@@ -1809,6 +1809,17 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && p === '/api/pages') {
       return send(res, 200, await composePages(userOf(u)));
+    }
+
+    // The page's own version. The page polls this and reloads itself when the html moves, so a fix written on this
+    // box lands on the next beat instead of waiting for somebody to press refresh on a phone.
+    if (req.method === 'GET' && p === '/api/page-version') {
+      try {
+        const st = fs.statSync(path.join(PUB, 'index.html'));
+        return send(res, 200, { page: `${st.size}-${Math.round(st.mtimeMs)}` });
+      } catch {
+        return send(res, 200, { page: null });
+      }
     }
 
     if (req.method === 'GET' && p === '/api/sessions') {
