@@ -3,16 +3,20 @@
  * The gate for Mirror: assembly, the brief, and the one thing that rots silently - the copied verdict rules.
  */
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { assemble, allNodes, bookedRows, displayName, serviceRows } from './src/assemble.js';
 import { lanJson, lanMarkdown, SCHEMA_VERSION } from './src/lan.js';
 import { candidatesFor, intentFor, loadRoster } from './src/roster.js';
 import { classify } from './src/verdict.js';
-import { classify as coreClassify } from '../Core/src/verdict.js';
+import { createReader, mergeDelta } from './src/reader.js';
+import { makeGetJson } from './src/transport.js';
+import { classify as coreClassify } from '../StateResolver/src/verdict.js';
 
 let pass = 0;
 let fail = 0;
+const asked = [];
 const ok = (name, condition, detail = '') => {
   if (condition) {
     pass += 1;
@@ -151,6 +155,106 @@ for (const [prev, seen] of cases) {
   }
 }
 ok('every case matches Core', agree);
+
+// ---- the reader: the requester carries the mark, and a peer that never answers cannot stretch the tick
+console.log('\nreader');
+{
+  const door = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/api/state/pull') {
+      asked.push(u.search);
+      const name = u.searchParams.get('name');
+      if (name === 'node.fake.scheduler') {
+        const marks = JSON.parse(u.searchParams.get('marks') || '{}');
+        const body = marks.log === 2
+          ? { ok: true, name, at: '', full: false, content: { log: [3] }, marks: { log: 3 } }
+          : { ok: true, name, at: '', full: true, content: { active: 'x', log: [1, 2] }, marks: { log: 2 } };
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(body));
+        return;
+      }
+      res.statusCode = 404;
+      res.end('{"ok":false}');
+      return;
+    }
+    if (u.pathname === '/never') return; // a peer that accepts the socket and never answers
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise((r) => door.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${door.address().port}`;
+  const getJson = makeGetJson(300);
+  const reader = createReader({ getJson, names: ['scheduler'] });
+
+  const first = await reader.pullNode(base, 'fake');
+  ok('a first pull is full', first.reachable && first.entries.length === 1);
+  ok('the first pull carries no mark', !String(asked[0] || '').includes('marks='), String(asked[0]));
+  ok('the assembled content is the full one', JSON.stringify(first.entries[0].content) === JSON.stringify({ active: 'x', log: [1, 2] }));
+
+  const second = await reader.pullNode(base, 'fake');
+  ok('a familiar pull carries the mark back', String(asked[1] || '').includes('marks='), String(asked[1]));
+  ok('the delta is applied to the cache, not handed on raw', JSON.stringify(second.entries[0].content) === JSON.stringify({ active: 'x', log: [1, 2, 3] }));
+  ok('the reader keeps the newest mark', reader.held(base, 'node.fake.scheduler').marks?.log === 3);
+
+  // a delta with no cache behind it is not applied
+  const cold = createReader({ getJson, names: ['scheduler'] });
+  const afterRestart = await cold.pullNode(base, 'fake');
+  ok('a reader with no cache gets a full answer, never a half-merged one', afterRestart.entries[0].content?.active === 'x');
+
+  // the cap: an append-only element cannot grow without bound
+  const capped = mergeDelta({ log: [1, 2, 3] }, { log: [4, 5] }, 4);
+  ok('the append is capped from the head', JSON.stringify(capped.log) === JSON.stringify([2, 3, 4, 5]));
+
+  // a peer that never answers: the tick finishes on the timeout, the healthy peer still lands
+  const slow = http.createServer((req, res) => { void req; void res; });
+  await new Promise((r) => slow.listen(0, '127.0.0.1', r));
+  const slowBase = `http://127.0.0.1:${slow.address().port}`;
+  const t0 = Date.now();
+  const [good, bad] = await Promise.all([reader.pullNode(base, 'fake'), reader.pullNode(slowBase, 'wrong')]);
+  const elapsed = Date.now() - t0;
+  ok('a silent peer is cut off by the hard timeout', bad.reachable === false && elapsed < 900, `elapsed ${elapsed}ms`);
+  ok('the healthy peer is unaffected by the silent one', good.reachable && good.entries.length === 1);
+  await new Promise((r) => slow.close(r));
+
+  // the three states, measured at the reader, from real answers
+  let cycle = 10;
+  let up = true;
+  const ticking = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (!up) { res.destroy(); return; }
+    if (u.searchParams.get('name') === 'node.fake.cycle') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, full: true, content: { cycle }, marks: {} }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise((r) => ticking.listen(0, '127.0.0.1', r));
+  const tickBase = `http://127.0.0.1:${ticking.address().port}`;
+  const r3 = createReader({ getJson, names: ['cycle'] });
+  const seen = async () => {
+    const got = await r3.pullNode(tickBase, 'fake');
+    return { reachable: got.reachable, cycle: got.entries[0]?.content?.cycle ?? null };
+  };
+  let verdictState = { cycle: null, misses: 0 };
+  const step = async () => {
+    verdictState = classify(verdictState, await seen(), { stalledAfter: 3, goneAfter: 12 });
+    return verdictState.verdict;
+  };
+  ok('a peer whose counter advanced is alive', (await step()) === 'alive');
+  cycle = 11;
+  ok('an advance keeps it alive', (await step()) === 'alive');
+  let staged = 'alive';
+  for (let i = 0; i < 4 && staged !== 'stalled'; i++) staged = await step();
+  ok('a static counter becomes stalled', staged === 'stalled');
+  up = false;
+  let fallen = 'stalled';
+  for (let i = 0; i < 14 && fallen !== 'gone'; i++) fallen = await step();
+  ok('a peer that stops answering becomes gone', fallen === 'gone');
+  await new Promise((r) => ticking.close(r));
+  await new Promise((r) => door.close(r));
+}
 
 console.log(`\nMirror - the gate: ${pass} passed / ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -24,6 +24,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assemble, displayName } from './assemble.js';
 import { lanJson, lanMarkdown } from './lan.js';
+import { createReader } from './reader.js';
+import { makeGetJson } from './transport.js';
 import { candidatesFor, fleetSummary, ipOf, loadRoster, matchRow } from './roster.js';
 import { classify } from './verdict.js';
 
@@ -66,33 +68,7 @@ function selfIp() {
   return null;
 }
 
-async function getJson(url, timeoutMs = TIMEOUT) {
-  const ctl = new AbortController();
-  let timer = null;
-  // Race a hard timeout against the fetch: aborting is a request, not a guarantee. A socket destroyed mid-flight
-  // can leave fetch pending forever, and one dead peer must never freeze the reader's whole refresh loop.
-  const hardStop = new Promise((resolve) => {
-    timer = setTimeout(() => {
-      ctl.abort();
-      resolve({ ok: false, status: 0, error: 'timeout' });
-    }, timeoutMs);
-  });
-  const work = (async () => {
-    try {
-      const res = await fetch(url, { signal: ctl.signal });
-      const text = await res.text();
-      if (!res.ok) return { ok: false, status: res.status };
-      return { ok: true, status: res.status, body: text ? JSON.parse(text) : null };
-    } catch (error) {
-      return { ok: false, status: 0, error: error.name === 'AbortError' ? 'timeout' : String(error.message) };
-    }
-  })();
-  try {
-    return await Promise.race([work, hardStop]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const getJson = makeGetJson(TIMEOUT);
 
 function parsePeersEnv() {
   return String(process.env.MIRROR_PEERS || '')
@@ -121,22 +97,10 @@ async function members() {
 // 'echidna' is the shared conversation: without it here, a node can host the talk and no other node can see it
 // 'unusual' and 'personality' are asked for like everything else: a name that is never requested is a fact that can
 // never reach the Menu (the same omission that once hid every node's miner).
-const READER_NAMES = ['id', 'doors', 'cycle', 'upkeep', 'services', 'scheduler', 'standby', 'echidna', 'miner', 'unusual', 'personality'];
+const reader = createReader({ getJson });
 
 async function pullNode(url, ref) {
-  const names = READER_NAMES.map((suffix) => `node.${ref}.${suffix}`);
-  const answers = await Promise.all(names.map((name) => getJson(`${url}/api/state/pull?name=${encodeURIComponent(name)}`)));
-  const entries = [];
-  let reachable = false;
-  answers.forEach((answer, i) => {
-    // 404 means the node answered and does not publish that name: reachable, just empty
-    if (answer.status === 404) { reachable = true; return; }
-    if (!answer.ok) return;
-    reachable = true;
-    const content = answer.body?.content;
-    if (content !== undefined && content !== null) entries.push({ path: names[i], content });
-  });
-  return { reachable, entries };
+  return reader.pullNode(url, ref);
 }
 
 let refreshN = 0;
