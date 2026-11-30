@@ -1707,7 +1707,7 @@ const server = http.createServer(async (req, res) => {
 
   /* A page-shaped request is a live receiver for the tier gate: the page itself polls /api/pages, and a turn, a voice
      event or a condense only ever comes from an open page (a named path like /Sophion serves the same page). */
-  if (p === '/' || p === '/index.html' || p === '/api/pages' || p === '/api/page-version' || p === '/api/voice' || p === '/api/condense'
+  if (p === '/' || p === '/index.html' || p === '/api/pages' || p === '/api/page-version' || p === '/api/voice' || p === '/api/condense' || p === '/api/desk/answer'
       || (req.method === 'GET' && /^\/[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(p) && !RESERVED.has(p.slice(1).toLowerCase()))) {
     markClient(req.socket.remoteAddress);
   }
@@ -1809,6 +1809,17 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && p === '/api/pages') {
       return send(res, 200, await composePages(userOf(u)));
+    }
+
+    /* Tier 1 on the desk road. When a page types into the desk the answer lands in the desk's own transcript and the
+       display watcher only carries the condensed line — so the reader saw the bite and heard nothing of the answer. This
+       hands the page the newest real answer in full (the tool-call rows are empty by design and never match). */
+    if (req.method === 'GET' && p === '/api/desk/answer') {
+      const inst = await resolveInstance();
+      const row = inst && inst.sessionId ? lastAssistant(inst.sessionId) : null;
+      if (!row) return send(res, 200, { ok: false, why: 'no assistant turn in the store' });
+      const asked = lastUserMessage(inst.sessionId, row.id);
+      return send(res, 200, { ok: true, id: Number(row.id), text: String(row.content || ''), asked, at: row.timestamp });
     }
 
     // The page's own version. The page polls this and reloads itself when the html moves, so a fix written on this

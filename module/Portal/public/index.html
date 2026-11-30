@@ -581,6 +581,7 @@
   /* Page 0 belongs to the last thing said, even when it was said at the desk. Poll it, and speak a display that is
      new since the last one we saw — that is the difference between "the voice is available" and "the voice talks". */
   let seenDisplayAt = null, spokenAt = null;
+  let shownAnswerId = 0;   /* the desk answer already mirrored into this conversation, by row id */
   async function followDisplay(){
     if(state.busy || document.hidden) return;
     try{
@@ -593,6 +594,18 @@
          was ever repainted from the poll — and it is a live fleet view now, read from State, so it repaints on every
          tick while it is showing, even when the answer itself has not moved. */
       if(state.page !== 0) drawPage();
+      /* TIER 1 ON THE DESK ROAD. The page types the question into the desk, so the answer belongs to the desk's own
+         transcript; the display line is only the condensed version. Mirror the full answer into this conversation —
+         without it the reader got a six-word bite and no way to see what was actually said. */
+      if(p0.said && String(p0.voice || '') !== 'standing' && shownAnswerId !== Number(p0.said)){
+        shownAnswerId = Number(p0.said);
+        if(state.deskkeys){
+          fetch('api/desk/answer', {cache:'no-store'}).then(r => r.json()).then(a => {
+            if(!a || !a.ok || Number(a.id) !== shownAnswerId) return;
+            addTurn('me', String(a.text || ''));
+          }).catch(() => {});
+        }
+      }
       if(seenDisplayAt === null){ seenDisplayAt = p0.at; spokenAt = p0.at; return; }
       if(p0.at === seenDisplayAt) return;
       seenDisplayAt = p0.at;
