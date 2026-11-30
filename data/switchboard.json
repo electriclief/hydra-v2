@@ -1,0 +1,19 @@
+{
+  "active": {
+    "ref": "123",
+    "service": "idle-mining",
+    "state": "idle",
+    "model": null,
+    "port": null,
+    "pid": null,
+    "since": "2026-11-29T23:52:02.760Z",
+    "at": "2026-11-29T23:52:02.760Z",
+    "intentAt": "2026-11-29T23:52:02.438Z",
+    "by": "mcp",
+    "lease": false,
+    "detail": "0 service row(s) stopped; the Idle Service may take the card",
+    "error": null,
+    "chain": []
+  },
+  "appliedAt": "2026-11-29T23:52:02.438Z"
+}
