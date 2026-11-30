@@ -199,7 +199,7 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
         sendError(res, 400, 'bad_json', 'body must be JSON: {name, content, serving?, render?, update?}');
         return;
       }
-      const input = (body ?? {}) as { name?: unknown; content?: unknown; serving?: unknown; render?: unknown; update?: unknown; tier?: unknown; parent?: unknown };
+      const input = (body ?? {}) as { name?: unknown; content?: unknown; serving?: unknown; render?: unknown; update?: unknown; tier?: unknown; parent?: unknown; owner?: unknown; takeover?: unknown };
       const name = typeof input.name === 'string' ? input.name : '';
       if (!name) {
         sendError(res, 400, 'bad_json', 'register needs a name: {name, content}');

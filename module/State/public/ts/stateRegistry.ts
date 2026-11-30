@@ -247,7 +247,8 @@ export interface StateSummary {
 
 export interface ChangeEvent {
   t: string;
-  kind: 'registered' | 'updated' | 'dropped';
+  /** `taken` is a declared hand-over: a different owner wrote a branch, and the register said takeover. */
+  kind: 'registered' | 'updated' | 'dropped' | 'taken';
   path: string;
   /** For dropped: the explicit hand, or the declared liveness said gone. */
   reason?: 'explicit' | 'gone';
