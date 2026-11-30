@@ -1,6 +1,8 @@
 import process from "node:process";
 import { createStateRegistry } from "./stateRegistry.js";
 import { startApiServer } from "./apiServer.js";
+import { loadNodeManifest, registerNodeIdentity } from "./nodeIdentity.js";
+import { attachPersistence } from "./persistence.js";
 function parseArgs(argv, env = process.env) {
   const get = (names) => {
     for (let i = 0; i < argv.length; i++) {
@@ -26,7 +28,10 @@ function parseArgs(argv, env = process.env) {
     port: num(["--port"], 8127),
     host: get(["--host"]) || "127.0.0.1",
     token: get(["--token"]) || null,
-    quiet: argv.includes("--quiet")
+    quiet: argv.includes("--quiet"),
+    node: get(["--node"]) || null,
+    file: get(["--file"]) || null,
+    replay: argv.includes("--replay") || get(["--replay"]) === "1" || get(["--replay"]) === "true"
   };
 }
 async function startState(options = {}) {
@@ -35,9 +40,22 @@ async function startState(options = {}) {
     host: "127.0.0.1",
     token: null,
     quiet: false,
+    node: null,
+    file: null,
+    replay: false,
     ...options
   };
   const state = createStateRegistry();
+  let identity = null;
+  const manifest = full.node ? loadNodeManifest(full.node) : null;
+  if (manifest) {
+    try {
+      identity = registerNodeIdentity(state, manifest, { port: full.port });
+    } catch (e) {
+      if (!full.quiet) console.error(`State: no identity published \u2014 ${String(e.message || e)}`);
+    }
+  }
+  const persistence = full.file ? attachPersistence(state, { file: full.file, replay: full.replay, by: identity?.root ?? "state" }) : null;
   const api = await startApiServer({
     state,
     port: full.port,
@@ -48,8 +66,11 @@ async function startState(options = {}) {
     state,
     api,
     options: full,
+    identity,
+    persistence,
     stop: async () => {
       await api.stop();
+      persistence?.stop();
       state.close();
     }
   };
@@ -65,7 +86,9 @@ function banner(running) {
     `  drop     POST ${api.url}/api/state/drop       {"name":"..."}`,
     `  live     GET  ${api.url}/api/state/stream     (SSE \u2014 the change feed)`,
     `  MCP      POST ${api.url}/mcp                   (agents: initialize \u2192 tools/list \u2192 tools/call)`,
-    "  hold     nothing persists \u2014 the registry boots blank; entries live with their registrants",
+    running.identity ? `  identity ${running.identity.root}                (registered at boot from the node manifest \u2014 the node exists at N=1)` : "  identity none \u2014 no --node manifest, so this box publishes no name (a legal node, not a broken one)",
+    running.persistence ? `  file     ${running.persistence.file}  (${running.options.replay ? `replayed ${running.persistence.restored} entries, ` : "no replay, "}written on every change)` : "  file     none \u2014 the board is memory only: a restart starts blank, and every door has to re-register",
+    "  hold     entries live as long as their registrants \u2014 a replayed entry is data, never a live claim",
     running.options.token ? "  token    required for /api and /mcp (x-state-token) \u2014 the GUI asks for it" : "  token    none \u2014 bind is local only; pass --token to guard it"
   ].join("\n");
 }

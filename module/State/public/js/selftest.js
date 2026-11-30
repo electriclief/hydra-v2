@@ -28,6 +28,8 @@ function recordAsserts(consoleLike = console) {
 async function defaultModules() {
   return [
     { name: "stateRegistry", load: () => import("./stateRegistry.js") },
+    { name: "nodeIdentity", load: () => import("./nodeIdentity.js") },
+    { name: "persistence", load: () => import("./persistence.js") },
     { name: "relay", load: () => import("./relay.js") },
     { name: "mcpTools", load: () => import("./mcpTools.js") },
     { name: "mcpServer", load: () => import("./mcpServer.js") },

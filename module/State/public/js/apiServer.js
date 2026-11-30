@@ -155,8 +155,8 @@ function createApiServer(options) {
       const parent = typeof input.parent === "string" && input.parent.trim() ? input.parent.trim() : void 0;
       try {
         const owner = typeof input.owner === "string" && input.owner.trim() ? input.owner.trim() : void 0;
-      const takeover = input.takeover === true;
-      const entry = state.register(name, input.content, { serving, render: input.render, update: input.update, tier, parent, owner, takeover });
+        const takeover = input.takeover === true;
+        const entry = state.register(name, input.content, { serving, render: input.render, update: input.update, tier, parent, owner, takeover });
         sendJson(res, 200, { ok: true, entry });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -178,16 +178,9 @@ function createApiServer(options) {
         sendError(res, 400, "bad_json", "drop needs a name: {name}");
         return;
       }
-      try {
-        const dropped = state.drop(name, { owner: typeof body.owner === "string" ? body.owner : void 0, takeover: body.takeover === true });
-        if (!dropped) {
-          sendError(res, 404, "no_such_entry", `nothing to drop: ${name} \u2014 GET /api/state for the active set`);
-          return;
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.startsWith("not_owner")) { sendError(res, 409, "not_owner", msg.replace(/^not_owner:\s*/, "")); return; }
-        sendError(res, 400, "bad_name", msg);
+      const dropped = state.drop(name);
+      if (!dropped) {
+        sendError(res, 404, "no_such_entry", `nothing to drop: ${name} \u2014 GET /api/state for the active set`);
         return;
       }
       sendJson(res, 200, { ok: true, dropped: true, name });

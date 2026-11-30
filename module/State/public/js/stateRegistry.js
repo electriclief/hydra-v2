@@ -225,6 +225,22 @@ class State {
     return { content, report };
   }
   /**
+   * EVERYTHING, IN ONE HAND — read-only. `discover` answers shapes and `pull` answers one entry at a time; a cold start
+   * and a persistence writer need the whole board at once, and rebuilding it from a thousand pulls would race the board
+   * it is trying to record. Contents are handed over as they are stored, never copied deep: an entry's content is the
+   * registrant's object.
+   */
+  snapshot() {
+    this.pruneDead();
+    return Array.from(this.entries.values()).map((slot) => ({
+      path: slot.path,
+      content: slot.content,
+      options: { ...slot.options, serving: { ...slot.options.serving ?? {} } },
+      registeredAt: slot.registeredAt,
+      updatedAt: slot.updatedAt
+    }));
+  }
+  /**
    * THE RUNG — where this entry sits, what is above it, what hangs under it, in one call.
    * Children are both kinds the operator's model allows: a local registration that names
    * this entry as its parent, and a link VALUE keyed in the content (a directory node).

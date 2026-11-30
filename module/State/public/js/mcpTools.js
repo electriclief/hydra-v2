@@ -93,8 +93,6 @@ function buildTools(state) {
           tier: { type: "string", description: "Which rung this entry lives on: app \xB7 node \xB7 lan \xB7 cluster \xB7 global. State never interprets it." },
           parent: { type: "string", description: "The rung above this entry, as a name that resolves (another entry, or a name behind a link)." }
         },
-        owner: { type: "string", description: "whose branch this is; the first claim holds it and a different owner is refused" },
-        takeover: { type: "boolean", description: "declared hand-over: take a branch another owner holds" },
         required: ["name", "content"]
       },
       run: async (args) => {
@@ -107,9 +105,7 @@ function buildTools(state) {
           render: args.render,
           update: args.update,
           tier: typeof args.tier === "string" && args.tier.trim() ? args.tier.trim() : void 0,
-          parent: typeof args.parent === "string" && args.parent.trim() ? args.parent.trim() : void 0,
-          owner: typeof args.owner === "string" && args.owner.trim() ? args.owner.trim() : void 0,
-          takeover: args.takeover === true
+          parent: typeof args.parent === "string" && args.parent.trim() ? args.parent.trim() : void 0
         });
         return jsonResult({ ok: true, entry });
       }
