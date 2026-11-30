@@ -1511,10 +1511,15 @@ async function followDeskTurns() {
     FOLLOWED_ID = id;
     const asked = lastUserMessage(inst.sessionId, id);
     const c = await condense(row.content, asked);
+    /* A SHORT ANSWER IS ITS OWN SPOKEN LINE. The condenser paraphrases, and a paraphrase cannot carry a greeting: asked
+       to say hello to a guest it rewrote the words into a different sentence every time. Under 280 characters there is
+       nothing to condense — speak what was written, and let the condenser supply the bite and the icon. */
+    const raw = String(row.content || '').replace(/\s+/g, ' ').trim();
+    const spoken = raw.length > 0 && raw.length <= 280 ? raw : c.spoken;
     const voice = tiersResumeQuiet ? 'session' : 'condensed';
     tiersResumeQuiet = false;
-    setDisplay('Echidna', c.spoken, voice, { bite: c.bite, icon: c.icon, said: row.id });
-    log('display follows the desk', String(row.id), c.by, c.ms + 'ms', voice === 'session' ? '(held quiet)' : '', c.spoken.slice(0, 60));
+    setDisplay('Echidna', spoken, voice, { bite: c.bite, icon: c.icon, said: row.id });
+    log('display follows the desk', String(row.id), c.by, c.ms + 'ms', voice === 'session' ? '(held quiet)' : '', (spoken === raw ? 'verbatim: ' : '') + spoken.slice(0, 60));
   } catch (e) {
     log('display watch failed', String(e && (e.message || e)).slice(0, 140));
   } finally { watching = false; }
