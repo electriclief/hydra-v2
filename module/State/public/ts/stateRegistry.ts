@@ -86,6 +86,15 @@ export interface RegisterOptions {
   takeover?: boolean;
 }
 
+/** One entry, whole — the read-only form a cold start replays and a persistence writer stores. */
+export interface StateSnapshotEntry {
+  path: string;
+  content: unknown;
+  options: Slot['options'];
+  registeredAt: string;
+  updatedAt: string;
+}
+
 /** What the registry knows about one entry — the SHAPE, never the contents (those are pulled). */
 export interface StateEntryInfo {
   path: string;
@@ -527,6 +536,23 @@ export class State {
 
     await walk(content, depth);
     return { content, report };
+  }
+
+  /**
+   * EVERYTHING, IN ONE HAND — read-only. `discover` answers shapes and `pull` answers one entry at a time; a cold start
+   * and a persistence writer need the whole board at once, and rebuilding it from a thousand pulls would race the board
+   * it is trying to record. Contents are handed over as they are stored, never copied deep: an entry's content is the
+   * registrant's object.
+   */
+  snapshot(): StateSnapshotEntry[] {
+    this.pruneDead();
+    return Array.from(this.entries.values()).map((slot) => ({
+      path: slot.path,
+      content: slot.content,
+      options: { ...slot.options, serving: { ...(slot.options.serving ?? {}) } },
+      registeredAt: slot.registeredAt,
+      updatedAt: slot.updatedAt,
+    }));
   }
 
   /**

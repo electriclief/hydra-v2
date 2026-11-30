@@ -1,0 +1,8 @@
+{
+ "_note": "The manifest this node publishes at boot. State registers node.<ref> from this file, so the node exists at N=1 before any module registers a child. Identity only — the standby block, passwords and tokens never live here.",
+ "ref": "123",
+ "name": "rig-123",
+ "role": "gpu + hydra canonical",
+ "host": "DESKTOP-QUCA6R5",
+ "ip": "192.168.1.123"
+}

@@ -67,3 +67,7 @@ module/Phoenix/data-lan/
 module/Phoenix/data/receipts/
 module/FirstRun/data/
 module/CommsNode/data/
+
+# State writes its board here at runtime (one file per writer)
+module/State/data/board.json
+module/State/data/board.json.tmp

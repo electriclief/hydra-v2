@@ -10,6 +10,8 @@
 import process from 'node:process';
 import { createStateRegistry, type State } from './stateRegistry.js';
 import { startApiServer, type ApiServer } from './apiServer.js';
+import { loadNodeManifest, registerNodeIdentity } from './nodeIdentity.js';
+import { attachPersistence, type Persistence } from './persistence.js';
 
 // --- Interface Definitions ---
 
@@ -19,12 +21,22 @@ export interface MainOptions {
   token: string | null;
   /** Start it and say nothing (tests). */
   quiet: boolean;
+  /** The node manifest this box publishes at boot — makes `node.<ref>` exist at N=1. */
+  node: string | null;
+  /** Where the board is written, and read back when --replay is on. One file per writer. */
+  file: string | null;
+  /** Open the file door at boot: rebuild the board before any module re-registers. */
+  replay: boolean;
 }
 
 export interface RunningState {
   state: State;
   api: ApiServer;
   options: MainOptions;
+  /** The node root this door published, when a manifest was found. */
+  identity: { root: string; state: string } | null;
+  /** The two doors to disk, when --file was passed. */
+  persistence: Persistence | null;
   stop(): Promise<void>;
 }
 
@@ -57,6 +69,9 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     host: get(['--host']) || '127.0.0.1',
     token: get(['--token']) || null,
     quiet: argv.includes('--quiet'),
+    node: get(['--node']) || null,
+    file: get(['--file']) || null,
+    replay: argv.includes('--replay') || get(['--replay']) === '1' || get(['--replay']) === 'true',
   };
 }
 
@@ -67,9 +82,28 @@ export async function startState(options: Partial<MainOptions> = {}): Promise<Ru
     host: '127.0.0.1',
     token: null,
     quiet: false,
+    node: null,
+    file: null,
+    replay: false,
     ...options,
   };
   const state = createStateRegistry();
+  /* The node knows itself before the port opens: a reader that pulls this box the second it answers gets a root with an
+     identity in it, not an absence it has to interpret. No manifest is a legal node — it publishes no name and says so. */
+  let identity: { root: string; state: string } | null = null;
+  const manifest = full.node ? loadNodeManifest(full.node) : null;
+  if (manifest) {
+    try {
+      identity = registerNodeIdentity(state, manifest, { port: full.port });
+    } catch (e) {
+      if (!full.quiet) console.error(`State: no identity published — ${String((e as Error).message || e)}`);
+    }
+  }
+  /* Both doors to disk, and both are opt-in: the file is read BEFORE the API opens, so a replay lands before the first
+     pull can race it. The writer then follows every change until stop(). */
+  const persistence = full.file
+    ? attachPersistence(state, { file: full.file, replay: full.replay, by: identity?.root ?? 'state' })
+    : null;
   const api = await startApiServer({
     state,
     port: full.port,
@@ -80,8 +114,11 @@ export async function startState(options: Partial<MainOptions> = {}): Promise<Ru
     state,
     api,
     options: full,
+    identity,
+    persistence,
     stop: async () => {
       await api.stop();
+      persistence?.stop();
       state.close();
     },
   };
@@ -99,7 +136,13 @@ export function banner(running: RunningState): string {
     `  drop     POST ${api.url}/api/state/drop       {"name":"..."}`,
     `  live     GET  ${api.url}/api/state/stream     (SSE — the change feed)`,
     `  MCP      POST ${api.url}/mcp                   (agents: initialize → tools/list → tools/call)`,
-    '  hold     nothing persists — the registry boots blank; entries live with their registrants',
+    running.identity
+      ? `  identity ${running.identity.root}                (registered at boot from the node manifest — the node exists at N=1)`
+      : '  identity none — no --node manifest, so this box publishes no name (a legal node, not a broken one)',
+    running.persistence
+      ? `  file     ${running.persistence.file}  (${running.options.replay ? `replayed ${running.persistence.restored} entries, ` : 'no replay, '}written on every change)`
+      : '  file     none — the board is memory only: a restart starts blank, and every door has to re-register',
+    '  hold     entries live as long as their registrants — a replayed entry is data, never a live claim',
     running.options.token ? '  token    required for /api and /mcp (x-state-token) — the GUI asks for it' : '  token    none — bind is local only; pass --token to guard it',
   ].join('\n');
 }
