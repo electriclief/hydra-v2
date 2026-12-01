@@ -56,6 +56,10 @@ const loadShelf = (rel) => import(pathToFileURL(path.join(SHELF, rel)).href);
 const NODE = process.env.HYDRA_NODE || 'node';
 const DOOR_TABLE = [
   { key: 'state',     dir: 'State',           port: 8127 },
+  // THE LAN RUNG IS A DOOR OF THE SAME CODE, ONE LEVEL UP. It holds no facts of its own: Mirror republishes into it,
+  // so it refills in one tick after a restart and needs no file. It was built in November and left out of this table,
+  // so every conversation about "LAN level" ended at Mirror — the reader — with no rung to read.
+  { key: 'lanstate',  dir: 'State',           port: 8148 },
   // Event_Handler is ALSO loaded in-process below as the shell's event adapter; the door is
   // declared so its four MCP tools exist and the operator can see the process. The two log to
   // different files — reconcile before trusting either log as the whole story.
@@ -68,7 +72,9 @@ const DOOR_TABLE = [
   { key: 'sessiondiary', dir: 'SessionDiary', port: 8134, args: ['--scan', '120'] },
   { key: 'thoughts', dir: 'TrainOfThought', port: 8135 },
   // the basic server and its reader: everything above says WHAT this node offers, these two say WHO it is
-  { key: 'resolver', dir: 'StateResolver', port: 8136, script: 'src/main.js' },
+  // The root claim is OPT-IN and we opt in: with it off the resolver answers /health while publishing nothing, and the
+  // node's own branch is whatever the board replayed last time — a frozen cycle that reads as a healthy door.
+  { key: 'resolver', dir: 'StateResolver', port: 8136, script: 'src/main.js', args: ['--root-claim'] },
   { key: 'mirror', dir: 'Mirror', port: 8137, script: 'src/main.js' },
   // Echidna is the agent's FACE, not the Menu's child: it is its own door so the Menu (or any node) can display
   // it, and so the talk thread keeps existing when the Menu is closed.
@@ -82,6 +88,11 @@ const DOOR_TABLE = [
   // node with no upkeep and Echidna's board said "phoenix is not answering" forever. A beat is a process like any
   // other: declared here, raised through ProcessWrapper, visible in the Process tab, closed with the window.
   { key: 'phoenix', dir: 'Phoenix', port: 8146, script: 'server/main.js' },
+  // THE LAN BEAT, same code as the node beat and a different book. PHOENIX_DATA is the only thing that makes it the
+  // LAN one — start it without the env and it looks healthy while running the node book (8 entries becomes 2 and no
+  // receipt ever appears). It reads the LAN state door, so it must come after 8148 has an address.
+  { key: 'phoenix-lan', dir: 'Phoenix', port: 8149, script: 'server/main.js',
+    args: ['--state', 'http://127.0.0.1:8148'], env: { PHOENIX_DATA: 'data-lan' } },
   // Access is the operator's ask made a door: a command line in, console out, from a node that already holds the
   // privilege. It is NOT an elevation path of its own - it talks to the EchidnaAccess agent on :8142 of each node, so
   // the door can never be the thing that silently gains SYSTEM.
@@ -194,7 +205,7 @@ function spawnDoorHidden(dir, port, extra = [], script = 'public/js/main.js') {
 }
 
 /** Ask ProcessWrapper to run the door, so its console is a tab in this window. */
-async function launchDoorViaPw(dir, port, name, extra = [], script = 'public/js/main.js') {
+async function launchDoorViaPw(dir, port, name, extra = [], script = 'public/js/main.js', env = null) {
   const body = {
     name,
     command: NODE,
@@ -202,6 +213,9 @@ async function launchDoorViaPw(dir, port, name, extra = [], script = 'public/js/
     cwd: path.join(SHELF, dir),
     tag: 'door',
   };
+  // A tier instance is the same code as its sibling and differs only by environment (PHOENIX_DATA=data-lan is what
+  // makes the LAN Phoenix the LAN one, not the node one). Dropping env would start a healthy door serving the wrong book.
+  if (env && typeof env === 'object') body.env = env;
   const r = await fetch(`${DOORS.pwUrl}/api/processes`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -254,7 +268,7 @@ async function ensureDoors() {
       return { d, skipped: true };
     }
     try {
-      const rec = await launchDoorViaPw(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.script || 'public/js/main.js');
+      const rec = await launchDoorViaPw(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.script || 'public/js/main.js', d.env || null);
       console.log(`[doors] ${d.key} -> ProcessWrapper tab (${(rec && rec.id) || 'launched'})`);
     } catch (e) {
       console.log(`[doors] ${d.key} via PW failed (${e.message}) — hidden fallback`);

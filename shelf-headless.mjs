@@ -39,7 +39,11 @@ const DOOR_TABLE = [
   { key: 'services', dir: 'Services', port: 8128 },
   { key: 'rm', dir: 'ResourceManager', port: 8129 },
   { key: 'join', dir: 'Join', port: 8131 },
-  { key: 'resolver', dir: 'StateResolver', port: 8136 },
+  { key: 'resolver', dir: 'StateResolver', port: 8136, args: ['--root-claim'] },
+  // The LAN rung: the same State door one level up, memory-only (Mirror republishes into it every tick), plus the LAN
+  // beat that runs the data-lan book. Both were built in November and neither was on any boot list.
+  { key: 'lanstate', dir: 'State', port: 8148 },
+  { key: 'phoenix-lan', dir: 'Phoenix', port: 8149, args: ['--state', 'http://127.0.0.1:8148'], env: { PHOENIX_DATA: 'data-lan' } },
   // the scheduler runs the LOCAL runner here: it owns the card, so it is the one that evicts and starts models
   { key: 'scheduler', dir: 'Scheduler', port: 8132, args: ['--runner', 'local'] },
   { key: 'menu', dir: 'Menu', port: 8133 },
@@ -94,11 +98,15 @@ function spawnHidden(dir, port, extra = []) {
   });
 }
 
-async function pwLaunch(dir, port, name, extra = []) {
+async function pwLaunch(dir, port, name, extra = [], env = null) {
+  const body = { name, command: NODE, args: doorArgs(dir, port, extra), cwd: path.join(MODULE, dir), tag: 'door' };
+  // e.g. PHOENIX_DATA=data-lan is the only difference between the LAN beat and the node beat; drop it and the door
+  // starts cleanly serving the wrong book (the failure reads as "the LAN checks stopped running", not as a bad launch).
+  if (env && typeof env === 'object') body.env = env;
   const r = await fetch(`${DOORS.pwUrl}/api/processes`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name, command: NODE, args: doorArgs(dir, port, extra), cwd: path.join(MODULE, dir), tag: 'door' }),
+    body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`POST /api/processes -> ${r.status} ${await r.text()}`);
   return (await r.json()).process;
@@ -177,7 +185,7 @@ async function main() {
       continue;
     }
     try {
-      const rec = await pwLaunch(d.dir, d.port, `${d.key}-${d.port}`, d.args || []);
+      const rec = await pwLaunch(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.env || null);
       log(`[shelf] ${d.key} -> ProcessWrapper tab (${rec?.id || 'launched'})`);
     } catch (e) {
       log(`[shelf] ${d.key} via PW failed (${e.message}) — hidden fallback`);

@@ -384,6 +384,20 @@ const server = http.createServer(async (req, res) => {
     }
     return send(200, { ok: true, count: state.size, nodes: [...state.values()] });
   }
+  // A PHOENIX CHECK CAN ONLY ASK FOR A STATUS, NOT FOR A FIELD. `/state?ref=` answers 200 for "there is a row",
+  // which is true for a miner that is not answering at all — a passing check on a dead box. `/probe/<ref>` is the
+  // one answer a beat can act on: 200 only when the last reading is both readable and fresh, 503 with the reason
+  // otherwise. Same shape as ResourceManager's /api/unusual (200 quiet, 503 unusual).
+  if (url.pathname.startsWith('/probe/')) {
+    const ref = decodeURIComponent(url.pathname.slice('/probe/'.length));
+    const r = state.get(ref);
+    if (!r) return send(503, { ok: false, ref, why: 'no reading yet — the first cycle is still running' });
+    const at = Date.parse(r.at || '');
+    const ageMs = Number.isFinite(at) ? Date.now() - at : Infinity;
+    if (!r.readable) return send(503, { ok: false, ref, why: r.why || 'the miner is not answering', at: r.at });
+    if (ageMs > 180000) return send(503, { ok: false, ref, why: `reading is ${Math.round(ageMs / 1000)} s old`, at: r.at });
+    return send(200, { ok: true, ref, algo: r.algo, hashrate: r.hashrate, accepted: r.accepted, at: r.at });
+  }
   if (url.pathname === '/switch') {
     if (req.method !== 'POST') return send(405, { ok: false, error: 'POST only — GET would switch a miner on a page prefetch' });
     const ref = url.searchParams.get('ref');
