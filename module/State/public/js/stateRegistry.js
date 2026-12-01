@@ -71,7 +71,8 @@ class State {
     normalized.owner = owner;
     const slot = this.entries.get(path);
     if (slot) {
-      const held = slot.options.owner;
+      const rawHeld = slot.options.owner;
+      const held = typeof rawHeld === "string" && rawHeld.trim() && rawHeld.trim() !== "unknown" ? rawHeld : void 0;
       if (held && owner !== held && options.takeover !== true) {
         throw new Error(`not_owner: ${path} belongs to ${held} \u2014 write it as ${held}, or pass takeover:true to take it`);
       }

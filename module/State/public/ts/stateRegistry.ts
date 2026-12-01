@@ -363,8 +363,11 @@ export class State {
     const slot = this.entries.get(path);
     if (slot) {
       /* A branch belongs to whoever claimed it. An entry that predates the rule has no owner and the first writer that
-         declares one adopts it; after that a different name is refused until someone says takeover. */
-      const held = slot.options.owner;
+         declares one adopts it; after that a different name is refused until someone says takeover.
+         `unknown` is the sentinel an older board file wrote for "never declared" — read literally it locks the branch
+         to a name nobody can write as, so it is treated as no owner and the real publisher adopts it. */
+      const rawHeld = slot.options.owner;
+      const held = typeof rawHeld === 'string' && rawHeld.trim() && rawHeld.trim() !== 'unknown' ? rawHeld : undefined;
       if (held && owner !== held && options.takeover !== true) {
         throw new Error(`not_owner: ${path} belongs to ${held} — write it as ${held}, or pass takeover:true to take it`);
       }

@@ -121,7 +121,10 @@ export function replayBoard(state: State, board: PersistedBoard): { restored: nu
   for (const entry of board.entries) {
     try {
       state.register(entry.path, entry.content, {
-        owner: entry.options?.owner ?? 'unknown',
+        // NO INVENTED OWNER. Writing the sentinel `unknown` made every replayed branch belong to a name nobody can
+        // write as, so after one restart with --replay the real publisher was refused `not_owner` on every tick and
+        // its entry froze while the door stayed healthy. An entry with no declared owner must come back as none.
+        owner: entry.options?.owner ?? undefined,
         takeover: true,
         serving: entry.options?.serving,
         tier: entry.options?.tier,
