@@ -1,0 +1,66 @@
+{
+ "nodes": [
+  {
+   "ref": "123",
+   "host": "127.0.0.1",
+   "minerApiPort": 60130,
+   "note": "The controller itself. Its miner is started by the standby guard (unMiner -> SRBMiner-MULTI) and its API is loopback only on 60130. Without this row the one box the operator is standing in front of was the only one whose hashrate never reached the tree."
+  },
+  {
+   "ref": "gtx1660",
+   "host": "192.168.1.149",
+   "agentPort": 8142,
+   "minerApiPort": 60231,
+   "note": "GTX 1660 SUPER 6 GB (Turing CC 7.5). Had NO miner at all; SRBMiner 3.8.8 installed from the official release and the OpenCL ICD registered. Algo set by trial."
+  },
+  {
+   "ref": "gvtx980",
+   "host": "192.168.1.134",
+   "agentPort": 8142,
+   "minerApiPort": 60230,
+   "note": "GTX 980 Ti 6 GB (Maxwell CC 5.2). Was NOT mining: lolMiner sat running since 11-12 with 42 s CPU and no API. OpenCL ICD was unregistered - now registered; CUDA enumerates the card. Algo set by trial."
+  },
+  {
+   "ref": "jims",
+   "host": "192.168.1.116",
+   "agentPort": 8142,
+   "minerApiPort": 60201,
+   "note": "GTX 1050 2 GB (Pascal). In production on xelishashv3 at 1,743 H/s (113 shares). 2 GB rules out the bigger DAG algorithms; QPoW/pearlhash to be measured."
+  },
+  {
+   "ref": "miner1",
+   "host": "192.168.1.124",
+   "agentPort": 8142,
+   "minerApiPort": 60232,
+   "note": "Three NVIDIA cards: GTX 1650 4 GB + GTX 1050 Ti 4 GB + GT 1030 2 GB. Nothing was hashing; SRBMiner present, ICD now registered, all three enumerate. Algo set by trial."
+  },
+  {
+   "ref": "rex",
+   "host": "192.168.1.120",
+   "agentPort": 8142,
+   "minerApiPort": 60160,
+   "note": "RX 580 8 GB (Polaris 10). Supervisor rex-mine.ps1 under SYSTEM/onstart task rex-mine-gpu; algo read from desired-algo.txt. QPoW winner: 89.6 MH/s."
+  },
+  {
+   "ref": "robert",
+   "host": "192.168.1.104",
+   "agentPort": 8142,
+   "minerApiPort": 60130,
+   "note": "RX 590 8 GB. Already in production: SRBMiner 3.8.0 quantus, 90.1 MH/s, 784 accepted shares (49 h uptime) - QPoW, no change needed. A separate xmrig CPU miner also runs on this box."
+  },
+  {
+   "ref": "richard",
+   "host": "192.168.1.137",
+   "agentPort": 8142,
+   "minerApiPort": 60130,
+   "note": "Found 2026-11-15 at .137 (the roster still said .127). sshd is up but neither fleet key is authorised, so it is tracked through its miner API only. SRBMiner 3.8.0 on xelishashv3 pointed at xelishash.unmineable.com:3333 - the pool that stopped answering LAN-wide - with 0 accepted / 0 rejected and time_connected 0 after 36 h uptime: it has never connected, so it earns nothing. Same fault as jims; needs the algo switched to quantus, which needs ssh or the /x agent."
+  },
+  {
+   "ref": "xpsw",
+   "host": "192.168.1.142",
+   "agentPort": 8142,
+   "minerApiPort": 60151,
+   "note": "Moved .107 -> .142. Runs its own Hydra V2 node. lolMiner 1.98a Etchash; API was blocked LAN-side by two program-level Block rules Windows made on first run - disabled 2026-11-15 and replaced with a narrow allow from 192.168.1.123 only. Etchash is the worst payer on the board; quantus needs SRBMiner."
+  }
+ ]
+}
