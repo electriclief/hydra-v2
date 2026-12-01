@@ -281,6 +281,9 @@ async function refresh() {
 // refresh, so the entry dies the moment Mirror stops - an absent fleet means the collector is gone, which is a fact
 // worth being able to see rather than a blank screen.
 const LAN_STATE = process.env.MIRROR_LAN_STATE || 'http://127.0.0.1:8148';
+/* THE LAN HAS A NAME. `lan-1` was a rung number, and a rung number is not an address: the day a broker talks to another
+   LAN, the unit it names is the LAN itself. This one is Genesis_Lan; a second LAN gets its own name, never a new rung. */
+const LAN_NAME = (process.env.MIRROR_LAN_NAME || 'Genesis_Lan').trim();
 const MINERSTATE = process.env.MIRROR_MINERSTATE || 'http://127.0.0.1:8147/state';
 let lanStateOk = null;
 
@@ -381,8 +384,8 @@ async function publishLanState(lan, minerFor = () => null) {
   jobs.push(put('lan.miners', { at: lan.at, count: Object.keys(byRef).length, byRef, source: 'Mirror' }));
 
   jobs.push(put('scope.self', {
-    tier: 'lan', ref: 'lan-1', url: lanUrl,
-    parent: null, at: lan.at, source: 'Mirror', note: 'one per LAN; the node tier is below it',
+    tier: 'lan', ref: LAN_NAME, name: LAN_NAME, url: lanUrl,
+    parent: null, at: lan.at, source: 'Mirror', note: 'one per LAN, and it is named: a broker addresses the LAN by name, a peer LAN by its own',
   }));
   jobs.push(put('scope.children', children));
 

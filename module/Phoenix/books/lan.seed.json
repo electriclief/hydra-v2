@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "lan": "Genesis_Lan",
+  "note": "The LAN check book, as code. Copy to data-lan/registry.json (which is data and never in git) or let scripts/seed-book.mjs register anything missing into a running LAN Phoenix. Every entry here must name something that exists: a check pointed at a retired door reads as a permanent failure and teaches the operator to ignore pages.",
+  "entries": [
+    {
+      "id": "mine.rex.alive",
+      "owner": "fleet-mining",
+      "title": "rex miner API answers (two attempts before it is called down)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8147/probe/rex"
+      },
+      "lease_s": 30,
+      "enabled": true
+    },
+    {
+      "id": "mine.robert.alive",
+      "owner": "fleet-mining",
+      "title": "robert miner API answers (two attempts before it is called down)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8147/probe/robert"
+      },
+      "lease_s": 30,
+      "enabled": true
+    },
+    {
+      "id": "mine.jims.alive",
+      "owner": "fleet-mining",
+      "title": "jims miner API answers (two attempts before it is called down)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8147/probe/jims"
+      },
+      "lease_s": 30,
+      "enabled": true
+    },
+    {
+      "id": "mine.gtx1660.alive",
+      "owner": "fleet-mining",
+      "title": "gtx1660 miner API answers (two attempts before it is called down)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8147/probe/gtx1660"
+      },
+      "lease_s": 30,
+      "enabled": true
+    },
+    {
+      "id": "mine.miner1.alive",
+      "owner": "fleet-mining",
+      "title": "miner1 miner API answers (two attempts before it is called down)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8147/probe/miner1"
+      },
+      "lease_s": 30,
+      "enabled": true
+    },
+    {
+      "id": "mine.richard.alive",
+      "owner": "fleet-mining",
+      "title": "richard miner API answers (two attempts before it is called down)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8147/probe/richard",
+        "timeoutMs": 12000
+      },
+      "fix": {
+        "agent": {
+          "node": "richard",
+          "cmd": "schtasks /run /tn \"hydra-mine-gpu\""
+        },
+        "waitMs": 25000
+      },
+      "lease_s": 45,
+      "enabled": true
+    },
+    {
+      "id": "agent.xpsw.alive",
+      "owner": "contract",
+      "title": "xpsw EchidnaAccess answers /health (:8142)",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://192.168.1.142:8142/health",
+        "timeoutMs": 5000
+      },
+      "fix": {
+        "task": {
+          "node": "xpsw",
+          "name": "EchidnaAccess"
+        },
+        "waitMs": 6000,
+        "timeoutMs": 15000
+      },
+      "lease_s": 20,
+      "enabled": true
+    },
+    {
+      "id": "resource.unusual",
+      "owner": "resource-manager",
+      "title": "node 123 looks like itself (learned band, not a constant)",
+      "kind": "code",
+      "trigger": {
+        "every": "10m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8129/api/unusual",
+        "timeoutMs": 8000
+      },
+      "lease_s": 20,
+      "enabled": true
+    },
+    {
+      "id": "fleet.version.sync",
+      "owner": "Phoenix",
+      "title": "Every managed node is on my build, or is being told to update",
+      "kind": "code",
+      "trigger": {
+        "every": "10m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8146/api/version/sync",
+        "timeoutMs": 120000
+      },
+      "lease_s": 300,
+      "enabled": true
+    },
+    {
+      "id": "echidna.session.recycle",
+      "owner": "Phoenix",
+      "title": "Her context is not full - or Mom has been told and a new session is the gap",
+      "kind": "code",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8146/api/session/cycle",
+        "timeoutMs": 30000
+      },
+      "lease_s": 120,
+      "enabled": true
+    }
+  ]
+}
