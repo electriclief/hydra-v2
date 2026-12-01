@@ -238,7 +238,14 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
         sendError(res, 400, 'bad_json', 'drop needs a name: {name}');
         return;
       }
-      const dropped = state.drop(name);
+      // AN OWNED BRANCH IS DROPPABLE BY ITS OWNER, AND THE DOOR HAS TO SAY SO. This route used to call state.drop(name)
+      // with nothing, so the registry compared the holder to `undefined` and refused every owned entry with not_owner —
+      // the only way to remove a branch over HTTP was to restart the whole board. `by` is the caller's name (the same
+      // name it registers under); `takeover:true` is the declared hand-over, and it is the caller's explicit act.
+      const bodyBy = typeof (body as { by?: unknown } | null)?.by === 'string' ? ((body as { by: string }).by) : undefined;
+      const bodyOwner = typeof (body as { owner?: unknown } | null)?.owner === 'string' ? ((body as { owner: string }).owner) : undefined;
+      const takeover = (body as { takeover?: unknown } | null)?.takeover === true;
+      const dropped = state.drop(name, { owner: bodyBy ?? bodyOwner, takeover });
       if (!dropped) {
         sendError(res, 404, 'no_such_entry', `nothing to drop: ${name} — GET /api/state for the active set`);
         return;

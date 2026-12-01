@@ -178,7 +178,10 @@ function createApiServer(options) {
         sendError(res, 400, "bad_json", "drop needs a name: {name}");
         return;
       }
-      const dropped = state.drop(name);
+      const bodyBy = typeof body?.by === "string" ? body.by : void 0;
+      const bodyOwner = typeof body?.owner === "string" ? body.owner : void 0;
+      const takeover = body?.takeover === true;
+      const dropped = state.drop(name, { owner: bodyBy ?? bodyOwner, takeover });
       if (!dropped) {
         sendError(res, 404, "no_such_entry", `nothing to drop: ${name} \u2014 GET /api/state for the active set`);
         return;
