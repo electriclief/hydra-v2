@@ -103,6 +103,14 @@
     font:600 10.5px/1 var(--mono);padding:6px 9px;cursor:pointer;min-width:0}
   .linkchips button b{color:var(--accent);margin-right:4px}
   .linkchips button:active{border-color:var(--accent)}
+  /* A RECORDING GETS A BUTTON, not a link in prose. Tier 3 is the page the operator looks at; if an answer handed over
+     an audio file, the thing he needs is one press away and it says what it is. */
+  .audiorow{display:flex;align-items:center;gap:10px;margin-top:12px}
+  .audiobtn{display:inline-flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);
+            border-radius:999px;color:var(--ink);font:inherit;font-size:13.5px;padding:8px 14px;cursor:pointer}
+  .audiobtn .g{color:var(--accent);font-size:12px}
+  .audiobtn:active,.audiobtn.playing{border-color:var(--accent);color:var(--accent)}
+  .audiorow .afile{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* the fleet tree: one line per node, services folded behind it */
   .tree details{margin:0}
   .tree summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 2px;border-top:1px solid var(--line);
@@ -440,9 +448,15 @@
       const chips = (p.links||[]).length
         ? '<div class="linkchips">' + p.links.map(l => '<button data-p="' + l.page + '"><b>' + l.page + '</b>' + esc(l.label) + '</button>').join('') + '</div>'
         : '';
+      const audioRow = p.audio
+        ? '<div class="audiorow"><button class="audiobtn" data-url="' + esc(p.audio) + '"><span class="g">▶</span>play the recording</button>'
+          + '<span class="afile">' + esc(String(p.audio).split('/').pop()) + '</span></div>'
+        : '';
       $('pageBody').innerHTML = (p.bite
         ? '<div class="bite"><span class="ic">' + esc(p.icon || '🐍') + '</span><span class="tx">' + esc(p.bite) + '</span></div>'
-        : '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>') + chips;
+        : '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>') + audioRow + chips;
+      const ab = $('pageBody').querySelector('.audiobtn');
+      if (ab) ab.onclick = () => { ab.classList.add('playing'); playRecording(ab.dataset.url).finally(() => ab.classList.remove('playing')); };
       for (const b of $('pageBody').querySelectorAll('.linkchips button')) {
         b.onclick = () => { state.page = Number(b.dataset.p); drawPage(); };
       }
@@ -837,6 +851,31 @@
     return true;
   }
 
+  /** A RECORDING the answer handed over: same one-voice rule as speech, but the bytes come from a file the door serves. */
+  async function playRecording(url){
+    if(!url) return;
+    unlockAudio();
+    const seq = ++speakSeq;            /* a recording outranks a stale line: it takes the voice */
+    stopSpeaking();
+    voiceLog('asked');
+    try{
+      const r = await fetch(url, {cache:'no-store'});
+      if(!r.ok) throw new Error('HTTP ' + r.status + ' from the door');
+      const bytes = await r.arrayBuffer();
+      if(seq !== speakSeq){ voiceLog('dropped-stale'); return; }
+      const type = r.headers.get('content-type') || 'audio/mpeg';
+      const name = String(url).split('/').pop();
+      lastAudio = {bytes: bytes.slice(0), type, who: 'file · ' + name};
+      saidWhat = name.slice(0, 80); saidAt = Date.now();
+      voiceLog('playing ' + bytes.byteLength + 'b recording');
+      await playAudio(bytes.slice(0), type, 'recording');
+      voiceLog('played');
+      addNote('<div class="tool"><span class="g">▶</span> played ' + esc(name) + ' · ' + Math.round(bytes.byteLength/1024) + ' KB</div>');
+    }catch(e){
+      addNote('<div class="err">could not play the recording: ' + esc(e.message) + '</div>');
+    }
+  }
+
   $('repeat').onclick = async () => {
     unlockAudio();
     if(!lastAudio){ addNote('<div class="tool"><span class="g">↻</span> nothing spoken yet — tap 🔊 first</div>'); return; }
@@ -892,7 +931,7 @@
   }
 
   /* A seam for the door's own tests: two answers arriving at once must not both be spoken. */
-  window.__portalVoice = { say: (t, f) => speakAnswer(t, f), state: () => ({ seq: speakSeq, saidAt, saidWhat }) };
+  window.__portalVoice = { say: (t, f) => speakAnswer(t, f), file: (u) => playRecording(u), state: () => ({ seq: speakSeq, saidAt, saidWhat }) };
 
   /** The V1 road: a request to the gateway, answered in ~2s, no queue and no desk turn to wait behind. */
   async function askGateway(q){

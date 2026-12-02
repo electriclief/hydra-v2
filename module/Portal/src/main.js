@@ -599,6 +599,12 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.json': 'application/json; charset=utf-8',
+  // a voice note is a FILE the portal hands out, so it must arrive as audio or a phone will offer to download it
+  // instead of playing it (measured: an .mp3 served as application/octet-stream played in Chrome desktop, not on the handset)
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
 };
 
 function serveFile(res, file) {
@@ -644,7 +650,16 @@ function setDisplay(title, text, voice, extra = {}, user = '') {
   }
   if (cur.trim() && lines.length < 3) lines.push(cur.trim());
   DISPLAYS.set(displayKey(user), { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session',
-              bite: extra.bite || null, icon: extra.icon || null });
+              bite: extra.bite || null, icon: extra.icon || null, audio: extra.audio || null });
+}
+
+/* A RECORDING IS AN ANSWER TOO. When an answer hands over an audio file, tier 3 carries it as a thing you can press:
+ * the operator asked for "an icon that launches the audio file", because a link in prose is a link he has to hunt for
+ * while a reading is playing. Detected from the answer itself so nothing has to be wired per request. */
+const AUDIO_URL = /\bhttps?:\/\/[^\s<>"')\]]+\.(?:mp3|wav|m4a|ogg)(?:\?[^\s<>"')\]]*)?/i;
+function audioLinkIn(text) {
+  const m = String(text || '').match(AUDIO_URL);
+  return m ? m[0] : null;
 }
 
 function standingDisplay(counts, rows) {
@@ -711,6 +726,7 @@ async function composePages(user = '') {
     voice: head.voice,
     bite: head.bite || null,
     icon: head.icon || null,
+    audio: head.audio || null,
     links: [
       { page: 1, label: 'Nodes' },
       { page: 2, label: 'Next' },
@@ -1518,7 +1534,7 @@ async function followDeskTurns() {
     const spoken = raw.length > 0 && raw.length <= 280 ? raw : c.spoken;
     const voice = tiersResumeQuiet ? 'session' : 'condensed';
     tiersResumeQuiet = false;
-    setDisplay('Echidna', spoken, voice, { bite: c.bite, icon: c.icon, said: row.id });
+    setDisplay('Echidna', spoken, voice, { bite: c.bite, icon: c.icon, said: row.id, audio: audioLinkIn(raw) });
     log('display follows the desk', String(row.id), c.by, c.ms + 'ms', voice === 'session' ? '(held quiet)' : '', (spoken === raw ? 'verbatim: ' : '') + spoken.slice(0, 60));
   } catch (e) {
     log('display watch failed', String(e && (e.message || e)).slice(0, 140));
@@ -1899,7 +1915,7 @@ const server = http.createServer(async (req, res) => {
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { ok: false, why: 'empty_text' });
       const c = await condense(text, String((body && body.ask) || ''));
-      if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon }, userOf(u));
+      if (c.ok) setDisplay('Echidna', c.spoken, 'condensed', { bite: c.bite, icon: c.icon, audio: audioLinkIn(text) }, userOf(u));
       return send(res, 200, c);
     }
 
