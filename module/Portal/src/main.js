@@ -686,9 +686,9 @@ function standingDisplay(counts, rows) {
   const lines = [`${active} active, ${waiting} waiting.`];
   if (counts) lines.push(`${counts.alive}/${counts.nodes} nodes answering · ${counts.ready}/${counts.services} services ready.`);
   lines.push('Choose one, or start a new task.');
-  /* Even at rest the page is a bite: one emoji and the count, the way she would say it. The detail is on page 3. */
+  /* Even at rest the page is a bite: one emoji and a sentence, the way she would say it. The detail is on page 3. */
   return { title: 'Echidna', lines, at: new Date().toISOString(), voice: 'standing',
-           bite: `${active} active · ${waiting} waiting`, icon: '🐍' };
+           bite: `${active} active, ${waiting} waiting — the desk is free, so choose one or start a new task`, icon: '🐍' };
 }
 
 /* One node, in the portal's own dress: verdict first, then what it is doing, then its services behind the fold. The
@@ -996,11 +996,13 @@ function heuristicSpoken(text) {
 }
 
 function heuristicBite(spoken) {
+  /* THREE TIMES THE LINE IT USED TO BE. Six words named the subject and stopped ("63 active · 6 waiting"), which read as
+     a label, not a sentence. Eighteen to twenty words is still a glance — one breath — but it now says what the page means. */
   const words = String(spoken || '').replace(/[.,;:!?]+$/g, '').split(/\s+/).filter(Boolean);
-  let bite = words.slice(0, 7).join(' ')
+  let bite = words.slice(0, 20).join(' ')
     .replace(/[,;:]$/, '')
     .replace(/\s+(the|a|an|of|on|in|to|for|and|or|that|which|with|is|are|was|has|have|it|you|your)$/i, '');
-  return (bite || 'no answer').slice(0, 60);
+  return (bite || 'no answer').slice(0, 150);
 }
 
 function heuristicIcon(spoken) {
@@ -1087,13 +1089,13 @@ async function tier3(spoken) {
   const t0 = Date.now();
   const r = await llmJSON(
     'You turn one spoken sentence into a card someone glances at. Reply with JSON only: '
-    + '{"bite":"...","icon":"..."}. bite: at most six words, lower case, no final punctuation, and it must state '
+    + '{"bite":"...","icon":"..."}. bite: eighteen to twenty words, lower case, no final punctuation, and it must state '
     + 'the same claim as the sentence you were given — smaller, not different. icon: exactly one emoji that fits.',
     spoken, 900);
   const b = (r.ok && r.body) || {};
   return {
     ok: true,
-    bite: b.bite ? String(b.bite).replace(/\s+/g, ' ').trim().slice(0, 60) : heuristicBite(spoken),
+    bite: b.bite ? String(b.bite).replace(/\s+/g, ' ').trim().slice(0, 150) : heuristicBite(spoken),
     icon: b.icon ? String(b.icon).slice(0, 8) : heuristicIcon(spoken),
     by: b.bite ? 'model' : 'fallback', why: r.why, ms: Date.now() - t0,
   };

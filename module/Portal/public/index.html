@@ -86,9 +86,19 @@
   #sync b{font:700 11px/1 var(--mono);letter-spacing:.14em;color:var(--accent)}
   #sync #syncT{font:600 32px/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
   #sync p{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
-  .bite{display:flex;align-items:center;gap:13px;padding:2px 0 4px}
-  .bite .ic{font-size:36px;line-height:1}
-  .bite .tx{font-size:22px;font-weight:650;line-height:1.2;letter-spacing:-.01em;color:var(--ink)}
+  .bite{display:flex;align-items:flex-start;gap:12px;padding:2px 0 4px}
+  .bite .ic{font-size:30px;line-height:1.15;flex:0 0 auto}
+  /* THE WORDING GREW THREE TIMES and the type had to give: twenty-two pixels was a label, fifteen is a sentence the eye
+     takes in one look. Four lines is the ceiling — the drag bar below the card is how the operator buys more room. */
+  .bite .tx{font-size:15px;font-weight:600;line-height:1.45;letter-spacing:0;color:var(--ink);
+    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+  /* THE DRAG BAR. The halves used to be a fixed split; the operator asked for a bar he can pull, between the tier-3 page
+     and the source line, so the echo display takes the room its longer wording now needs. Drag vertical, double-tap to
+     return to the shared split. */
+  #split{flex:0 0 12px;display:flex;align-items:center;justify-content:center;cursor:row-resize;
+    touch-action:none;-webkit-user-select:none;user-select:none}
+  #split span{width:46px;height:3px;border-radius:2px;background:var(--line);transition:background .12s}
+  #split:active span,#split.drag span{background:var(--accent)}
   .tier1{margin-top:8px}
   .tier1 .lnk{background:none;border:0;padding:0;color:var(--accent);font:600 11px/1 var(--mono);letter-spacing:.05em;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
   #repeat{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
@@ -234,6 +244,8 @@
   <div class="page-head"><h2 id="pageTitle">reading…</h2><span class="n" id="pageN">1/1</span></div>
   <div class="page-body" id="pageBody"><div class="empty">composing the page…</div></div>
 </section>
+
+<div id="split" title="drag to give the page more or less room · double-tap to reset"><span></span></div>
 
 <section id="hermes">
   <div class="source" id="sourceLine" title="the brain behind this instance — tap to switch">
@@ -929,6 +941,49 @@
     u.onerror = (ev) => addNote('<div class="err">the phone refused to speak: ' + esc(ev.error || 'unknown') + '</div>');
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
+
+  /* ---- the split, dragged by hand ---------------------------------------------------------- */
+  /* The two halves used to be a fixed split. The bar between the tier-3 page and the source line moves VERTICALLY: the
+     page above takes the pixels the operator gives it, the Hermes half takes what is left. The height is remembered, so
+     the phone opens on the last shape he chose instead of resetting every poll. Double-tap returns the shared split. */
+  const SPLIT_KEY = 'portal.split';
+  let splitH = Number(localStorage.getItem(SPLIT_KEY) || 0) || 0;
+  function applySplit(h){
+    const max = Math.max(120, window.innerHeight - 250);
+    h = Math.max(70, Math.min(max, Math.round(h)));
+    $('output').style.flex = '0 0 ' + h + 'px';
+    $('hermes').style.flex = '1 1 auto';
+    splitH = h;
+    return h;
+  }
+  if (splitH) applySplit(splitH);
+  window.addEventListener('resize', () => { if (splitH) applySplit(splitH); });
+  (function(){
+    const bar = $('split'); if(!bar) return;
+    let dragging = false, y0 = 0, h0 = 0;
+    bar.addEventListener('pointerdown', (e) => {
+      dragging = true; bar.classList.add('drag');
+      y0 = e.clientY; h0 = $('output').getBoundingClientRect().height;
+      try { bar.setPointerCapture(e.pointerId); } catch(e){}
+      e.preventDefault();
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if(!dragging) return;
+      applySplit(h0 + (e.clientY - y0));
+      if(e.cancelable) e.preventDefault();
+    });
+    const done = () => {
+      if(!dragging) return;
+      dragging = false; bar.classList.remove('drag');
+      localStorage.setItem(SPLIT_KEY, String(splitH));
+    };
+    bar.addEventListener('pointerup', done);
+    bar.addEventListener('pointercancel', done);
+    bar.addEventListener('dblclick', () => {
+      localStorage.removeItem(SPLIT_KEY); splitH = 0;
+      $('output').style.flex = ''; $('hermes').style.flex = '';
+    });
+  })();
 
   /* A seam for the door's own tests: two answers arriving at once must not both be spoken. */
   window.__portalVoice = { say: (t, f) => speakAnswer(t, f), file: (u) => playRecording(u), state: () => ({ seq: speakSeq, saidAt, saidWhat }) };
