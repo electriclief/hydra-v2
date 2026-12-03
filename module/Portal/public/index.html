@@ -379,7 +379,7 @@
   /* ------------------------------------------------------------------- the pages */
   async function loadPages(){
     try{
-      const d = await (await fetch('api/pages', {cache:'no-store'})).json();
+      const d = await (await fetch('api/pages?persona=' + encodeURIComponent(state.persona), {cache:'no-store'})).json();
       if (!d || !d.pages || !d.pages.length) throw new Error('no pages');
       state.pages = d.pages;
       if (state.page >= state.pages.length) state.page = 0;
@@ -413,7 +413,7 @@
   async function pollPages(){
     if (state.busy) return;
     try{
-      const d = await (await fetch('api/pages', {cache:'no-store'})).json();
+      const d = await (await fetch('api/pages?persona=' + encodeURIComponent(state.persona), {cache:'no-store'})).json();
       if (!d || !d.pages || !d.pages.length) throw new Error('no pages');
       pageMisses = 0;
       const h = JSON.stringify(d.pages);
