@@ -1,40 +1,541 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="blue">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hydra V2 — help</title>
-<style>
-  :root { color-scheme: dark; --bg:#111318; --panel:#191c23; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; --accent:#8ab4f8; }
-  * { box-sizing: border-box; }
-  body { margin:0; padding:40px 24px 80px; background:var(--bg); color:var(--text);
-         font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; }
-  main { max-width:82ch; margin:0 auto; }
-  h1 { font-size:26px; font-weight:600; letter-spacing:-.01em; margin:0 0 6px; }
-  p.lede { color:var(--muted); margin:0 0 8px; }
-  p.warn { color:#f0b37e; font-size:13px; margin:18px 0 30px; padding:10px 12px; border-left:2px solid #f0b37e; background:#1b1a17; }
-  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.14em; color:var(--muted);
-       margin:34px 0 10px; border-bottom:1px solid var(--border); padding-bottom:6px; }
-  a { color:var(--accent); text-decoration:none; }
-  a:hover { text-decoration:underline; }
-  ul { list-style:none; margin:0; padding:0; }
-  li { padding:10px 0; border-bottom:1px solid rgba(255,255,255,.05); }
-  li:last-child { border-bottom:none; }
-  .name { font-weight:600; }
-  .what { color:var(--muted); font-size:13px; display:block; margin-top:2px; }
-  .port { color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; margin-left:8px; }
-</style>
+<title>Hydra V2 — module index</title>
+<meta name="description" content="Every module in the Hydra V2 shelf: what it is for, how it holds together, and what it needs from the box.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="theme.css">
 </head>
 <body>
-<main>
-  <h1>Hydra V2 — help</h1>
-  <p class="lede">Every door explains itself: what it owns, what it refuses, and how to read it from an agent.
-     These are the same pages the app serves on <code>:8199</code>, copied here by
-     <code>scripts/build-docs-site.py</code> so they cannot drift.</p>
-  <p class="warn">Hydra V2 is <strong>not working</strong>. This is a construction site: no installer, one node,
-     hardcoded paths, no broker, and no authentication by design. The pages describe the design honestly,
-     including the parts that do not exist yet.</p>
-  <h2>The doors — what the window opens</h2><ul><li><a class="name" href="modules/Menu.html">Menu</a><span class="port">:8133</span><span class="what">The way in — a tree of every service this node can make, its advert beside the row, its inputs page on click, and one booking call to the Scheduler. Nothing runs here.</span></li><li><a class="name" href="modules/Services.html">Services</a><span class="port">:8128</span><span class="what">The catalog door — one data file per service, served on 8128. It holds definitions and runs nothing itself.</span></li><li><a class="name" href="modules/Scheduler.html">Scheduler</a><span class="port">:8132</span><span class="what">The book of jobs — one at a time, queued, recorded, with a RUNNER seam. The runner today is a dummy: it executes nothing and says so, so the wiring is real before anything runs.</span></li><li><a class="name" href="modules/State.html">State</a><span class="port">:8127</span><span class="what">The generic retainer — register any object under a dotted-path name and pull it back. Where a node registers itself as a child.</span></li><li><a class="name" href="modules/Event_Handler.html">Event_Handler</a><span class="port">:8126</span><span class="what">The generic event handler — register, trigger, log. ONE door for a user click and an agent&#x27;s call, and the log records who fired it.</span></li><li><a class="name" href="modules/ProcessWrapper.html">ProcessWrapper</a><span class="port">:8125</span><span class="what">THE ROOT — the only place a process may come from. Every launched thing lives in its one table.</span></li><li><a class="name" href="modules/Join.html">Join</a><span class="port">:8131</span><span class="what">The shelf&#x27;s SELF-DESCRIPTION and RESOLVER — should (files) and is (probed), kept apart. NAMES ONLY: it never carries traffic and never decides. Asked for something declared but not answering, it asks ProcessWrapper to start it and answers &#x27;starting&#x27;, so a lookup never reports &#x27;not found&#x27; for something merely not running.</span></li><li><a class="name" href="modules/TrainOfThought.html">TrainOfThought</a><span class="port">:8135</span><span class="what">The long-term intention DAG — nodes carry intent, next actions, an append-only trail and a claim lease; /api/next answers &#x27;what is next&#x27; from the frontier, not from a clock; closing a node archives it with the sentence that says why. Reads the session manager (:8134) lazily for evidence and works with it down. Never a job log: a Scheduler run or an image render creates no node.</span></li><li><a class="name" href="modules/SessionDiary.html">SessionDiary</a><span class="port">:8134</span><span class="what">The Hermes session wrapper: reads state.db read-only, writes a local static diary site (file:// clickable), asks dead sessions questions through the deepseek agent, and forks or restarts a session. Static HTML for reading; the API for acting.</span></li><li><a class="name" href="modules/Mirror.html">Mirror</a><span class="port">:8137</span><span class="what">The reader: pulls this node&#x27;s registry and each member&#x27;s, assembles one LAN object, and serves /api/lan.json plus lan.md. Writes nothing, owns nothing, holds no truth.</span></li><li><a class="name" href="modules/ResourceManager.html">ResourceManager</a><span class="port">:8129</span><span class="what">The register — reads what this node has and keeps bookings. Not enforcement.</span></li><li><a class="name" href="modules/LiteGraph.html">LiteGraph</a><span class="port">:8150</span><span class="what">The shelf, drawn: every door as a node, every real caller as an edge read out of the source, state branches and services as separate layers. It only reads - the shapes come from Join, State, Mirror, ProcessWrapper and each module&#x27;s own join.json. It also carries /visionmap, a deliberately blank sheet the operator fills one named piece at a time.</span></li><li><a class="name" href="modules/MinerState.html">MinerState</a></li><li><a class="name" href="modules/HermesService.html">HermesService</a></li></ul><h2>The shell</h2><ul><li><a class="name" href="modules/Basic_App.html">Basic_App</a><span class="port">:8130</span><span class="what">The service shelf instance — lists the available services, prepares one, runs one at a time.</span></li><li><a class="name" href="modules/Electron_Wrapper.html">Electron_Wrapper</a><span class="what">THE ONE WINDOW — min/max/resize/close, the menu bar, the tray. Closing it pops everything.</span></li></ul><h2>Pages that are not door help</h2><ul><li><a class="name" href="module-map.html">Hydra V2 - module map</a></li><li><a class="name" href="voice-cast.html">Cast voices</a></li><li><a class="name" href="voice-samples.html">Voice samples - 980 Ti</a></li></ul>
-</main>
+<div class="shell index">
+
+  <header class="index-hero">
+    <p class="eyebrow">Hydra V2 · shelf documentation</p>
+    <h1>The modules<span class="dim">, and what each one does.</span></h1>
+    <p class="sub">Every page below is written by the module it describes and served from the same
+    file the app opens — one page per module, one contract per page. Read the summary for the shape,
+    the wiring for the facts.</p>
+    <div class="stats"><div class="stat"><span class="n">39</span><span class="l">module pages</span></div><div class="stat"><span class="n">35</span><span class="l">with a port</span></div><div class="stat"><span class="n">34</span><span class="l">publish a contract</span></div><div class="stat"><span class="n">30</span><span class="l">distinct ports</span></div></div>
+    <p class="clashnote"><span aria-hidden="true">⚠</span> 4 ports declared by more than one page — <code>8151</code> <span class="who">StateToFile, HermesService</span> · <code>8160</code> <span class="who">Store, CommsNode</span> · <code>8161</code> <span class="who">MinerConsole, AudioIn, PhoenixCycle</span> · <code>8162</code> <span class="who">FleetConsole, VideoIn</span>. The pages say so themselves; the index only repeats it.</p>
+  </header>
+
+  <div class="tools">
+    <label class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+      </svg>
+      <input id="q" type="search" placeholder="Search 39 modules…"
+             autocomplete="off" aria-label="Search modules">
+    </label>
+    <button class="chip" data-filter="way-in" aria-pressed="false"><span class="dot"></span>The way in</button><button class="chip" data-filter="state" aria-pressed="false"><span class="dot"></span>State and memory</button><button class="chip" data-filter="plumbing" aria-pressed="false"><span class="dot"></span>Plumbing</button><button class="chip" data-filter="devices" aria-pressed="false"><span class="dot"></span>Devices and voice</button><button class="chip" data-filter="compute" aria-pressed="false"><span class="dot"></span>Compute and models</button><button class="chip" data-filter="shell" aria-pressed="false"><span class="dot"></span>Shell and upkeep</button>
+  </div>
+
+  <main id="shelf">
+  <section class="group" id="way-in" data-accent="amber">
+    <div class="group-head">
+      <h2>The way in</h2>
+      <span class="count">5</span>
+      <span class="blurb">what a person opens first</span>
+    </div>
+    <div class="cards">
+      <a class="card" href="modules/Menu.html"
+         data-name="menu menu door 8133 the way in — a tree of every service this node can make, its advert beside the row, its inputs page on click, and one booking call to the scheduler. nothing runs here."
+         data-group="way-in">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L20.0 4.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Menu<span class="port">8133</span></span>
+          <span class="what">The way in — a tree of every service this node can make, its advert beside the row, its inputs page on click, and one booking call to the Scheduler. Nothing runs here.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>6 in</span><span>16 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Portal.html"
+         data-name="portal portal door 8888 the phone face of this node: one page with a microphone and a text box that puts what arrives into this box&#x27;s own hermes instance (the local gateway, addressed by session id) and returns the answer as html. tell mom is the fallback when the gateway will not answer."
+         data-group="way-in">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L11.5 6.4" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Portal<span class="port">8888</span></span>
+          <span class="what">The phone face of this node: one page with a microphone and a text box that puts what arrives into THIS box&#x27;s own Hermes instance (the local gateway, addressed by…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>9 in</span><span>14 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Echidna.html"
+         data-name="echidna echidna   a hydra v2 door on :8138. its own module, because the conversation outlives the menu window: the menu displays it, it does not contain it."
+         data-group="way-in">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L16.1 35.5" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Echidna</span>
+          <span class="what">A Hydra V2 door on :8138. Its own module, because the conversation outlives the Menu window: the Menu displays it, it does not contain it.</span>
+          <span class="meta"></span>
+        </span>
+      </a>
+      <a class="card" href="modules/FleetConsole.html"
+         data-name="fleet console fleetconsole fleet-dashboard 8162 fleet console is the single pane for the operator&#x27;s mining fleet. it sshes into each configured node (rex, robert, miner1-pearl, miner1-quantus, 1660, xpsw), launches the miner batch script under a pt"
+         data-group="way-in">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L4.0 19.2" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Fleet Console<span class="port warn" title="also declared by VideoIn">8162</span></span>
+          <span class="what">Fleet Console is the single pane for the operator&#x27;s mining fleet. It SSHes into each configured node (ReX, robert, miner1-pearl, miner1-quantus, 1660, xpsw), launches…</span>
+          <span class="meta"><span><span class="k">·</span>fleet-dashboard</span><span>3 in</span><span>5 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/MinerConsole.html"
+         data-name="miner console minerconsole miner-operator 8161 miner console runs the miner (srbminer-multi for pearl/pearlpower) on this machine (node 123, rx 6800)."
+         data-group="way-in">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L7.1 29.4" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Miner Console<span class="port warn" title="also declared by AudioIn, PhoenixCycle">8161</span></span>
+          <span class="what">Miner Console runs the miner (SRBMiner-MULTI for Pearl/PearlPower) on this machine (node 123, RX 6800).</span>
+          <span class="meta"><span><span class="k">·</span>miner-operator</span><span>2 in</span><span>4 out</span></span>
+        </span>
+      </a>
+    </div>
+  </section>
+  <section class="group" id="state" data-accent="cyan">
+    <div class="group-head">
+      <h2>State and memory</h2>
+      <span class="count">8</span>
+      <span class="blurb">what the node knows, and where it is written down</span>
+    </div>
+    <div class="cards">
+      <a class="card" href="modules/State.html"
+         data-name="state state door 8127 the generic retainer — register any object under a dotted-path name and pull it back. where a node registers itself as a child."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L4.5 24.1" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">State<span class="port">8127</span></span>
+          <span class="what">The generic retainer — register any object under a dotted-path name and pull it back. Where a node registers itself as a child.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>5 in</span><span>9 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/StateResolver.html"
+         data-name="state resolver stateresolver door 8136 state resolver (renamed from core, 2026-11-10): registers this node&#x27;s own subtree in state (node.&lt;ref&gt;.id/.doors/.cycle), publishes one link per attached member so a restarted state is repopulated, records what it sees of each peer under its own branch, resolves a path across those links - the walk itself lives in state :8127 (remainder rule, typed absence) - and serves one assembled tree at /api/tree. holds no truth about anyone else."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L14.5 5.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">State Resolver<span class="port">8136</span></span>
+          <span class="what">State Resolver (renamed from Core, 2026-11-10): registers this node&#x27;s own subtree in State (node.&lt;ref&gt;.id/.doors/.cycle), publishes one link per attached member so a…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>4 in</span><span>10 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/StateFromFile.html"
+         data-name="state from file statefromfile door 8152 replays a snapshot into a registry as registrations. skips what a live owner already publishes, never restores a role, and answers a torn file with the path instead of an empty lan."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L15.1 35.2" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">State from File<span class="port">8152</span></span>
+          <span class="what">Replays a snapshot into a registry as registrations. Skips what a live owner already publishes, never restores a role, and answers a torn file with the path instead of…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>2 in</span><span>3 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/StateToFile.html"
+         data-name="state to file statetofile door 8151 writes what the registry holds into one atomic snapshot file, so a node that boots into an empty room can be handed its pointer table back. the file is never the truth: the registry is."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L8.7 31.3" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">State to File<span class="port warn" title="also declared by HermesService">8151</span></span>
+          <span class="what">Writes what the registry holds into ONE atomic snapshot file, so a node that boots into an empty room can be handed its pointer table back. The file is never the…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>2 in</span><span>3 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Mirror.html"
+         data-name="mirror mirror door 8137 the reader: pulls this node&#x27;s registry and each member&#x27;s, assembles one lan object, and serves /api/lan.json plus lan.md. writes nothing, owns nothing, holds no truth."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L28.7 33.4" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Mirror<span class="port">8137</span></span>
+          <span class="what">The reader: pulls this node&#x27;s registry and each member&#x27;s, assembles one LAN object, and serves /api/lan.json plus lan.md. Writes nothing, owns nothing, holds no truth.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>5 in</span><span>4 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Store.html"
+         data-name="store store document-store 8160 the durable document store: collections of json documents in one sqlite file, addressed by collection and key. no sql on the surface — put, get, list a prefix, search full text, tombstone, export jsonl. collections are namespaces (user.sophion, session.&lt;short&gt;, cycle.&lt;run&gt;), not schemas. speaks mcp (post /mcp: memory_put, memory_get, memory_list, memory_search, memory_forget) so an agent can remember without knowing http, and plain http for everything else."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L8.3 30.9" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Store<span class="port warn" title="also declared by CommsNode">8160</span></span>
+          <span class="what">The durable document store: collections of JSON documents in ONE sqlite file, addressed by collection and key. No SQL on the surface — put, get, list a prefix, search…</span>
+          <span class="meta"><span><span class="k">·</span>document-store</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/SessionDiary.html"
+         data-name="sessiondiary sessiondiary door 8134 the hermes session wrapper: reads state.db read-only, writes a local static diary site (file:// clickable), asks dead sessions questions through the deepseek agent, and forks or restarts a session. static html for reading; the api for acting."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L4.1 18.6" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">SessionDiary<span class="port">8134</span></span>
+          <span class="what">The Hermes session wrapper: reads state.db read-only, writes a local static diary site (file:// clickable), asks dead sessions questions through the deepseek agent…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>5 in</span><span>14 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/TrainOfThought.html"
+         data-name="trainofthought trainofthought door 8135 the long-term intention dag — nodes carry intent, next actions, an append-only trail and a claim lease; /api/next answers &#x27;what is next&#x27; from the frontier, not from a clock; closing a node archives it with the sentence that says why. reads the session manager (:8134) lazily for evidence and works with it down. never a job log: a scheduler run or an image render creates no node."
+         data-group="state">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L10.8 33.1" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">TrainOfThought<span class="port">8135</span></span>
+          <span class="what">The long-term intention DAG — nodes carry intent, next actions, an append-only trail and a claim lease; /api/next answers &#x27;what is next&#x27; from the frontier, not from a…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>5 in</span><span>15 out</span></span>
+        </span>
+      </a>
+    </div>
+  </section>
+  <section class="group" id="plumbing" data-accent="violet">
+    <div class="group-head">
+      <h2>Plumbing</h2>
+      <span class="count">8</span>
+      <span class="blurb">the joins between modules</span>
+    </div>
+    <div class="cards">
+      <a class="card" href="modules/Join.html"
+         data-name="join join door 8131 the shelf&#x27;s self-description and resolver — should (files) and is (probed), kept apart. names only: it never carries traffic and never decides. asked for something declared but not answering, it asks processwrapper to start it and answers &#x27;starting&#x27;, so a lookup never reports &#x27;not found&#x27; for something merely not running."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L16.4 4.4" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Join<span class="port">8131</span></span>
+          <span class="what">The shelf&#x27;s SELF-DESCRIPTION and RESOLVER — should (files) and is (probed), kept apart. NAMES ONLY: it never carries traffic and never decides. Asked for something…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>6 in</span><span>8 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Scheduler.html"
+         data-name="scheduler scheduler door 8132 the book of jobs — one at a time, queued, recorded, with a runner seam. the runner today is a dummy: it executes nothing and says so, so the wiring is real before anything runs."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L12.2 6.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Scheduler<span class="port">8132</span></span>
+          <span class="what">The book of jobs — one at a time, queued, recorded, with a RUNNER seam. The runner today is a dummy: it executes nothing and says so, so the wiring is real before…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>6 in</span><span>21 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/ProcessWrapper.html"
+         data-name="processwrapper processwrapper door 8125 the root — the only place a process may come from. every launched thing lives in its one table."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L18.6 4.1" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">ProcessWrapper<span class="port">8125</span></span>
+          <span class="what">THE ROOT — the only place a process may come from. Every launched thing lives in its one table.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>5 in</span><span>16 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Event_Handler.html"
+         data-name="event_handler event_handler door 8126 the generic event handler — register, trigger, log. one door for a user click and an agent&#x27;s call, and the log records who fired it."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L23.9 35.5" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Event_Handler<span class="port">8126</span></span>
+          <span class="what">The generic event handler — register, trigger, log. ONE door for a user click and an agent&#x27;s call, and the log records who fired it.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>4 in</span><span>18 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Services.html"
+         data-name="services services door 8128 the catalog door — one data file per service, served on 8128. it holds definitions and runs nothing itself."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L5.7 27.3" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Services<span class="port">8128</span></span>
+          <span class="what">The catalog door — one data file per service, served on 8128. It holds definitions and runs nothing itself.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>2 in</span><span>14 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/AppPlug.html"
+         data-name="appplug appplug door 8156 the plug for apps that only know how to print. it runs one app, parses its console lines into paths per a manifest, publishes one link into state (app -&gt; this door), and answers /api/resolve with the value and the moment it was seen. a quiet app answers &#x27;stale&#x27;, a dead one &#x27;gone&#x27; - never the last number. a namespace a live adapter already holds is refused, and killing the adapter takes the app with it."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L4.0 19.7" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">AppPlug<span class="port">8156</span></span>
+          <span class="what">The plug for apps that only know how to print. It runs one app, parses its console lines into paths per a manifest, publishes ONE link into State (app -&gt; this door)…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>2 in</span><span>4 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Access.html"
+         data-name="access access door 8143 the operator&#x27;s ask, in his words: an app that accepts a command line, runs it elevated, and returns console out — with no middle man. access is the door for that."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L11.3 6.6" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Access<span class="port">8143</span></span>
+          <span class="what">The operator&#x27;s ask, in his words: an app that accepts a command line, runs it elevated, and returns console out — with no middle man. Access is the door for that.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>3 in</span><span>5 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Contract.html"
+         data-name="contract contract library  the vocabulary every wrapper speaks to state. a wrapper is anything that runs work for hydra - a processwrapper row, an echidnaaccess job, an idle-service guard, a miner launcher, a watchdog."
+         data-group="plumbing">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L6.3 11.8" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Contract</span>
+          <span class="what">The vocabulary every wrapper speaks to State. A wrapper is anything that runs work for Hydra - a ProcessWrapper row, an EchidnaAccess job, an idle-service guard, a…</span>
+          <span class="meta"><span><span class="k">·</span>library</span><span>2 in</span><span>4 out</span></span>
+        </span>
+      </a>
+    </div>
+  </section>
+  <section class="group" id="devices" data-accent="green">
+    <div class="group-head">
+      <h2>Devices and voice</h2>
+      <span class="count">6</span>
+      <span class="blurb">microphones, speakers, cameras, and a wake phrase</span>
+    </div>
+    <div class="cards">
+      <a class="card" href="modules/AudioIn.html"
+         data-name="audioin audioin door 8161 the microphone as a door: a bounded recording of the default or named input device, as 16 khz mono wav, with the level measured off the samples so a muted device reads silent instead of looking like a working one."
+         data-group="devices">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L5.6 27.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">AudioIn<span class="port warn" title="also declared by MinerConsole, PhoenixCycle">8161</span></span>
+          <span class="what">The microphone as a door: a bounded recording of the default or named input device, as 16 kHz mono WAV, with the level measured off the samples so a muted device reads…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>1 in</span><span>4 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/AudioOut.html"
+         data-name="audioout audioout door 8163 the speaker as a door: text in, wav out, and it says who spoke - piper when the voice is installed, windows sapi when it is not. plays it in the room and returns the audio."
+         data-group="devices">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L21.4 35.9" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">AudioOut<span class="port">8163</span></span>
+          <span class="what">The speaker as a door: text in, wav out, and it says who spoke - piper when the voice is installed, Windows SAPI when it is not. Plays it in the room and returns the…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>1 in</span><span>3 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/VideoIn.html"
+         data-name="videoin videoin door 8162 the camera as a door: mjpeg for a browser, a single jpeg for a still, from either a local directshow camera or an ipwebcam-style url. the stream is killed when the last viewer leaves."
+         data-group="devices">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L4.1 18.3" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">VideoIn<span class="port warn" title="also declared by FleetConsole">8162</span></span>
+          <span class="what">The camera as a door: MJPEG for a browser, a single JPEG for a still, from either a local DirectShow camera or an ipwebcam-style URL. The stream is killed when the…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>1 in</span><span>3 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/WakeWord.html"
+         data-name="wakeword wakeword door 8164 the &quot;are you listening&quot; trigger: a windows speech grammar that spots one phrase instantly and calls the hub, so the expensive listening only runs after the trigger."
+         data-group="devices">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L7.7 30.3" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">WakeWord<span class="port">8164</span></span>
+          <span class="what">The &quot;are you listening&quot; trigger: a Windows speech grammar that spots one phrase instantly and calls the hub, so the expensive listening only runs after the trigger.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>2 in</span><span>4 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/CommsNode.html"
+         data-name="commsnode commsnode door 8160 the face of a communication node: it knows no devices of its own, asks the four doors, and runs the one loop that matters - trigger, capture, transcribe, answer, speak. publishes node.&lt;ref&gt;.comms into state so the menu can say what this node can hear and see."
+         data-group="devices">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L21.1 36.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">CommsNode<span class="port warn" title="also declared by Store">8160</span></span>
+          <span class="what">The face of a communication node: it knows no devices of its own, asks the four doors, and runs the one loop that matters - trigger, capture, transcribe, answer…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>1 in</span><span>5 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/TTS.html"
+         data-name="tts tts speech-door 8144 tts is a service, not a library call in the app. any node can host it, the menu lights it up like every other service, and echidna asks whoever is free."
+         data-group="devices">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L23.3 35.7" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">TTS<span class="port">8144</span></span>
+          <span class="what">TTS is a service, not a library call in the app. Any node can host it, the Menu lights it up like every other service, and Echidna asks whoever is free.</span>
+          <span class="meta"><span><span class="k">·</span>speech-door</span><span>3 in</span><span>2 out</span></span>
+        </span>
+      </a>
+    </div>
+  </section>
+  <section class="group" id="compute" data-accent="rose">
+    <div class="group-head">
+      <h2>Compute and models</h2>
+      <span class="count">5</span>
+      <span class="blurb">weights, GPUs, and the books that track them</span>
+    </div>
+    <div class="cards">
+      <a class="card" href="modules/LiteGraph.html"
+         data-name="litegraph litegraph door 8150 the shelf, drawn: every door as a node, every real caller as an edge read out of the source, state branches and services as separate layers. it only reads - the shapes come from join, state, mirror, processwrapper and each module&#x27;s own join.json. it also carries /visionmap, a deliberately blank sheet the operator fills one named piece at a time."
+         data-group="compute">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L21.9 35.9" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">LiteGraph<span class="port">8150</span></span>
+          <span class="what">The shelf, drawn: every door as a node, every real caller as an edge read out of the source, state branches and services as separate layers. It only reads - the shapes…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>5 in</span><span>2 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/HermesService.html"
+         data-name="hermesservice hermesservice door 8151 this module answers one question per node, from facts the node reports about itself: is hermes installed, at what revision, is it running, and is the brain it points at a local llama.cpp model or a cl"
+         data-group="compute">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L5.9 12.5" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">HermesService<span class="port warn" title="also declared by StateToFile">8151</span></span>
+          <span class="what">This module answers one question per node, from facts the node reports about itself: is Hermes installed, at what revision, is it running, and is the brain it points…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>4 in</span><span>4 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/MinerState.html"
+         data-name="minerstate minerstate door 8147 a mining node has no hydra shelf and does not need one: it runs a miner, and the miner publishes its own json on an api port. minerstate is the adapter between those two facts."
+         data-group="compute">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L28.0 33.9" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">MinerState<span class="port">8147</span></span>
+          <span class="what">A mining node has no Hydra shelf and does not need one: it runs a miner, and the miner publishes its own JSON on an API port. MinerState is the adapter between those…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>4 in</span><span>4 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/ResourceManager.html"
+         data-name="resourcemanager resourcemanager door 8129 the register — reads what this node has and keeps bookings. not enforcement."
+         data-group="compute">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L20.6 36.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">ResourceManager<span class="port">8129</span></span>
+          <span class="what">The register — reads what this node has and keeps bookings. Not enforcement.</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>3 in</span><span>15 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Monitor.html"
+         data-name="monitor monitor door 8157 the board you can read and the agent you can reach. one slide per train of thought topic - state, intent, the unanswered questions, the last key messages - with a dot for every topic. a click is a tell mom tell: it posts to tell mom (:8139), whose pane channel inserts a note into echidna&#x27;s thread, and then asks echidna&#x27;s own agent (:8138) so the reply is a turn in the same session the pane is showing. if either door is down the button says which, rather than linking somewhere dead."
+         data-group="compute">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L20.6 36.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Monitor<span class="port">8157</span></span>
+          <span class="what">The board you can read and the agent you can reach. One slide per Train of Thought topic - state, intent, the unanswered questions, the last key messages - with a dot…</span>
+          <span class="meta"><span><span class="k">·</span>door</span></span>
+        </span>
+      </a>
+    </div>
+  </section>
+  <section class="group" id="shell" data-accent="blue">
+    <div class="group-head">
+      <h2>Shell and upkeep</h2>
+      <span class="count">7</span>
+      <span class="blurb">the window, and the cycles that keep a box alive</span>
+    </div>
+    <div class="cards">
+      <a class="card" href="modules/Basic_App.html"
+         data-name="basic_app basic_app shell 8130 the service shelf instance — lists the available services, prepares one, runs one at a time."
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L16.7 35.7" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Basic_App<span class="port">8130</span></span>
+          <span class="what">The service shelf instance — lists the available services, prepares one, runs one at a time.</span>
+          <span class="meta"><span><span class="k">·</span>shell</span><span>4 in</span><span>8 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Electron_Wrapper.html"
+         data-name="electron_wrapper electron_wrapper shell  the one window — min/max/resize/close, the menu bar, the tray. closing it pops everything."
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L21.1 4.0" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Electron_Wrapper</span>
+          <span class="what">THE ONE WINDOW — min/max/resize/close, the menu bar, the tray. Closing it pops everything.</span>
+          <span class="meta"><span><span class="k">·</span>shell</span><span>5 in</span><span>8 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Phoenix.html"
+         data-name="phoenix phoenix door 8146 the upkeep cycle: registered checks that repair themselves from a declared fix or say so out loud. one clock per lan - a node&#x27;s phoenix reflects the root&#x27;s beat instead of running a second schedule, so this box publishes node.&lt;ref&gt;.build and (as a child) no beat of its own; a skew against the root&#x27;s build is the only version fault there is. the instance with phoenix_state set is the root: it publishes lan.cycle and writes every node&#x27;s beat from the same clock."
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L16.9 35.7" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Phoenix<span class="port">8146</span></span>
+          <span class="what">The upkeep cycle: registered checks that repair themselves from a declared fix or say so out loud. One clock per LAN - a node&#x27;s Phoenix reflects the root&#x27;s beat…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>2 in</span><span>5 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/PhoenixCycle.html"
+         data-name="phoenix cycle phoenixcycle upkeep-controller 8161 the phoenix cycle — the controller. entries are upkeep expressed as data: this door validates them, holds them as idempotent desired state (data/entries.json, rev-stamped, atomic writes), and reconciles them onto the engine at :8146, which it never exposes. reads receipts back, and turns every failure into one event, phoenix.entry.failed {id, owner, outcome, detail, fix}, for echidna to pick up. the executor underneath is an engine, not a design."
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L13.0 34.4" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Phoenix Cycle<span class="port warn" title="also declared by MinerConsole, AudioIn">8161</span></span>
+          <span class="what">The Phoenix Cycle — the CONTROLLER. Entries are upkeep expressed as data: this door validates them, holds them as idempotent desired state (data/entries.json…</span>
+          <span class="meta"><span><span class="k">·</span>upkeep-controller</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/FirstRun.html"
+         data-name="firstrun firstrun door 8166 the introduction a bare machine gets: which agent already exists (adopt it as echidna) or install hermes, which brain answers, which services fit, then write node.json + personality.json and birth the doors as visible rows."
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L7.1 29.4" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">FirstRun<span class="port">8166</span></span>
+          <span class="what">The introduction a bare machine gets: which agent already exists (adopt it as Echidna) or install Hermes, which brain answers, which services fit, then write node.json…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>4 in</span><span>7 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/TellMom.html"
+         data-name="tell mom tellmom door 8139 every module eventually has something to say to the operator, and the worst way to say it is a transport of its own: five modules, five tokens, five loops that can page a phone at 3am."
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L22.2 35.8" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Tell Mom<span class="port">8139</span></span>
+          <span class="what">Every module eventually has something to say to the operator, and the worst way to say it is a transport of its own: five modules, five tokens, five loops that can…</span>
+          <span class="meta"><span><span class="k">·</span>door</span><span>4 in</span><span>7 out</span></span>
+        </span>
+      </a>
+      <a class="card" href="modules/Core.html"
+         data-name="core core   this module was renamed to state resolver (module/stateresolver/) on 2026-11-10. the operator&#x27;s note: &quot;core is now state resolver.&quot; it registers this node&#x27;s own subtree in state (node..id/.doors/.cycl"
+         data-group="shell">
+        <span class="ico"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".35"/><path d="M20 20 L4.0 20.8" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="20" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span class="body">
+          <span class="name">Core</span>
+          <span class="what">This module was renamed to State Resolver (module/StateResolver/) on 2026-11-10. The operator&#x27;s note: &quot;Core is now State Resolver.&quot; It registers this node&#x27;s own…</span>
+          <span class="meta"></span>
+        </span>
+      </a>
+    </div>
+  </section>
+  </main>
+
+  <p class="empty" id="none" hidden>No module matches that. Clear the search to see all 39.</p>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="README.md">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">The rest of the docs tree</span>
+      <span class="s">README, notebooklm briefings, and what has been archived</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <div class="colophon">
+      <span>Hydra V2 · node 123</span>
+      <span>built 2026-11-30</span>
+      <span>generator <code>scripts/build-help-site.py</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+(function () {
+  var q = document.getElementById('q');
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.group'));
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
+  var none = document.getElementById('none');
+  var active = null;
+
+  function apply() {
+    var term = (q.value || '').trim().toLowerCase();
+    var shown = 0;
+    cards.forEach(function (card) {
+      var okTerm = !term || card.dataset.name.indexOf(term) !== -1;
+      var okGroup = !active || card.dataset.group === active;
+      var vis = okTerm && okGroup;
+      card.classList.toggle('hidden', !vis);
+      if (vis) shown++;
+    });
+    groups.forEach(function (g) {
+      var any = g.querySelector('.card:not(.hidden)');
+      g.classList.toggle('hidden', !any);
+    });
+    none.hidden = shown !== 0;
+  }
+
+  q.addEventListener('input', apply);
+  q.addEventListener('keydown', function (e) { if (e.key === 'Escape') { q.value = ''; apply(); } });
+  chips.forEach(function (c) {
+    c.addEventListener('click', function () {
+      active = (active === c.dataset.filter) ? null : c.dataset.filter;
+      chips.forEach(function (o) { o.setAttribute('aria-pressed', String(o.dataset.filter === active)); });
+      apply();
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); }
+  });
+})();
+</script>
 </body>
 </html>

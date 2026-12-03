@@ -1,47 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="violet">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scheduler — the book of jobs, one at a time</title>
-<style>
-  :root { color-scheme: dark; --bg:#111318; --panel:#191c23; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; --accent:#8ab4f8; }
-  * { box-sizing: border-box; }
-  body { margin:0; padding:32px; background:var(--bg); color:var(--text);
-         font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; max-width:78ch; }
-  h1 { margin:0 0 4px; font-size:24px; font-weight:600; letter-spacing:-.01em; }
-  h2 { margin:32px 0 10px; font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
-  .kicker { margin:0 0 28px; color:var(--muted); font-size:13px; }
-  p { margin:0 0 12px; }
-  code { font:13px/1.5 ui-monospace,Consolas,monospace; background:#0b0d11; border:1px solid var(--border);
-         border-radius:5px; padding:1px 5px; color:#cfd6e4; }
-  pre { background:#0b0d11; border:1px solid var(--border); border-radius:8px; padding:12px 14px; overflow:auto; }
-  table { width:100%; border-collapse:collapse; margin:6px 0 16px; font-size:14px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
-  .note { color:var(--muted); font-size:13px; }
-  .lede { font-size:16px; }
-</style>
+<meta name="description" content="The book of jobs — one at a time, queued, recorded, with a RUNNER seam. The runner today is a dummy: it executes nothing and says so, so the wiring is real before anything runs.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
 </head>
 <body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
 
-<header>
-  <h1>Scheduler</h1>
-  <p class="kicker">the book of jobs · door on :8132 · one slot · runner <code>dummy</code> or <code>local</code></p>
-</header>
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Scheduler</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
 
-<section id="summary">
-  <p class="lede">The Scheduler is the only place on a node that decides <em>when</em> work happens. A
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:86" d="M46.0 112.2 A54 54 0 0 1 8.4 44.2"/><path class="arc" style="--len:60" d="M21.7 71.7 A40 40 0 0 1 46.3 22.4"/><path class="arc" style="--len:76" d="M63.3 33.2 A27 27 0 0 1 65.2 86.5"/><circle class="dot" cx="46.0" cy="112.2" r="1.9"/><circle class="dot" cx="25.3" cy="101.4" r="1.9"/><circle class="dot" cx="11.1" cy="82.8" r="1.9"/><circle class="dot" cx="6.0" cy="60.0" r="1.9"/><circle class="dot" cx="11.1" cy="37.2" r="1.9"/><circle class="dot" cx="25.3" cy="18.6" r="1.9"/><circle class="dot" cx="46.0" cy="7.8" r="1.9"/><circle class="dot" cx="69.4" cy="6.8" r="1.9"/><circle class="dot" cx="91.0" cy="15.8" r="1.9"/><circle class="dot" cx="106.8" cy="33.0" r="1.9"/><circle class="dot" cx="113.8" cy="55.3" r="1.9"/><circle class="dot" cx="110.7" cy="78.5" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">SC</text></svg>
+      <p class="kicker">the book of jobs · door on :8132</p>
+      <h1>Scheduler</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8132</dd></div><div><dt>needs</dt><dd>6</dd></div><div><dt>gives</dt><dd>21</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">The Scheduler is the only place on a node that decides <em>when</em> work happens. A
   caller submits a job — one service with its inputs, or a graph of steps that waits on its own
   predecessors — and gets an id back while the job is still queued. The book admits one job at a time,
   records what each one asked for, runs it through a runner seam, and publishes the queued and running
-  jobs to State so the rest of the LAN can see the node is busy without asking it anything.</p>
-</section>
-
-<section id="concepts">
-  <h2>How it holds together</h2>
-
-  <p><b>A job is a graph, never a list.</b> Every job carries <code>steps[]</code>, and a flat
+  jobs to State so the rest of the LAN can see the node is busy without asking it anything.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">How it holds together</span></h2><p><b>A job is a graph, never a list.</b> Every job carries <code>steps[]</code>, and a flat
   <code>{service, inputs}</code> submit becomes the degenerate one-step DAG (<code>id: "s1"</code>) through
   <code>fromLegacyJob()</code>. That costs nothing today and avoids a record migration the first time a
   video needs an image and a voice. A step declares:</p>
@@ -123,12 +125,8 @@
   <p><b>What is not wired.</b> This module does not call the ResourceManager — no reference to
   <code>:8129</code> exists in its sources — so a job is booked into the Scheduler's book without a
   corresponding resource booking. The resource booking today comes from Basic_App. The two books are
-  adjacent, not joined.</p>
-</section>
-
-<section id="wiring">
-  <h2>Wiring, for humans</h2>
-  <p>What the Scheduler needs in order to run a job:</p>
+  adjacent, not joined.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">6 needs · 21 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 304" class="wgraph" role="img" aria-label="Wiring: Scheduler needs 6, gives 21"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">state</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">State :8127</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">catalog</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">Services :8128</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">runs</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">Basic_App :8130</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">processes</text><text x="290" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">ProcessWrapper…</text><rect class="node-box" x="0" y="182" width="300" height="24" rx="6"/><text x="12" y="198">book</text><text x="290" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">./data/jobs.json</text><rect class="node-box" x="0" y="214" width="300" height="24" rx="6"/><text x="12" y="230">node ref</text><text x="290" y="230" text-anchor="end" style="fill:var(--faint);font-size:9px">Core/data/node.jso…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/health</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">the LAN</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/jobs</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">Menu, agents</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/api/jobs/&lt;id&gt;</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">readers</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/api/jobs/&lt;id&gt;/cancel</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">callers</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">/api/queue</text><text x="990" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">pollers</text><rect class="node-box" x="700" y="214" width="300" height="24" rx="6"/><text x="712" y="230">/api/stats</text><text x="990" y="230" text-anchor="end" style="fill:var(--faint);font-size:9px">pollers</text><rect class="node-box" x="700" y="246" width="300" height="24" rx="6"/><text x="712" y="262">/api/resident</text><text x="990" y="262" text-anchor="end" style="fill:var(--faint);font-size:9px">the menu</text><text class="more" x="1000" y="292" text-anchor="end">+14 more</text><path class="edge needs flow" d="M306 66 C430 66, 315 166, 405 166"/><path class="edge needs flow" d="M306 98 C430 98, 315 166, 405 166"/><path class="edge needs flow" d="M306 130 C430 130, 315 166, 405 166"/><path class="edge needs flow" d="M306 162 C430 162, 315 166, 405 166"/><path class="edge needs flow" d="M306 194 C430 194, 315 166, 405 166"/><path class="edge needs flow" d="M306 226 C430 226, 315 166, 405 166"/><path class="edge gives" d="M595 166 C685 166, 570 66, 694 66"/><path class="edge gives" d="M595 166 C685 166, 570 98, 694 98"/><path class="edge gives" d="M595 166 C685 166, 570 130, 694 130"/><path class="edge gives" d="M595 166 C685 166, 570 162, 694 162"/><path class="edge gives" d="M595 166 C685 166, 570 194, 694 194"/><path class="edge gives" d="M595 166 C685 166, 570 226, 694 226"/><path class="edge gives" d="M595 166 C685 166, 570 258, 694 258"/><rect class="hub" x="405.0" y="137.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="163.0">Scheduler</text><text class="hub-sub" x="500.0" y="180.0">port 8132</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><p>What the Scheduler needs in order to run a job:</p>
   <table>
     <thead><tr><th>needs</th><th>from</th><th>required</th></tr></thead>
     <tbody>
@@ -154,88 +152,202 @@
       <tr><td><code>GET /api/queue</code></td><td>a poller</td><td><code>{running, queued[]}</code></td></tr>
       <tr><td><code>GET /api/stats</code></td><td>a poller</td><td><code>{total, queued, running, done, failed, cancelled}</code></td></tr>
       <tr><td><code>GET /api/resident</code></td><td>the menu</td><td><code>{runner, resident}</code> — derived from the runner, never stored; <code>null</code> for the dummy</td></tr>
-      <tr><td><code>POST /mcp</code></td><td>an agent</td><td><code>scheduler_submit · scheduler_jobs · scheduler_status</code></td></tr>
+      <tr><td><code>GET /api/active</code></td><td>a reader, an agent</td><td><code>{ok, node, stateUrl, active, intent, idle}</code> — read from that node's own State; <code>?node=&lt;ref&gt;</code> asks about a peer</td></tr>
+      <tr><td><code>POST /api/switch</code></td><td>an agent</td><td><code>{node?, service, model?, port?, ctx?, note?}</code> → 202 <code>{ok, node, service, intentAt, stateUrl}</code>; the TARGET node's Scheduler acts on it within ~5 s</td></tr>
+      <tr><td><code>POST /mcp</code></td><td>an agent</td><td><code>scheduler_submit · scheduler_jobs · scheduler_status · node_switch · node_active</code></td></tr>
       <tr><td><code>node.&lt;ref&gt;.scheduler</code> · <code>…scheduler.booked.&lt;jobId&gt;</code></td><td>State <code>:8127</code></td><td>one summary entry + one entry per queued/running job</td></tr>
+      <tr><td><code>node.&lt;ref&gt;.intent</code> · <code>.active</code> · <code>.progress</code></td><td>State <code>:8127</code></td><td>the wish, what is serving it now (with lease, pid, port, model, error), and the bar a display can draw</td></tr>
       <tr><td><code>data/jobs.json</code></td><td>the node's own disk</td><td><code>{jobs:[{id, service, inputs, status, steps[], result, …}]}</code></td></tr>
     </tbody>
   </table>
   <p class="note">One more fact worth stating plainly: the Scheduler door carries no token — <code>/api/*</code>
   and <code>/mcp</code> are open to whoever can reach the port, which defaults to <code>127.0.0.1</code>.
-  Its own gate is <code>public/ts/selftest.ts</code>, 51 cases covering the queue's semantics, the
-  HTTP surface and the pure publish step.</p>
+  Its own gate is <code>public/ts/selftest.ts</code>, 84 cases covering the queue's semantics, the
+  HTTP surface, the pure publish step and the switchboard's intent → lease → service path.</p>
   <p class="note">This is wiring in words, not a type. The shapes live in
   <code>public/ts/scheduler.ts</code>, <code>graph.ts</code>, <code>publish.ts</code>,
   <code>runner-local.ts</code> and <code>apiServer.ts</code>; if this page and those files disagree, the
   files are right and this page is a bug.</p>
-</section>
-
-<section id="nesting">
-  <h2>Nesting: one book per rung</h2>
-  <p>The operator's rule (2026-11-15): <em>"Scheduler nests like state - there is a node scheduler for what comes next,
-  there is a lan scheduler for the nodes, there is a broker scheduler for the www transactions."</em> The shape is the
-  same at every rung, and a rung never reaches sideways: it reads the rung below it through State, the way a parent reads
-  <code>scope.children</code>.</p>
-  <table>
-    <thead><tr><th>rung</th><th>answers</th><th>book</th><th>state today</th></tr></thead>
-    <tbody>
-      <tr><td><b>node</b> <code>:8132</code></td><td>what does <em>this machine</em> do next</td><td><code>data/jobs.json</code></td><td><b>built</b> — 61 jobs in the book on 123</td></tr>
-      <tr><td><b>lan</b> <code>:8152</code></td><td>which node does it, and when</td><td><code>data/jobs-lan.json</code></td><td><b>built</b> — running, book empty</td></tr>
-      <tr><td><b>broker</b></td><td>which transaction with the outside world, in what order</td><td>its own</td><td><b>not built</b> — declared only (see below)</td></tr>
-    </tbody>
-  </table>
-
-  <h3>What each rung owns, and what it must not</h3>
-  <ul>
-    <li><b>node</b> owns the local queue and the local claim. It is the only rung that may start a process on this box, and
-      it starts it through ProcessWrapper so the row is visible and closable.</li>
-    <li><b>lan</b> owns allocation: which of the nodes in <code>lan.node.&lt;ref&gt;</code> is free, and what it is told to
-      do. It does not run anything itself; it writes the node's own book or asks that node's door.</li>
-    <li><b>broker</b> would own <em>transactions</em>, not processes: a request leaving this LAN and an answer coming back.
-      <b>Karma is priority only</b> — a person with karma is bumped ahead of a free request, and karma is never
-      transferable and never cashed. That is the operator's decision and it matches <code>docs/spec/INTP-1.md</code>.</li>
-  </ul>
-
-  <h3>Why "no queue" and "queued" are not a contradiction</h3>
-  <p>The broker never queues: it answers now, defers with a reason, or refuses. The <em>requester</em> queues — its own node
-  scheduler holds the job and tries again. A free service one-at-a-time therefore costs nothing in the protocol: the
-  pressure lives where the work does, and the broker stays a decision point rather than a backlog.</p>
-
-  <h3>What "not built" means here</h3>
-  <p>There is no broker process, no <code>:8153</code>, no code — and no fake book pretending otherwise. A rung that exists
-  only as a sentence in a document is honest; a rung that exists as an empty book someone can queue into is a trap.</p>
-</section>
-
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
 <script type="application/json" id="contract">
 {
   "module": "Scheduler",
   "port": 8132,
   "kind": "door",
   "needs": [
-    { "name": "state", "from": "State :8127", "required": false },
-    { "name": "catalog", "from": "Services :8128", "required": false },
-    { "name": "runs", "from": "Basic_App :8130", "required": false },
-    { "name": "processes", "from": "ProcessWrapper :8125", "required": false },
-    { "name": "book", "from": "./data/jobs.json", "required": false },
-    { "name": "node ref", "from": "Core/data/node.json", "required": false }
+    {
+      "name": "state",
+      "from": "State :8127",
+      "required": false
+    },
+    {
+      "name": "catalog",
+      "from": "Services :8128",
+      "required": false
+    },
+    {
+      "name": "runs",
+      "from": "Basic_App :8130",
+      "required": false
+    },
+    {
+      "name": "processes",
+      "from": "ProcessWrapper :8125",
+      "required": false
+    },
+    {
+      "name": "book",
+      "from": "./data/jobs.json",
+      "required": false
+    },
+    {
+      "name": "node ref",
+      "from": "Core/data/node.json",
+      "required": false
+    }
   ],
   "gives": [
-    { "name": "/health", "to": "the LAN", "kind": "http" },
-    { "name": "/api/jobs", "to": "Menu, agents", "kind": "http" },
-    { "name": "/api/jobs/<id>", "to": "readers", "kind": "http" },
-    { "name": "/api/jobs/<id>/cancel", "to": "callers", "kind": "http" },
-    { "name": "/api/queue", "to": "pollers", "kind": "http" },
-    { "name": "/api/stats", "to": "pollers", "kind": "http" },
-    { "name": "/api/resident", "to": "the menu", "kind": "http" },
-    { "name": "/mcp", "to": "agents", "kind": "mcp" },
-    { "name": "scheduler_submit", "to": "MCP", "kind": "tool" },
-    { "name": "scheduler_jobs", "to": "MCP", "kind": "tool" },
-    { "name": "scheduler_status", "to": "MCP", "kind": "tool" },
-    { "name": "node.<ref>.scheduler", "to": "State", "kind": "entry" },
-    { "name": "node.<ref>.scheduler.booked.<jobId>", "to": "State", "kind": "entry" },
-    { "name": "data/jobs.json", "to": "the node's disk", "kind": "file" }
+    {
+      "name": "/health",
+      "to": "the LAN",
+      "kind": "http"
+    },
+    {
+      "name": "/api/jobs",
+      "to": "Menu, agents",
+      "kind": "http"
+    },
+    {
+      "name": "/api/jobs/<id>",
+      "to": "readers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/jobs/<id>/cancel",
+      "to": "callers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/queue",
+      "to": "pollers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/stats",
+      "to": "pollers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/resident",
+      "to": "the menu",
+      "kind": "http"
+    },
+    {
+      "name": "/api/active",
+      "to": "readers, agents",
+      "kind": "http"
+    },
+    {
+      "name": "/api/switch",
+      "to": "agents",
+      "kind": "http"
+    },
+    {
+      "name": "/mcp",
+      "to": "agents",
+      "kind": "mcp"
+    },
+    {
+      "name": "scheduler_submit",
+      "to": "MCP",
+      "kind": "tool"
+    },
+    {
+      "name": "scheduler_jobs",
+      "to": "MCP",
+      "kind": "tool"
+    },
+    {
+      "name": "scheduler_status",
+      "to": "MCP",
+      "kind": "tool"
+    },
+    {
+      "name": "node_switch",
+      "to": "MCP",
+      "kind": "tool"
+    },
+    {
+      "name": "node_active",
+      "to": "MCP",
+      "kind": "tool"
+    },
+    {
+      "name": "node.<ref>.scheduler",
+      "to": "State",
+      "kind": "entry"
+    },
+    {
+      "name": "node.<ref>.scheduler.booked.<jobId>",
+      "to": "State",
+      "kind": "entry"
+    },
+    {
+      "name": "node.<ref>.intent",
+      "to": "State",
+      "kind": "entry"
+    },
+    {
+      "name": "node.<ref>.active",
+      "to": "State",
+      "kind": "entry"
+    },
+    {
+      "name": "node.<ref>.progress",
+      "to": "State",
+      "kind": "entry"
+    },
+    {
+      "name": "data/jobs.json",
+      "to": "the node's disk",
+      "kind": "file"
+    }
   ]
 }
-</script>
+</script></section>
+  </main>
 
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Join" href="Join.html"><span class="k">previous</span><span class="v">← Join</span></a>
+    <a class="step next" data-mod="ProcessWrapper" href="ProcessWrapper.html"><span class="k">next</span><span class="v">ProcessWrapper →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Scheduler/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
 </body>
 </html>

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" data-accent="green">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TTS — the speech door</title>
+<meta name="description" content="TTS is a service, not a library call in the app. Any node can host it, the Menu lights it up like every other service, and Echidna asks whoever is free.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">TTS</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:97" d="M22.5 98.8 A54 54 0 0 1 30.6 14.7"/><path class="arc" style="--len:50" d="M22.0 72.4 A40 40 0 0 1 37.1 27.2"/><path class="arc" style="--len:68" d="M47.7 35.9 A27 27 0 0 1 83.8 72.7"/><circle class="dot" cx="22.5" cy="98.8" r="1.9"/><circle class="dot" cx="73.1" cy="7.6" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">TT</text></svg>
+      <p class="kicker">a speech door any node can host — port 8144 (worker 8145)</p>
+      <h1>TTS</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>speech-door</dd></div><div><dt>port</dt><dd class="accent">8144</dd></div><div><dt>needs</dt><dd>3</dd></div><div><dt>gives</dt><dd>2</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">TTS is a <b>service</b>, not a library call in the app. Any node can host it, the Menu lights it up like every other service, and Echidna asks whoever is free. Two providers, tried in order:</p>
+<ol>
+<li><b>Kokoro</b> — the cast's own voices (<code>media/voice/kokoro</code>), loaded once in a Python worker (~1.4× realtime on CPU, far faster on GPU). This is the one that sounds like the show.</li>
+<li><b>SAPI</b> — Windows built-in (<code>System.Speech</code>). Never the best voice in the room, always available: a laptop with no GPU and no service still talks instead of going silent.</li>
+</ol>
+<p>The worker loads the ONNX model once at boot (3.5 s), not per request. The door exposes <code>GET /health</code> (which providers are live and why the other isn't) and <code>POST /say {text, voice, speed, character, fallback?}</code> → <code>audio/wav</code>.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">Worker model</span></h2><p>The Kokoro worker (<code>server/kokoro_worker.py</code>) runs as a separate Python process on port 8145. It loads <code>kokoro-v1.0.onnx</code> and the voice packs once at startup. The Node door (<code>server/main.js</code>) spawns the worker once and probes <code>/health</code> before each request. If the worker dies, the door falls back to SAPI automatically.</p>
+
+<h2>Voice selection</h2>
+<p>Voices are declared in <code>data/voices.json</code> mapping <b>character</b> names to provider-specific voices: <code>{"kokoro": "af_sky", "sapi": "Microsoft Zira Desktop"}</code>. A request can specify <code>voice</code> directly, or <code>character</code> (looked up in voices.json), or neither (defaults to <code>af_sky</code>). Speed defaults to 1.04.</p>
+
+<h2>Fallback is explicit, not silent</h2>
+<p>If Kokoro is down, the door tries SAPI <b>unless</b> <code>fallback: false</code> is sent. The response headers reveal the provider: <code>x-tts-provider: kokoro|sapi</code>, <code>x-tts-ms</code>, and <code>x-tts-fallback</code> when SAPI is used. The caller always knows which voice actually spoke.</p>
+
+<h2>Speech is optional, never mandatory</h2>
+<p>This door existing does not require a GPU. A node with no Kokoro worker and no Windows SAPI (e.g., Linux without speech-dispatcher) simply returns <code>503 no voice available</code> — the system degrades honestly rather than pretending.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">3 needs · 2 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 176" class="wgraph" role="img" aria-label="Wiring: TTS needs 3, gives 2"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">kokoro-worker</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">python…</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">sapi</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">Windows…</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">voices</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">module/TTS/data/vo…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/health</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">Echidna, Menu…</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/say</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">Echidna, any…</text><path class="edge needs flow" d="M306 66 C430 66, 315 102, 405 102"/><path class="edge needs flow" d="M306 98 C430 98, 315 102, 405 102"/><path class="edge needs flow" d="M306 130 C430 130, 315 102, 405 102"/><path class="edge gives" d="M595 102 C685 102, 570 66, 694 66"/><path class="edge gives" d="M595 102 C685 102, 570 98, 694 98"/><rect class="hub" x="405.0" y="73.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="99.0">TTS</text><text class="hub-sub" x="500.0" y="116.0">port 8144</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><p>Flags: <code>--port 8144</code> (door), <code>--worker 8145</code> (Kokoro worker), <code>--host 0.0.0.0</code>. Env: <code>TTS_PYTHON</code> (python binary, default <code>python</code>). Voices file: <code>module/TTS/data/voices.json</code>.</p>
+
+<h2>Endpoints</h2>
+<pre>GET  /health    → {ok, door:"tts", host, providers:{kokoro:{up,voice,error,model}, sapi:{up,voice}}, voices, said, lastSayMs}
+POST /say       → audio/wav
+    body: {text, voice?, speed?, character?, fallback?:true}
+    headers back: x-tts-provider, x-tts-voice, x-tts-ms, x-tts-fallback?</pre>
+
+<h2>Files</h2>
+<table>
+<tr><th>file</th><th>role</th></tr>
+<tr><td><code>server/main.js</code></td><td>Node door (port 8144), spawns worker, handles /health and /say</td></tr>
+<tr><td><code>server/kokoro_worker.py</code></td><td>Python worker (port 8145), loads ONNX + voices, serves /health and /say</td></tr>
+<tr><td><code>server/sapi.ps1</code></td><td>PowerShell script: System.Speech → WAV file on disk</td></tr>
+<tr><td><code>data/voices.json</code></td><td>character → {kokoro, sapi, speed} mapping</td></tr>
+</table>
+
+<h2>External dependencies</h2>
+<table>
+<tr><th>needs</th><th>from</th><th>required</th></tr>
+<tr><td>Python + ONNX runtime</td><td>for Kokoro worker</td><td>no (SAPI fallback)</td></tr>
+<tr><td>Kokoro model + voice packs</td><td><code>media/voice/kokoro/</code></td><td>no</td></tr>
+<tr><td>Windows SAPI</td><td>built-in on Windows</td><td>no (Kokoro preferred)</td></tr>
+</table>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "TTS",
+  "port": 8144,
+  "kind": "speech-door",
+  "needs": [
+    {
+      "name": "kokoro-worker",
+      "from": "python kokoro_worker.py :8145",
+      "required": false
+    },
+    {
+      "name": "sapi",
+      "from": "Windows System.Speech (PowerShell)",
+      "required": false
+    },
+    {
+      "name": "voices",
+      "from": "module/TTS/data/voices.json",
+      "required": false
+    }
+  ],
+  "gives": [
+    {
+      "name": "/health",
+      "to": "Echidna, Menu, operator",
+      "kind": "http"
+    },
+    {
+      "name": "/say",
+      "to": "Echidna, any caller",
+      "kind": "http"
+    }
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="CommsNode" href="CommsNode.html"><span class="k">previous</span><span class="v">← CommsNode</span></a>
+    <a class="step next" data-mod="LiteGraph" href="LiteGraph.html"><span class="k">next</span><span class="v">LiteGraph →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/TTS/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

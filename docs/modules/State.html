@@ -1,45 +1,48 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="cyan">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>State — the generic retainer</title>
-<style>
-  :root { color-scheme: dark; --bg:#111318; --panel:#191c23; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; --accent:#8ab4f8; }
-  * { box-sizing: border-box; }
-  body { margin:0; padding:32px; background:var(--bg); color:var(--text);
-         font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; max-width:78ch; }
-  h1 { margin:0 0 4px; font-size:24px; font-weight:600; letter-spacing:-.01em; }
-  h2 { margin:32px 0 10px; font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
-  .kicker { margin:0 0 28px; color:var(--muted); font-size:13px; }
-  p { margin:0 0 12px; }
-  code { font:13px/1.5 ui-monospace,Consolas,monospace; background:#0b0d11; border:1px solid var(--border);
-         border-radius:5px; padding:1px 5px; color:#cfd6e4; }
-  pre { background:#0b0d11; border:1px solid var(--border); border-radius:8px; padding:12px 14px; overflow:auto; }
-  table { width:100%; border-collapse:collapse; margin:6px 0 16px; font-size:14px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
-  .note { color:var(--muted); font-size:13px; }
-  .lede { font-size:16px; }
-</style>
+<meta name="description" content="The generic retainer — register any object under a dotted-path name and pull it back. Where a node registers itself as a child.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
 </head>
 <body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
 
-<header>
-  <h1>State</h1>
-  <p class="kicker">the generic retainer · door on :8127 · holds what it is handed · persists nothing</p>
-</header>
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">State</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
 
-<section id="summary">
-  <p class="lede">State is a registry with no opinion about what it holds. Anything — a counter, a rolling log,
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:71" d="M81.1 109.7 A54 54 0 0 1 16.9 92.5"/><path class="arc" style="--len:123" d="M35.9 91.9 A40 40 0 0 1 82.4 26.8"/><path class="arc" style="--len:34" d="M35.0 49.9 A27 27 0 0 1 62.8 33.1"/><circle class="dot" cx="81.1" cy="109.7" r="1.9"/><circle class="dot" cx="50.3" cy="113.1" r="1.9"/><circle class="dot" cx="22.7" cy="99.1" r="1.9"/><circle class="dot" cx="7.4" cy="72.1" r="1.9"/><circle class="dot" cx="9.4" cy="41.2" r="1.9"/><circle class="dot" cx="28.0" cy="16.5" r="1.9"/><circle class="dot" cx="57.2" cy="6.1" r="1.9"/><circle class="dot" cx="87.3" cy="13.4" r="1.9"/><circle class="dot" cx="108.4" cy="36.0" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">ST</text></svg>
+      <p class="kicker">the generic retainer · door on :8127</p>
+      <h1>State</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8127</dd></div><div><dt>needs</dt><dd>5</dd></div><div><dt>gives</dt><dd>9</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">State is a registry with no opinion about what it holds. Anything — a counter, a rolling log,
   another module's whole registry — is registered under a dotted-path name and pulled back later, either whole
   or as just the part past the mark the caller carries. It boots blank, writes nothing to disk, runs no clocks
-  and remembers nobody: an entry lives exactly as long as the thing that registered it.</p>
-</section>
-
-<section id="concepts">
-  <h2>How it holds together</h2>
-  <p><b>A name is a path, and the tree falls out of the string.</b> Registering
+  and remembers nobody: an entry lives exactly as long as the thing that registered it.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">How it holds together</span></h2><p><b>A name is a path, and the tree falls out of the string.</b> Registering
   <code>node.123.services.llama-chat</code> creates no parents and requires none: the dotted segments are the
   address, and a tree is what you get when you read them together. The same reason makes reads cheap — a pull
   tries the exact path, then the shortest unique suffix, so <code>llama-chat</code> alone resolves while it is
@@ -87,12 +90,8 @@
   behind a link). <code>tree(name)</code> then answers one rung in one call: self with its shape and age,
   whether the declared parent is here, and every child — the local registrations that name this entry as their
   parent, plus the link values keyed in its content. It is deliberately shallow: a reader walks the ladder by
-  asking each child in turn, so one dead rung cannot hang a whole tree.</p>
-</section>
-
-<section id="wiring">
-  <h2>Wiring, for humans</h2>
-  <p>State needs nothing but a registrant. That is not modesty — it is the property that lets Core, Menu and
+  asking each child in turn, so one dead rung cannot hang a whole tree.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">5 needs · 9 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 304" class="wgraph" role="img" aria-label="Wiring: State needs 5, gives 9"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">registrant</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">any thread…</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">port</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">--port /…</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">host</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">--host /…</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">token</text><text x="290" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">--token /…</text><rect class="node-box" x="0" y="182" width="300" height="24" rx="6"/><text x="12" y="198">public/</text><text x="290" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">module/State/publi…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/health</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">probes</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/state</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">readers</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/api/state/pull</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">readers</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/api/state/tree</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">readers</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">/api/state/register</text><text x="990" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">writers</text><rect class="node-box" x="700" y="214" width="300" height="24" rx="6"/><text x="712" y="230">/api/state/drop</text><text x="990" y="230" text-anchor="end" style="fill:var(--faint);font-size:9px">writers</text><rect class="node-box" x="700" y="246" width="300" height="24" rx="6"/><text x="712" y="262">/api/state/stream</text><text x="990" y="262" text-anchor="end" style="fill:var(--faint);font-size:9px">watchers</text><text class="more" x="1000" y="292" text-anchor="end">+2 more</text><path class="edge needs flow" d="M306 66 C430 66, 315 166, 405 166"/><path class="edge needs flow" d="M306 98 C430 98, 315 166, 405 166"/><path class="edge needs flow" d="M306 130 C430 130, 315 166, 405 166"/><path class="edge needs flow" d="M306 162 C430 162, 315 166, 405 166"/><path class="edge needs flow" d="M306 194 C430 194, 315 166, 405 166"/><path class="edge gives" d="M595 166 C685 166, 570 66, 694 66"/><path class="edge gives" d="M595 166 C685 166, 570 98, 694 98"/><path class="edge gives" d="M595 166 C685 166, 570 130, 694 130"/><path class="edge gives" d="M595 166 C685 166, 570 162, 694 162"/><path class="edge gives" d="M595 166 C685 166, 570 194, 694 194"/><path class="edge gives" d="M595 166 C685 166, 570 226, 694 226"/><path class="edge gives" d="M595 166 C685 166, 570 258, 694 258"/><rect class="hub" x="405.0" y="137.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="163.0">State</text><text class="hub-sub" x="500.0" y="180.0">port 8127</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><p>State needs nothing but a registrant. That is not modesty — it is the property that lets Core, Menu and
   anything else publish into it without State learning their names.</p>
   <table>
     <thead><tr><th>needs</th><th>from</th><th>required</th></tr></thead>
@@ -128,33 +127,120 @@
   <p class="note">This is wiring in words, not a type. The exact shapes live in
   <code>public/ts/stateRegistry.ts</code> and <code>public/ts/apiServer.ts</code>. If this page and the code
   disagree, the code is right and this page is a bug.</p>
-</section>
-
 <script type="application/json" id="contract">
 {
   "module": "State",
   "port": 8127,
   "kind": "door",
   "needs": [
-    { "name": "registrant", "from": "any thread (State_module.js) or an HTTP client", "required": true },
-    { "name": "port", "from": "--port / STATE_PORT (default 8127)", "required": false },
-    { "name": "host", "from": "--host / STATE_HOST (default 127.0.0.1)", "required": false },
-    { "name": "token", "from": "--token / STATE_TOKEN", "required": false },
-    { "name": "public/", "from": "module/State/public", "required": false }
+    {
+      "name": "registrant",
+      "from": "any thread (State_module.js) or an HTTP client",
+      "required": true
+    },
+    {
+      "name": "port",
+      "from": "--port / STATE_PORT (default 8127)",
+      "required": false
+    },
+    {
+      "name": "host",
+      "from": "--host / STATE_HOST (default 127.0.0.1)",
+      "required": false
+    },
+    {
+      "name": "token",
+      "from": "--token / STATE_TOKEN",
+      "required": false
+    },
+    {
+      "name": "public/",
+      "from": "module/State/public",
+      "required": false
+    }
   ],
   "gives": [
-    { "name": "/health", "to": "probes", "kind": "http" },
-    { "name": "/api/state", "to": "readers", "kind": "http" },
-    { "name": "/api/state/pull", "to": "readers", "kind": "http" },
-    { "name": "/api/state/tree", "to": "readers", "kind": "http" },
-    { "name": "/api/state/register", "to": "writers", "kind": "http" },
-    { "name": "/api/state/drop", "to": "writers", "kind": "http" },
-    { "name": "/api/state/stream", "to": "watchers", "kind": "sse" },
-    { "name": "state_list / state_pull / state_tree / state_register / state_drop", "to": "agents at /mcp", "kind": "mcp" },
-    { "name": "createStateRegistry / register / pull / tree / discover / drop / on", "to": "a host thread", "kind": "api" }
+    {
+      "name": "/health",
+      "to": "probes",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state",
+      "to": "readers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state/pull",
+      "to": "readers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state/tree",
+      "to": "readers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state/register",
+      "to": "writers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state/drop",
+      "to": "writers",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state/stream",
+      "to": "watchers",
+      "kind": "sse"
+    },
+    {
+      "name": "state_list / state_pull / state_tree / state_register / state_drop",
+      "to": "agents at /mcp",
+      "kind": "mcp"
+    },
+    {
+      "name": "createStateRegistry / register / pull / tree / discover / drop / on",
+      "to": "a host thread",
+      "kind": "api"
+    }
   ]
 }
-</script>
+</script></section>
+  </main>
 
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="MinerConsole" href="MinerConsole.html"><span class="k">previous</span><span class="v">← Miner Console</span></a>
+    <a class="step next" data-mod="StateResolver" href="StateResolver.html"><span class="k">next</span><span class="v">State Resolver →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/State/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
 </body>
 </html>

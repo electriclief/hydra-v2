@@ -56,6 +56,13 @@ const TELLMOM = (argOf('tellmom', process.env.PHOENIX_TELLMOM ?? 'http://127.0.0
 // Where this cycle publishes itself, if anywhere. Empty means a plain node cycle; set it and the same code is the
 // LAN-tier cycle: lan.cycle plus one lan.entry.<id> per check, so the fleet's heartbeat is a state path, not a page.
 const STATE_URL = (argOf('state', process.env.PHOENIX_STATE ?? '')).replace(/\/$/, '');
+// DECLARED GOVERNOR. A node that is launched under a parent's clock says so at launch instead of waiting to be observed:
+// it withholds its own startup beat and its timer, and beats only when the parent calls /api/tick. Observed governing
+// (the last tick's arrival) still works without the flag - the flag is for the node that should never start its own.
+const GOVERNOR = (argOf('governed', process.env.PHOENIX_GOVERNOR ?? '')).trim().replace(/\/$/, '');
+const GOVERNOR_ABSENT_MIN = Math.max(3, Number(argOf('governor-absent-after', process.env.PHOENIX_GOVERNOR_ABSENT_MIN ?? 3)) || 3);
+// When this process came up: the honest denominator for "how long have I waited for my governor".
+const STARTED_AT = Date.now();
 // A node cycle has no tier above it, so it publishes nothing - and then the countdown to its next beat exists only in its
 // own /health, which a browser on :8133 cannot read (cross-origin). So a node cycle publishes its beat as node.<ref>.upkeep
 // into its OWN state: same facts as lan.cycle, one rung down, so the screen can draw both rungs without asking anyone.
@@ -65,6 +72,11 @@ const NODE_STATE_URL = (argOf('node-state', process.env.PHOENIX_NODE_STATE ?? 'h
 // where the machines are, so the root asks it instead of carrying a roster of its own.
 const MIRROR = (argOf('mirror', process.env.PHOENIX_MIRROR ?? 'http://127.0.0.1:8137')).replace(/\/$/, '');
 const NODE_STATE_PORT = Number(argOf('node-state-port', process.env.PHOENIX_NODE_STATE_PORT ?? 8127)) || 8127;
+// ONE CLOCK. The LAN cycle governs: it calls each child's /api/tick once per LAN beat, carrying its beat id, instead of
+// letting two tables of entries beat on two timelines that Echidna would have to reconcile. The port is a parameter
+// because a governed node may answer its cycle anywhere.
+const NODE_PHOENIX_PORT = Number(argOf('node-phoenix-port', process.env.PHOENIX_NODE_PHOENIX_PORT ?? 8146)) || 8146;
+const TICK_TIMEOUT_MS = Math.max(1000, Number(argOf('tick-timeout', process.env.PHOENIX_TICK_TIMEOUT ?? 6000)) || 6000);
 const REF = (argOf('ref', process.env.PHOENIX_REF ?? '')).trim() || readRefFromMenu();
 
 function hostFallback() {
@@ -321,6 +333,19 @@ async function runNag(entry) {
 let lastBeat = null;
 let lastBeatAt = null;
 let beatCount = 0;
+// A child is GOVERNED, not independent. The last tick this node received from a parent is the fact that suppresses its
+// own timer: two schedules on one node is two timelines, and the LAN's beat is the one that counts.
+let lastGovernedAt = null;
+let lastGovernedBy = null;
+let lastGovernedBeatId = null;
+
+/** A beat id is what lets two receipts be recognised as the same beat across two processes. */
+function newBeatId() { return `${REF}-${beatCount + 1}-${Date.now().toString(36)}`; }
+
+/** Governed recently enough that our own timer would be a second timeline (two intervals is the grace). */
+function governedRecently() {
+  return Boolean(lastGovernedAt) && Date.now() - lastGovernedAt < 2 * EVERY_MIN * 60000;
+}
 // A shutdown abort is the ONE cancellation that must not be repaired: the cycle was told to stop, nothing is broken.
 let shuttingDown = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) {
@@ -517,6 +542,9 @@ async function publishState(beat) {
   const facts = {
     tier: isRoot ? 'lan' : 'node', role: isRoot ? 'root' : 'child', ref: isRoot ? 'lan-1' : REF,
     at: beat.at, port: PORT, everyMin: EVERY_MIN, beat: beatCount,
+    beatId: beat.beatId ?? null,
+    // governed: the beat this node was given, and who gave it - so "one clock" is visible in the state, not inferred
+    governor: beat.governor ?? null,
     entries: entries.length, ran: beat.ran, reason: beat.reason,
     // repaired is its own outcome: something broke and Phoenix fixed it - that is not a failure, and it is not silence
     failed: (beat.receipts || []).filter((r) => !['ok', 'repaired'].includes(r.outcome)).length,
@@ -524,6 +552,8 @@ async function publishState(beat) {
     nextAt: new Date(Date.now() + Math.max(0, EVERY_MIN * 60000 - (Date.now() - lastBeatAt))).toISOString(),
     source: 'Phoenix',
   };
+  // the LAN receipt carries the governed call: which children answered, which were absent, and on which beat they ran
+  if (beat.peers) facts.peers = beat.peers;
   const jobs = [put(cycleName, facts)];
   for (const r of beat.receipts || []) {
     jobs.push(put(isRoot ? `lan.entry.${r.id}` : `node.${REF}.entry.${r.id}`, {
@@ -567,7 +597,77 @@ async function publishReflection(facts) {
   if (bad.length) log(`reflection: ${results.length - bad.length}/${results.length} written, missed ${bad.map((b) => b.ref).join(',')}`);
 }
 
-async function beat(reason = 'timer') {
+/**
+ * THE LAN'S ONE CALL PER CHILD. The root does not just write a beat's facts into a child's state (that is a note about
+ * a clock); it calls the child's /api/tick with its own beat id, so the child RUNS on the LAN's schedule and the two
+ * receipts can be matched. A child that does not answer is a typed absence with the reason - never a zero, and never
+ * silence, because a fleet beat with eleven silent rows reads as eleven healthy nodes.
+ */
+async function tickPeers(beat) {
+  let peers = [];
+  try {
+    const r = await fetch(`${MIRROR}/api/lan.json`, { signal: AbortSignal.timeout(2500) });
+    const j = await r.json();
+    // THE HOST NODE IS A CHILD TOO. Both tiers read the same node.json, so filtering by ref would leave this box's own
+    // cycle ungoverned. Only a root ever reaches here (STATE_URL is what makes a tier), and its port is not the node
+    // door's, so every visible node is a legitimate call target.
+    peers = (j.nodes || []).filter((n) => n && n.ref && n.ip).map((n) => ({ ref: n.ref, ip: n.ip }));
+  } catch (e) {
+    beat.peers = { beatId: beat.beatId, at: beat.at, called: 0, answered: 0, sameBeat: 0, rows: [],
+      error: `no peer list from Mirror ${MIRROR}: ${e.message}` };
+    log(`tick ${beat.beatId}: no peer list (${e.message}) - the LAN beat ran, the fleet call did not`);
+    return;
+  }
+  const results = await Promise.all(peers.map(async (p) => {
+    const t0 = Date.now();
+    try {
+      const r = await fetch(`http://${p.ip}:${NODE_PHOENIX_PORT}/api/tick`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: 'lan', beatId: beat.beatId, governor: REF }),
+        signal: AbortSignal.timeout(TICK_TIMEOUT_MS),
+      });
+      const body = await r.json().catch(() => null);
+      const row = {
+        ref: p.ref, ip: p.ip, ok: r.ok && body?.ok === true, status: r.status,
+        beatId: body?.result?.beatId ?? null, beat: body?.result?.beat ?? null,
+        ran: (body?.result?.ran || []).length, ms: Date.now() - t0,
+      };
+      if (!row.ok) { row.error = body?.error || `HTTP ${r.status}`; row.absent = 'refused'; }
+      else if (row.beatId !== beat.beatId) { row.ok = false; row.absent = 'answered-a-different-beat'; }
+      return row;
+    } catch (e) {
+      return { ref: p.ref, ip: p.ip, ok: false, ms: Date.now() - t0,
+        error: e.name === 'TimeoutError' ? `no answer within ${TICK_TIMEOUT_MS} ms` : e.message, absent: 'unreachable' };
+    }
+  }));
+  const answered = results.filter((x) => x.ok);
+  beat.peers = {
+    beatId: beat.beatId, at: beat.at,
+    called: results.length, answered: answered.length, sameBeat: answered.length,
+    absent: results.filter((x) => !x.ok).map((x) => ({ ref: x.ref, why: x.absent || 'failed', error: x.error || null })),
+    rows: results,
+  };
+  log(`tick ${beat.beatId}: ${answered.length}/${results.length} answered`
+    + (beat.peers.absent.length ? ` · absent: ${beat.peers.absent.map((a) => a.ref).join(',')}` : ''));
+  // one key per node: this node's half of the receipt, readable from the LAN state without opening lan.cycle
+  for (const row of results) {
+    try {
+      await fetch(`${STATE_URL}/api/state/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: `lan.tick.${row.ref}`, content: { ...row, governor: REF, parentBeatId: beat.beatId } }),
+        signal: AbortSignal.timeout(1500),
+      });
+    } catch { /* the beat receipt in lan.cycle already carries every row; this is the per-node copy */ }
+  }
+}
+
+async function beat(reason = 'timer', opts = {}) {
+  // A governed beat carries the PARENT's id, so the child's receipt and the LAN's receipt name the same beat. Only a
+  // self-started beat mints a new one.
+  const beatId = opts.beatId || newBeatId();
+  const governor = opts.governor || null;
   const entries = loadRegistry().filter((e) => e.enabled !== false);
   const clock = readClock();
   const now = Date.now();
@@ -586,15 +686,18 @@ async function beat(reason = 'timer') {
     writeClock(clock);
     ran.push(receipt);
   }
-  lastBeat = { at: nowIso(), reason, entries: entries.length, ran: ran.length, receipts: ran };
+  lastBeat = { at: nowIso(), reason, beatId, governor, beat: beatCount + 1, entries: entries.length, ran: ran.length, receipts: ran };
   lastBeatAt = Date.now();
   beatCount += 1;
-  if (ran.length) log(`beat ${beatCount}: ${ran.map((r) => `${r.id}=${r.outcome}`).join(' ')}`);
+  if (ran.length) log(`beat ${beatCount} ${beatId}: ${ran.map((r) => `${r.id}=${r.outcome}`).join(' ')}`);
   // Only a beat that actually ran something can have something to say; an idle beat stays silent.
   if (ran.some((r) => ['failed', 'refused', 'cancelled'].includes(r.outcome))) {
     lastBeat.told = await tellOnFailure(ran);
     if (lastBeat.told) log(`beat ${beatCount}: told the operator (${lastBeat.told.ok ? 'sent' : 'not sent'}${lastBeat.told.deduped ? `, ${lastBeat.told.deduped}` : ''})`);
   }
+  // THE ROOT GOVERNS THE CHILDREN'S CLOCK: call each visible node once, before publishing, so the LAN receipt carries
+  // the answered/absent rows in the same beat it just ran.
+  if (STATE_URL) await tickPeers(lastBeat);
   await publishState(lastBeat);
   return lastBeat;
 }
@@ -629,6 +732,17 @@ const server = http.createServer(async (req, res) => {
         enabled: entries.filter((e) => e.enabled !== false).length,
         beats: beatCount,
         nextBeatInMs: nextIn,
+        beatId: lastBeat?.beatId ?? null,
+        // who is running this node's clock, and whether our own timer is standing down because of it
+        governed: (GOVERNOR || lastGovernedAt) ? {
+          declared: GOVERNOR || null,
+          mode: GOVERNOR ? 'declared' : 'observed',
+          by: lastGovernedBy, at: lastGovernedAt ? new Date(lastGovernedAt).toISOString() : null, beatId: lastGovernedBeatId,
+          secondsAgo: lastGovernedAt ? Math.round((Date.now() - lastGovernedAt) / 1000) : null,
+          suppressesOwnBeat: GOVERNOR ? true : governedRecently(),
+          fallbackAfterMin: GOVERNOR ? GOVERNOR_ABSENT_MIN * EVERY_MIN : null,
+          waitedMin: Math.round((Date.now() - STARTED_AT) / 60000),
+        } : null,
         lastBeat,
       });
       return;
@@ -917,8 +1031,15 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/tick' && method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
-      const result = await beat(body.reason || 'manual');
-      sendJson(res, 200, { ok: true, result });
+      // A GOVERNABLE NODE. A parent's tick names the beat, so this receipt and the LAN's are the same beat by id - and
+      // the arrival itself stands this node's own timer down, because two schedules on one box is two timelines.
+      if (body.governor) {
+        lastGovernedAt = Date.now();
+        lastGovernedBy = String(body.governor).slice(0, 60);
+        lastGovernedBeatId = body.beatId ? String(body.beatId) : null;
+      }
+      const result = await beat(body.reason || 'manual', { beatId: body.beatId, governor: body.governor });
+      sendJson(res, 200, { ok: true, ref: REF, governed: Boolean(body.governor), result });
       return;
     }
 
@@ -959,6 +1080,26 @@ server.listen(PORT, HOST, () => {
   log(`registry: ${REGISTRY} (${entries.length} entries)`);
   log(`heartbeat: every ${EVERY_MIN}m`);
   publishBuild();
-  setTimeout(() => { beat('startup').catch((e) => log('startup beat failed:', e.message)); }, 2000);
-  setInterval(() => { beat('timer').catch((e) => log('beat failed:', e.message)); }, EVERY_MIN * 60000);
+  if (GOVERNOR) {
+    // Governed, not hostage: the first beat comes from the parent's tick, and if the parent never comes we say so once and
+    // run our own book - a node whose governor is dead must not sit idle forever with a clean log.
+    log(`governed by ${GOVERNOR}: startup beat withheld, waiting for its /api/tick (fallback to own beat after ${GOVERNOR_ABSENT_MIN} intervals with no tick)`);
+  } else {
+    setTimeout(() => { beat('startup').catch((e) => log('startup beat failed:', e.message)); }, 2000);
+  }
+  setInterval(() => {
+    // ONE CLOCK: a node that was governed inside the last two intervals does not also beat on its own. The skip is
+    // logged, not silent - a suppressed beat is a fact about the hierarchy, not a missing line.
+    if (!STATE_URL && governedRecently()) {
+      return log(`timer beat skipped: governed by ${lastGovernedBy} ${Math.round((Date.now() - lastGovernedAt) / 1000)}s ago (beat ${lastGovernedBeatId})`);
+    }
+    if (!STATE_URL && GOVERNOR && !lastGovernedAt) {
+      const waited = (Date.now() - STARTED_AT) / 60000;
+      if (waited < GOVERNOR_ABSENT_MIN * EVERY_MIN) {
+        return log(`timer beat withheld: declared governor ${GOVERNOR} has not ticked yet (${Math.round(waited)}m of ${GOVERNOR_ABSENT_MIN * EVERY_MIN}m)`);
+      }
+      log(`governor ${GOVERNOR} silent for ${Math.round(waited)}m - taking my own beat back (declared, not silent)`);
+    }
+    beat('timer').catch((e) => log('beat failed:', e.message));
+  }, EVERY_MIN * 60000);
 });

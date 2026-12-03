@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" data-accent="green">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AudioIn - Hydra V2</title>
+<meta name="description" content="The microphone as a door: a bounded recording of the default or named input device, as 16 kHz mono WAV, with the level measured off the samples so a muted device reads silent instead of looking like a working one.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">AudioIn</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#level-is-measured-not-assumed" style="padding-left:26px;font-size:12px">Level is measured, not assumed</a></li><li><a href="#ffmpeg-is-the-whole-audio-api" style="padding-left:26px;font-size:12px">ffmpeg is the whole audio API</a></li><li><a href="#nothing-resident" style="padding-left:26px;font-size:12px">Nothing resident</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:144" d="M98.2 98.2 A54 54 0 0 1 8.6 43.3"/><path class="arc" style="--len:122" d="M28.1 84.1 A40 40 0 0 1 90.2 33.8"/><path class="arc" style="--len:44" d="M64.7 33.4 A27 27 0 0 1 86.2 66.5"/><circle class="dot" cx="98.2" cy="98.2" r="1.9"/><circle class="dot" cx="33.0" cy="106.8" r="1.9"/><circle class="dot" cx="7.8" cy="46.0" r="1.9"/><circle class="dot" cx="60.0" cy="6.0" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">AU</text></svg>
+      <p class="kicker">door on port 8161</p>
+      <h1>AudioIn</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div title="also declared by MinerConsole, PhoenixCycle"><dt>port</dt><dd class="accent warn">8161</dd></div><div><dt>needs</dt><dd>1</dd></div><div><dt>gives</dt><dd>4</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Records the microphone for a bounded number of seconds and hands back 16 kHz mono WAV together with the RMS and peak measured from the samples in the file that was actually written, so a muted device reads silent instead of looking like a working one. There is no long-lived capture process and no native module: each request is one ffmpeg child that enumerates the DirectShow device, captures, resamples, encodes and exits, because a door that holds the microphone open blocks every other app on the machine and a device left open between calls is a bug waiting for a reboot. Anything under 0.0005 RMS is reported as silent, not as a successful recording of nothing.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">how its parts hold together</span></h2>Concepts</h2>
+  <h3 id="level-is-measured-not-assumed">Level is measured, not assumed</h3>
+  <p>RMS and peak are computed from the PCM samples in the file that was written. A capture below 0.0005 RMS is reported as silent, not as a successful recording of nothing.</p>
+  <h3 id="ffmpeg-is-the-whole-audio-api">ffmpeg is the whole audio API</h3>
+  <p>One static binary enumerates DirectShow devices, captures, resamples and encodes. No native npm module, no python, no driver.</p>
+  <h3 id="nothing-resident">Nothing resident</h3>
+  <p>There is no long-lived capture process: each request is one child that exits. A door that holds the microphone open blocks every other app on the machine.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">1 needs · 4 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 208" class="wgraph" role="img" aria-label="Wiring: AudioIn needs 1, gives 4"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">ffmpeg.exe (comms.ffmpeg)</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70" style="fill:var(--faint);font-size:9px">GET</text><text x="742" y="70">/api/devices</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102" style="fill:var(--faint);font-size:9px">GET</text><text x="742" y="102">/api/level</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134" style="fill:var(--faint);font-size:9px">POST</text><text x="742" y="134">/api/capture</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166" style="fill:var(--faint);font-size:9px">GET</text><text x="742" y="166">/api/audio</text><path class="edge needs flow" d="M306 66 C430 66, 315 118, 405 118"/><path class="edge gives" d="M595 118 C685 118, 570 66, 694 66"/><path class="edge gives" d="M595 118 C685 118, 570 98, 694 98"/><path class="edge gives" d="M595 118 C685 118, 570 130, 694 130"/><path class="edge gives" d="M595 118 C685 118, 570 162, 694 162"/><rect class="hub" x="405.0" y="89.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="115.0">AudioIn</text><text class="hub-sub" x="500.0" y="132.0">port 8161</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><ul>
+Wiring</h2>
+
+  <li>needs: ffmpeg.exe (comms.ffmpeg)</li>
+  <li>gives: GET /api/devices, GET /api/level, POST /api/capture, GET /api/audio?seconds=N (wav)</li>
+
+
+
+</ul>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "AudioIn",
+  "port": 8161,
+  "kind": "door",
+  "needs": [
+    "ffmpeg.exe (comms.ffmpeg)"
+  ],
+  "gives": [
+    "GET /api/devices",
+    "GET /api/level",
+    "POST /api/capture",
+    "GET /api/audio"
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Contract" href="Contract.html"><span class="k">previous</span><span class="v">← Contract</span></a>
+    <a class="step next" data-mod="AudioOut" href="AudioOut.html"><span class="k">next</span><span class="v">AudioOut →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/AudioIn/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

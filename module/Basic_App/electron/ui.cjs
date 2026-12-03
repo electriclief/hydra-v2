@@ -187,6 +187,18 @@ function menuSpec(settings, actions) {
 function startHelpServer(shelfDir, options = {}) {
   const port = options.port ?? 0;
   const host = options.host ?? '127.0.0.1';
+  /**
+   * The shelf site built beside the modules: docs/index.html, docs/modules/<Name>.html and
+   * docs/theme.css (scripts/build-help-site.py). Serving it from here is the difference between the
+   * index being documentation and being a file whose path the operator has to know: the Help menu
+   * opens "/", and "/" is now the same index a reader gets on disk.
+   */
+  const docsDir = path.resolve(shelfDir, '..', 'docs');
+  const shelfPage = (rel) => {
+    const file = path.resolve(docsDir, rel);
+    if (!file.startsWith(docsDir + path.sep)) return null;      // never outside docs/
+    return fs.existsSync(file) ? file : null;
+  };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const bare = decodeURIComponent(url.pathname.replace(/^\/+/, '')).replace(/\/+$/, '');
@@ -195,6 +207,22 @@ function startHelpServer(shelfDir, options = {}) {
       res.end(body);
     };
 
+    // 1. the built shelf site, when it exists — index, its theme, its module copies
+    if (!bare || bare === 'index.html') {
+      const index = shelfPage('index.html');
+      if (index) return send(200, 'text/html; charset=utf-8', fs.readFileSync(index));
+    }
+    if (bare === 'theme.css') {
+      const css = shelfPage('theme.css');
+      if (css) return send(200, 'text/css; charset=utf-8', fs.readFileSync(css));
+    }
+    const copy = /^modules\/([A-Za-z0-9_.-]+)\.html$/.exec(bare);
+    if (copy && copy[1] !== '.' && copy[1] !== '..') {
+      const page = shelfPage(`modules/${copy[1]}.html`);
+      if (page) return send(200, 'text/html; charset=utf-8', fs.readFileSync(page));
+    }
+
+    // 2. no site on disk: the generated table below is still true, so show it
     if (!bare) {
       const extraRows = EXTRA_DOCS.map((doc) => {
         const file = path.join(shelfDir, doc.folder, 'help.html');

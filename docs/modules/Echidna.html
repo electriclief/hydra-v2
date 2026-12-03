@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en" data-accent="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echidna — the agent&#x27;s face on this LAN</title>
+<meta name="description" content="A Hydra V2 door on :8138. Its own module, because the conversation outlives the Menu window: the Menu displays it, it does not contain it.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Echidna</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:69" d="M79.4 110.4 A54 54 0 0 1 16.9 92.5"/><path class="arc" style="--len:79" d="M40.0 94.6 A40 40 0 0 1 36.5 27.6"/><path class="arc" style="--len:74" d="M35.3 49.0 A27 27 0 0 1 87.0 60.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">EC</text></svg>
+      <p class="kicker">module</p>
+      <h1>Echidna</h1>
+      
+      
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">What it is</span></h2><p class="lede">A Hydra V2 door on <code>:8138</code>. Its own module, because the conversation outlives the Menu window: the Menu
+  displays it, it does not contain it.</p>
+  <table>
+    <tr><th>Pane</th><th>What it does</th></tr>
+    <tr><td>Talk</td><td>The thread, oldest first: what you said, what it answered, how long it took, which agent
+    session answered it. Failed asks are turns too, marked as failures.</td></tr>
+    <tr><td>Easy Mode</td><td>One big question with tappable answers; a declared list of launch buttons; media
+    (image, audio, video) from what we made; and the honest state of speech.</td></tr>
+  </table></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">The board (top half)</span></h2><p>A news caster's screen behind him: one card, replaced in place, never scrolled. It shows the current question
+  while the agent works, then the answer; goals and outputs can be put there too. A <em>back</em> button walks the few
+  cards that were replaced — a stack of one-line memories, not a feed. The bar between the board and the talk is a real
+  drag handle (keyboard: focus it and use ↑/↓), and its position is remembered.</p>
+
+  <h2>The same conversation on every node</h2>
+  <p>The conversation is published to State as <code>node.&lt;ref&gt;.echidna</code> — thread and board in one branch,
+  written by the one node that hosts the agent. Every other node's pane reads that branch through its Mirror
+  (<code>GET /api/conversation?host=&lt;ref&gt;</code>), so two nodes cannot disagree about what was said. A viewer says
+  <em>hosted on 123</em> and its composer is disabled instead of pretending to be local.</p>
+  <h2>How it answers</h2>
+  <p>It shells out to the real agent — <code>hermes chat --query-file … --oneshot -Q --format stream-json</code> — with a
+  timeout it cannot hang past, and keeps the session id so the next ask continues the same conversation. The binary it
+  will run is reported in the pane's status chip before you ask, so a missing agent is visible rather than discovered
+  as silence.</p>
+  <p class="muted">The answer arrives while it is being written: the agent's <code>text</code> deltas are forwarded to the
+  pane as server-sent events, so the bubble grows word by word instead of holding a spinner. The final turn is built
+  from the agent's own <code>result</code> line, which is also what lands in <code>thread.jsonl</code> — the stream and
+  the history are the same answer, not two versions of it.</p>
+  <p class="muted">One ask at a time. A second ask while one is running is refused with a reason, not queued behind a
+  spinner.</p>
+
+  <h2>Easy Mode is a declaration</h2>
+  <p>Everything tappable is written in <code>data/easy.json</code> first: the question, its options, the launch
+  actions, the media, and which LAN speech services exist. The pane never invents an action, and it says what is
+  missing ("no speech service declared on this LAN") instead of hiding the capability.</p>
+
+  <h2>Speech is optional, never mandatory</h2>
+  <p>Speech-to-text and text-to-speech are declared services elsewhere on the LAN. With a listening service declared,
+  a push-to-talk button appears. Without one, there is no microphone — not a broken one. Text always works.</p>
+
+  <h2>Personality</h2>
+  <p>Echidna follows the Prime Directive and will not take on a malicious project. A request to harm, deceive or extract
+  from someone is refused in the conversation, not quietly obeyed.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">0 needs · 0 gives</span></h2><table>
+    <tr><th>Path</th><th>What</th></tr>
+    <tr><td><code>data/thread.jsonl</code></td><td>The conversation, append-only. The only durable thing here.</td></tr>
+    <tr><td><code>data/easy.json</code></td><td>The Easy Mode declaration.</td></tr>
+    <tr><td><code>data/agent.json</code></td><td>The agent session being continued.</td></tr>
+    <tr><td><code>data/prompts/</code></td><td>One file per ask, kept as evidence of what was actually sent.</td></tr>
+    <tr><td><code>GET /api/state</code></td><td>Thread, Easy Mode, agent status.</td></tr>
+    <tr><td><code>POST /api/say</code></td><td><code>{"text":"…"}</code> → asks once, returns the two turns it wrote.</td></tr>
+    <tr><td><code>POST /api/say/stream</code></td><td>The same ask as server-sent events: <code>turn</code> (the question on the record), <code>delta</code> (words in flight), <code>meta</code> (token counts), <code>done</code> (the published turn), <code>fail</code>. A <code>:</code> comment every 10 s keeps a quiet connection alive.</td></tr>
+  </table>
+
+  <h2>Honest limits today</h2>
+  <ul>
+    <li>The talk pane asks a fresh agent process per message. It continues the same session, but it is not a
+    long-lived process yet.</li>
+    <li>Speech is declared and displayed, not wired: no STT or TTS service is declared on this LAN yet.</li>
+    <li>Launch buttons open pages; a button that would run a command is shown as <em>not wired</em> until the
+    action runner exists.</li>
+  </ul>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Portal" href="Portal.html"><span class="k">previous</span><span class="v">← Portal</span></a>
+    <a class="step next" data-mod="FleetConsole" href="FleetConsole.html"><span class="k">next</span><span class="v">Fleet Console →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Echidna/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

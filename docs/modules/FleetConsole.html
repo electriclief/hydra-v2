@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en" data-accent="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet Console — the miner fleet dashboard</title>
+<meta name="description" content="Fleet Console is the single pane for the operator&#x27;s mining fleet. It SSHes into each configured node (ReX, robert, miner1-pearl, miner1-quantus, 1660, xpsw), launches the miner batch script under a PT">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Fleet Console</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:93" d="M21.2 97.5 A54 54 0 0 1 29.0 15.8"/><path class="arc" style="--len:98" d="M22.4 73.7 A40 40 0 0 1 80.6 25.7"/><path class="arc" style="--len:69" d="M49.0 35.3 A27 27 0 0 1 82.4 75.1"/><circle class="dot" cx="21.2" cy="97.5" r="1.9"/><circle class="dot" cx="8.1" cy="45.1" r="1.9"/><circle class="dot" cx="46.9" cy="7.6" r="1.9"/><circle class="dot" cx="98.8" cy="22.5" r="1.9"/><circle class="dot" cx="111.9" cy="74.9" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">FL</text></svg>
+      <p class="kicker">aggregated miner fleet dashboard — port 8162 · SSH relays to remote miner APIs</p>
+      <h1>Fleet Console</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>fleet-dashboard</dd></div><div title="also declared by VideoIn"><dt>port</dt><dd class="accent warn">8162</dd></div><div><dt>needs</dt><dd>3</dd></div><div><dt>gives</dt><dd>5</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Fleet Console is the single pane for the operator's mining fleet. It SSHes into each configured node (ReX, robert, miner1-pearl, miner1-quantus, 1660, xpsw), launches the miner batch script under a PTY so the console output is captured line by line, and polls each miner's local API (<code>/summary</code> on their respective ports) for hashrate, shares, pool info, and uptime. The aggregated state is published to the local State door (<code>lan.node.<ref>.miner</code>) so Mirror can republish it fleet-wide. It also serves its own dashboard at <code>:8162</code> with per-node tabs, live log streaming via SSE, and a JSON state API.</p>
+<p>Two classes of targets exist: <b>relay</b> targets (SSH + batch file, state published via this node's State) and <b>direct</b> targets (miner API reachable directly, state published to the target's own State). Both appear identically in the UI.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">Relay targets (SSH)</span></h2><p>Nodes where the miner runs on a remote Windows box. Fleet Console opens an SSH session (Ed25519 key, batch mode), runs the configured <code>.bat</code> under a PTY, captures stdout/stderr line by line into a ring buffer, and polls the miner's API on the remote machine. State is written to <code>lan.node.<ref>.miner</code> on <b>this</b> node's State (:8127).</p>
+
+<h2>Direct targets</h2>
+<p>Nodes where the miner API is directly reachable (e.g., 1660 at 192.168.1.149:60231, xpsw at 192.168.1.142:60151). Fleet Console polls their API directly and writes state to the target's own State URL (<code>http://<ip>:8127</code>) under <code>node.<ref>.miner</code>.</p>
+
+<h2>State shape</h2>
+<p>Each target publishes: <code>{algo, rate, rateHuman, unit, accepted, rejected, pool, wallet, uptime, latency, source, via, previous}</code>. The <code>source</code> field distinguishes <code>miner-console</code> (direct) from <code>relay-123</code> (SSH relay).</p>
+
+<h2>Log ring</h2>
+<p>Each target keeps a rolling ring of the last <code>logRing</code> lines (default 4000). The dashboard streams new lines via SSE (<code>/log/<ref></code>) and can fetch the tail via <code>/api/log/<ref>?tail=N</code>.</p>
+
+<h2>Controls</h2>
+<p><code>POST /api/start/<ref></code> and <code>POST /api/kill/<ref></code> start/stop the SSH relay or miner process for a target.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">3 needs · 5 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 240" class="wgraph" role="img" aria-label="Wiring: FleetConsole needs 3, gives 5"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">ssh-key</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">C:/Users/User/.ssh…</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">state</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">State :8127…</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">miner-bats</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">C:/ProgramData/Hyd…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/state</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">operator…</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/log/&lt;ref&gt;</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/api/log/&lt;ref&gt;</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">scripts</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">/health</text><text x="990" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">Echidna…</text><path class="edge needs flow" d="M306 66 C430 66, 315 134, 405 134"/><path class="edge needs flow" d="M306 98 C430 98, 315 134, 405 134"/><path class="edge needs flow" d="M306 130 C430 130, 315 134, 405 134"/><path class="edge gives" d="M595 134 C685 134, 570 66, 694 66"/><path class="edge gives" d="M595 134 C685 134, 570 98, 694 98"/><path class="edge gives" d="M595 134 C685 134, 570 130, 694 130"/><path class="edge gives" d="M595 134 C685 134, 570 162, 694 162"/><path class="edge gives" d="M595 134 C685 134, 570 194, 694 194"/><rect class="hub" x="405.0" y="105.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="131.0">Fleet Console</text><text class="hub-sub" x="500.0" y="148.0">port 8162</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><p><code>module/FleetConsole/config.json</code> — defines host, port, SSH key, targets array with <code>ref, ip, user, apiPort, bat, stateName, enabled</code> (relay) or <code>stateUrl, stateName</code> (direct).</p>
+
+<h2>Endpoints</h2>
+<pre>GET  /                      fleet dashboard (all targets, tabs)
+GET  /node/<ref>            single-target dashboard
+GET  /api/state             aggregated state for all targets
+GET  /api/log/<ref>?tail=N  last N log lines for a target
+GET  /log/<ref>             SSE stream of live log lines
+POST /api/start/<ref>       start the relay/miner for a target
+POST /api/kill/<ref>        kill the relay/miner for a target
+GET  /health                liveness + per-target ssh/api status</pre>
+
+<h2>External dependencies</h2>
+<table>
+<tr><th>needs</th><th>from</th><th>required</th></tr>
+<tr><td>SSH key</td><td><code>C:/Users/User/.ssh/id_ed25519_echidna</code></td><td>yes (for relay targets)</td></tr>
+<tr><td>State door</td><td><code>http://127.0.0.1:8127</code> (this node) or target's State</td><td>yes</td></tr>
+<tr><td>Miner batch scripts</td><td><code>C:/ProgramData/Hydra/run-*.bat</code> on each relay node</td><td>yes (for relay targets)</td></tr>
+</table>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "FleetConsole",
+  "port": 8162,
+  "kind": "fleet-dashboard",
+  "needs": [
+    {
+      "name": "ssh-key",
+      "from": "C:/Users/User/.ssh/id_ed25519_echidna",
+      "required": true
+    },
+    {
+      "name": "state",
+      "from": "State :8127 (local or remote)",
+      "required": true
+    },
+    {
+      "name": "miner-bats",
+      "from": "C:/ProgramData/Hydra/run-*.bat per relay node",
+      "required": true
+    }
+  ],
+  "gives": [
+    {
+      "name": "/",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/state",
+      "to": "operator, scripts, Mirror",
+      "kind": "http"
+    },
+    {
+      "name": "/log/<ref>",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/log/<ref>",
+      "to": "scripts",
+      "kind": "http"
+    },
+    {
+      "name": "/health",
+      "to": "Echidna, monitoring",
+      "kind": "http"
+    }
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Echidna" href="Echidna.html"><span class="k">previous</span><span class="v">← Echidna</span></a>
+    <a class="step next" data-mod="MinerConsole" href="MinerConsole.html"><span class="k">next</span><span class="v">Miner Console →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/FleetConsole/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

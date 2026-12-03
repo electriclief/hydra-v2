@@ -1,46 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="cyan">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mirror — the reader</title>
-<style>
-  :root { color-scheme: dark; --bg:#111318; --panel:#191c23; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; --accent:#8ab4f8; }
-  * { box-sizing: border-box; }
-  body { margin:0; padding:32px; background:var(--bg); color:var(--text);
-         font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; max-width:78ch; }
-  h1 { margin:0 0 4px; font-size:24px; font-weight:600; letter-spacing:-.01em; }
-  h2 { margin:32px 0 10px; font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
-  .kicker { margin:0 0 28px; color:var(--muted); font-size:13px; }
-  p { margin:0 0 12px; }
-  code { font:13px/1.5 ui-monospace,Consolas,monospace; background:#0b0d11; border:1px solid var(--border);
-         border-radius:5px; padding:1px 5px; color:#cfd6e4; }
-  pre { background:#0b0d11; border:1px solid var(--border); border-radius:8px; padding:12px 14px; overflow:auto; }
-  table { width:100%; border-collapse:collapse; margin:6px 0 16px; font-size:14px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
-  .note { color:var(--muted); font-size:13px; }
-  .lede { font-size:16px; }
-</style>
+<meta name="description" content="The reader: pulls this node&#x27;s registry and each member&#x27;s, assembles one LAN object, and serves /api/lan.json plus lan.md. Writes nothing, owns nothing, holds no truth.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
 </head>
 <body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
 
-<header>
-  <h1>Mirror</h1>
-  <p class="kicker">the reader · door on :8137 · one LAN view · writes nothing, owns nothing</p>
-</header>
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Mirror</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
 
-<section id="summary">
-  <p class="lede">Mirror reads. On every tick it pulls a handful of known entry names from this node's State and
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:75" d="M21.2 97.5 A54 54 0 0 1 16.3 28.3"/><path class="arc" style="--len:67" d="M32.7 89.3 A40 40 0 0 1 33.8 29.8"/><path class="arc" style="--len:67" d="M72.3 35.9 A27 27 0 0 1 64.7 86.6"/><circle class="dot" cx="21.2" cy="97.5" r="1.9"/><circle class="dot" cx="13.7" cy="32.2" r="1.9"/><circle class="dot" cx="74.9" cy="8.1" r="1.9"/><circle class="dot" cx="114.0" cy="60.9" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">MI</text></svg>
+      <p class="kicker">the reader · door on :8137</p>
+      <h1>Mirror</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8137</dd></div><div><dt>needs</dt><dd>5</dd></div><div><dt>gives</dt><dd>4</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Mirror reads. On every tick it pulls a handful of known entry names from this node's State and
   from the State of every registry it is allowed to see, folds each set of answers into one node object, and
   serves the lot as a single LAN object — machine JSON, a markdown brief, and one route per node. It holds no
   truth and has no writes: stop it and every node keeps publishing, keeps working, and nothing anywhere is
-  diminished by its absence.</p>
-</section>
-
-<section id="concepts">
-  <h2>How it holds together</h2>
-  <p><b>A reader is defined by what it does not do.</b> There is no lease, no heartbeat of its own, no cache of
+  diminished by its absence.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">How it holds together</span></h2><p><b>A reader is defined by what it does not do.</b> There is no lease, no heartbeat of its own, no cache of
   anyone's contents beyond the snapshot it is about to serve, and no route that changes another module's state.
   What it does keep between ticks is exactly one thing per peer: the last cycle number it saw and how many
   consecutive ticks failed to advance. That is the whole of its memory, and it is why killing Mirror is not an
@@ -73,12 +76,8 @@
   a verdict of <code>alive</code> once its own State answered. If that State is down, there is no self node at
   all — the LAN object then holds peers only and <code>self: null</code>, which is the truth rather than a
   placeholder. Every number in <code>counts</code> is a length of an array that is actually present; nothing is
-  estimated, and <code>schemaVersion</code> is <code>1</code>.</p>
-</section>
-
-<section id="wiring">
-  <h2>Wiring, for humans</h2>
-  <p>What it needs to have something to read:</p>
+  estimated, and <code>schemaVersion</code> is <code>1</code>.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">5 needs · 4 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 240" class="wgraph" role="img" aria-label="Wiring: Mirror needs 5, gives 4"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">state</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">State via…</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">members</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">Join via…</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">peers</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">MIRROR_PEERS=&quot;ref@…</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">ref</text><text x="290" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">MIRROR_REF /…</text><rect class="node-box" x="0" y="182" width="300" height="24" rx="6"/><text x="12" y="198">port/tick/timeout</text><text x="290" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">MIRROR_PORT 8137…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/api/lan.json</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">machines</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/lan.md</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">people and agents</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/api/node/&lt;ref&gt;</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">drill-downs</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/health</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">probes</text><path class="edge needs flow" d="M306 66 C430 66, 315 134, 405 134"/><path class="edge needs flow" d="M306 98 C430 98, 315 134, 405 134"/><path class="edge needs flow" d="M306 130 C430 130, 315 134, 405 134"/><path class="edge needs flow" d="M306 162 C430 162, 315 134, 405 134"/><path class="edge needs flow" d="M306 194 C430 194, 315 134, 405 134"/><path class="edge gives" d="M595 134 C685 134, 570 66, 694 66"/><path class="edge gives" d="M595 134 C685 134, 570 98, 694 98"/><path class="edge gives" d="M595 134 C685 134, 570 130, 694 130"/><path class="edge gives" d="M595 134 C685 134, 570 162, 694 162"/><rect class="hub" x="405.0" y="105.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="131.0">Mirror</text><text class="hub-sub" x="500.0" y="148.0">port 8137</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><p>What it needs to have something to read:</p>
   <table>
     <thead><tr><th>needs</th><th>from</th><th>required</th></tr></thead>
     <tbody>
@@ -109,28 +108,95 @@
   <p class="note">This is wiring in words, not a type. The exact shapes live in <code>src/main.js</code>,
   <code>src/assemble.js</code> and <code>src/lan.js</code>. If this page and the code disagree, the code is
   right and this page is a bug.</p>
-</section>
-
 <script type="application/json" id="contract">
 {
   "module": "Mirror",
   "port": 8137,
   "kind": "door",
   "needs": [
-    { "name": "state", "from": "State via MIRROR_STATE (default http://127.0.0.1:8127)", "required": true },
-    { "name": "members", "from": "Join via MIRROR_JOIN (default http://127.0.0.1:8131) /api/members", "required": false },
-    { "name": "peers", "from": "MIRROR_PEERS=\"ref@url,...\"", "required": false },
-    { "name": "ref", "from": "MIRROR_REF / HYDRA_REF / data/node.json / Menu/data/node.json", "required": false },
-    { "name": "port/tick/timeout", "from": "MIRROR_PORT 8137 · MIRROR_TICK_MS 5000 · MIRROR_TIMEOUT_MS 900", "required": false }
+    {
+      "name": "state",
+      "from": "State via MIRROR_STATE (default http://127.0.0.1:8127)",
+      "required": true
+    },
+    {
+      "name": "members",
+      "from": "Join via MIRROR_JOIN (default http://127.0.0.1:8131) /api/members",
+      "required": false
+    },
+    {
+      "name": "peers",
+      "from": "MIRROR_PEERS=\"ref@url,...\"",
+      "required": false
+    },
+    {
+      "name": "ref",
+      "from": "MIRROR_REF / HYDRA_REF / data/node.json / Menu/data/node.json",
+      "required": false
+    },
+    {
+      "name": "port/tick/timeout",
+      "from": "MIRROR_PORT 8137 · MIRROR_TICK_MS 5000 · MIRROR_TIMEOUT_MS 900",
+      "required": false
+    }
   ],
   "gives": [
-    { "name": "/api/lan.json", "to": "machines", "kind": "http" },
-    { "name": "/api/lan.md", "to": "people and agents", "kind": "http" },
-    { "name": "/api/node/<ref>", "to": "drill-downs", "kind": "http" },
-    { "name": "/health", "to": "probes", "kind": "http" }
+    {
+      "name": "/api/lan.json",
+      "to": "machines",
+      "kind": "http"
+    },
+    {
+      "name": "/api/lan.md",
+      "to": "people and agents",
+      "kind": "http"
+    },
+    {
+      "name": "/api/node/<ref>",
+      "to": "drill-downs",
+      "kind": "http"
+    },
+    {
+      "name": "/health",
+      "to": "probes",
+      "kind": "http"
+    }
   ]
 }
-</script>
+</script></section>
+  </main>
 
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="StateToFile" href="StateToFile.html"><span class="k">previous</span><span class="v">← State to File</span></a>
+    <a class="step next" data-mod="Store" href="Store.html"><span class="k">next</span><span class="v">Store →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Mirror/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
 </body>
 </html>

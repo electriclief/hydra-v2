@@ -1,0 +1,2240 @@
+{
+  "generated": "2026-11-30",
+  "generator": "scripts/build-help-site.py",
+  "count": 39,
+  "modules": [
+    {
+      "name": "Menu",
+      "title": "Menu",
+      "group": "way-in",
+      "accent": "amber",
+      "kind": "door",
+      "port": 8133,
+      "boot": false,
+      "needs": [
+        {
+          "name": "catalog",
+          "from": "Services :8128",
+          "required": true
+        },
+        {
+          "name": "state",
+          "from": "State :8127 (and each peer's, via its node.<ref> link)",
+          "required": false
+        },
+        {
+          "name": "booking",
+          "from": "Scheduler :8132",
+          "required": false
+        },
+        {
+          "name": "lan.json",
+          "from": "Mirror :8137",
+          "required": false
+        },
+        {
+          "name": "index.html",
+          "from": "Menu/public/index.html",
+          "required": true
+        },
+        {
+          "name": "node.json",
+          "from": "Menu/data/node.json",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/",
+          "to": "a browser",
+          "kind": "http"
+        },
+        {
+          "name": "/api/tree",
+          "to": "the page, a script, a model",
+          "kind": "http"
+        },
+        {
+          "name": "/api/tree.txt",
+          "to": "the page, a script, a model",
+          "kind": "text"
+        },
+        {
+          "name": "/mcp",
+          "to": "an agent (node_tree)",
+          "kind": "mcp"
+        },
+        {
+          "name": "/api/menu",
+          "to": "the page",
+          "kind": "http"
+        },
+        {
+          "name": "/advert/<name>",
+          "to": "a browser",
+          "kind": "http"
+        },
+        {
+          "name": "/inputs/<name>",
+          "to": "a browser",
+          "kind": "http"
+        },
+        {
+          "name": "POST /api/run",
+          "to": "Scheduler",
+          "kind": "relay"
+        },
+        {
+          "name": "/api/jobs",
+          "to": "Scheduler",
+          "kind": "relay"
+        },
+        {
+          "name": "/api/jobs/<id>",
+          "to": "Scheduler",
+          "kind": "relay"
+        },
+        {
+          "name": "POST /api/jobs/<id>/cancel",
+          "to": "Scheduler",
+          "kind": "relay"
+        },
+        {
+          "name": "/api/models/<name>",
+          "to": "the page",
+          "kind": "http"
+        },
+        {
+          "name": "/api/runs/<name>",
+          "to": "the page",
+          "kind": "http"
+        },
+        {
+          "name": "/api/gpu",
+          "to": "the page",
+          "kind": "http"
+        },
+        {
+          "name": "/api/page-version",
+          "to": "the page",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "an operator",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/Menu.html",
+      "source": "module/Menu/help.html"
+    },
+    {
+      "name": "Portal",
+      "title": "Portal",
+      "group": "way-in",
+      "accent": "amber",
+      "kind": "door",
+      "port": 8888,
+      "boot": true,
+      "needs": [
+        "hermes-gateway:8642",
+        "api_server_key",
+        "whisper-cli",
+        "ggml-tiny.en",
+        "ffmpeg",
+        "tellmom:8139",
+        "state:8127",
+        "resolver:8136",
+        "menu:8133"
+      ],
+      "gives": [
+        "page:/",
+        "health",
+        "api/instance",
+        "api/instance/attach",
+        "api/sessions",
+        "api/conversation",
+        "api/say",
+        "api/say/stream",
+        "api/say/gateway",
+        "api/condense",
+        "api/stt",
+        "api/tts",
+        "api/tell",
+        "state:node.<ref>.portal"
+      ],
+      "page": "modules/Portal.html",
+      "source": "module/Portal/help.html"
+    },
+    {
+      "name": "Echidna",
+      "title": "Echidna",
+      "group": "way-in",
+      "accent": "amber",
+      "kind": null,
+      "port": null,
+      "boot": null,
+      "needs": [],
+      "gives": [],
+      "page": "modules/Echidna.html",
+      "source": "module/Echidna/help.html"
+    },
+    {
+      "name": "FleetConsole",
+      "title": "Fleet Console",
+      "group": "way-in",
+      "accent": "amber",
+      "kind": "fleet-dashboard",
+      "port": 8162,
+      "boot": null,
+      "needs": [
+        {
+          "name": "ssh-key",
+          "from": "C:/Users/User/.ssh/id_ed25519_echidna",
+          "required": true
+        },
+        {
+          "name": "state",
+          "from": "State :8127 (local or remote)",
+          "required": true
+        },
+        {
+          "name": "miner-bats",
+          "from": "C:/ProgramData/Hydra/run-*.bat per relay node",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "/",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state",
+          "to": "operator, scripts, Mirror",
+          "kind": "http"
+        },
+        {
+          "name": "/log/<ref>",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/log/<ref>",
+          "to": "scripts",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "Echidna, monitoring",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/FleetConsole.html",
+      "source": "module/FleetConsole/help.html"
+    },
+    {
+      "name": "MinerConsole",
+      "title": "Miner Console",
+      "group": "way-in",
+      "accent": "amber",
+      "kind": "miner-operator",
+      "port": 8161,
+      "boot": null,
+      "needs": [
+        {
+          "name": "srbminer",
+          "from": "C:/Users/User/AppData/Roaming/unmineable-miner-mfi/unminer-files/SRBMiner-MULTI.exe",
+          "required": true
+        },
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "/",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state",
+          "to": "Mirror, operator, scripts",
+          "kind": "http"
+        },
+        {
+          "name": "/log",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "Echidna, monitoring",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/MinerConsole.html",
+      "source": "module/MinerConsole/help.html"
+    },
+    {
+      "name": "State",
+      "title": "State",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8127,
+      "boot": false,
+      "needs": [
+        {
+          "name": "registrant",
+          "from": "any thread (State_module.js) or an HTTP client",
+          "required": true
+        },
+        {
+          "name": "port",
+          "from": "--port / STATE_PORT (default 8127)",
+          "required": false
+        },
+        {
+          "name": "host",
+          "from": "--host / STATE_HOST (default 127.0.0.1)",
+          "required": false
+        },
+        {
+          "name": "token",
+          "from": "--token / STATE_TOKEN",
+          "required": false
+        },
+        {
+          "name": "public/",
+          "from": "module/State/public",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "probes",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state/pull",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state/tree",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state/register",
+          "to": "writers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state/drop",
+          "to": "writers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/state/stream",
+          "to": "watchers",
+          "kind": "sse"
+        },
+        {
+          "name": "state_list / state_pull / state_tree / state_register / state_drop",
+          "to": "agents at /mcp",
+          "kind": "mcp"
+        },
+        {
+          "name": "createStateRegistry / register / pull / tree / discover / drop / on",
+          "to": "a host thread",
+          "kind": "api"
+        }
+      ],
+      "page": "modules/State.html",
+      "source": "module/State/help.html"
+    },
+    {
+      "name": "StateResolver",
+      "title": "State Resolver",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8136,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": true
+        },
+        {
+          "name": "members",
+          "from": "Join :8131",
+          "required": false
+        },
+        {
+          "name": "catalog",
+          "from": "Services :8128",
+          "required": false
+        },
+        {
+          "name": "node.json",
+          "from": "Menu/data/node.json",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "node.<ref>.cycle",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.id",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.doors",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.services.<slug>",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.observed.<peer>",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "/api/broadcast",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "node.<ref> (the link)",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "/api/resolve",
+          "to": "local readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/links",
+          "to": "local readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/tree",
+          "to": "local readers",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/StateResolver.html",
+      "source": "module/StateResolver/help.html"
+    },
+    {
+      "name": "StateFromFile",
+      "title": "State from File",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8152,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": true
+        },
+        {
+          "name": "file",
+          "from": "--file",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "/api/preview",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/replay",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/StateFromFile.html",
+      "source": "module/StateFromFile/help.html"
+    },
+    {
+      "name": "StateToFile",
+      "title": "State to File",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8151,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": true
+        },
+        {
+          "name": "file",
+          "from": "--file",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "/api/snapshot",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/file",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/StateToFile.html",
+      "source": "module/StateToFile/help.html"
+    },
+    {
+      "name": "Mirror",
+      "title": "Mirror",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8137,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state",
+          "from": "State via MIRROR_STATE (default http://127.0.0.1:8127)",
+          "required": true
+        },
+        {
+          "name": "members",
+          "from": "Join via MIRROR_JOIN (default http://127.0.0.1:8131) /api/members",
+          "required": false
+        },
+        {
+          "name": "peers",
+          "from": "MIRROR_PEERS=\"ref@url,...\"",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "from": "MIRROR_REF / HYDRA_REF / data/node.json / Menu/data/node.json",
+          "required": false
+        },
+        {
+          "name": "port/tick/timeout",
+          "from": "MIRROR_PORT 8137 \u00b7 MIRROR_TICK_MS 5000 \u00b7 MIRROR_TIMEOUT_MS 900",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/api/lan.json",
+          "to": "machines",
+          "kind": "http"
+        },
+        {
+          "name": "/api/lan.md",
+          "to": "people and agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/node/<ref>",
+          "to": "drill-downs",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "probes",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/Mirror.html",
+      "source": "module/Mirror/help.html"
+    },
+    {
+      "name": "Store",
+      "title": "Store",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "document-store",
+      "port": 8160,
+      "boot": true,
+      "needs": [],
+      "gives": [],
+      "page": "modules/Store.html",
+      "source": "module/Store/help.html"
+    },
+    {
+      "name": "SessionDiary",
+      "title": "SessionDiary",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8134,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state.db",
+          "from": "%LOCALAPPDATA%/hermes/state.db (--db)",
+          "required": true
+        },
+        {
+          "name": "site folder",
+          "from": "module/SessionDiary/site (--site)",
+          "required": true
+        },
+        {
+          "name": "data folder",
+          "from": "module/SessionDiary/data (--data)",
+          "required": true
+        },
+        {
+          "name": "hermes binary",
+          "from": "SESSIONDIARY_HERMES, default hermes",
+          "required": false
+        },
+        {
+          "name": "node:sqlite",
+          "from": "Node >= 22.5",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "scripts and TrainOfThought",
+          "kind": "http"
+        },
+        {
+          "name": "/api/sessions",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/sessions/{ref}",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/index",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/links",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/seances",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/scan",
+          "to": "schedulers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/diary/{ref}",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "/api/ask",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "/api/fork/{ref}",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "/api/restart/{ref}",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "site/session_{ref}.html",
+          "to": "file:// and the door",
+          "kind": "file"
+        },
+        {
+          "name": "site/data/index.json",
+          "to": "agents and TrainOfThought",
+          "kind": "file"
+        },
+        {
+          "name": "data/diaries.json",
+          "to": "a human",
+          "kind": "file"
+        }
+      ],
+      "page": "modules/SessionDiary.html",
+      "source": "module/SessionDiary/help.html"
+    },
+    {
+      "name": "TrainOfThought",
+      "title": "TrainOfThought",
+      "group": "state",
+      "accent": "cyan",
+      "kind": "door",
+      "port": 8135,
+      "boot": false,
+      "needs": [
+        {
+          "name": "data folder",
+          "from": "module/TrainOfThought/data (--data)",
+          "required": true
+        },
+        {
+          "name": "loopback port",
+          "from": "--port, default 8135",
+          "required": true
+        },
+        {
+          "name": "session evidence",
+          "from": "SessionDiary :8134 (TOT_SESSIONS)",
+          "required": false
+        },
+        {
+          "name": "node fetch",
+          "from": "Node >= 22.5",
+          "required": true
+        },
+        {
+          "name": "cycle caller",
+          "from": "POST /api/cycle/tick",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "scripts and the window",
+          "kind": "http"
+        },
+        {
+          "name": "/api/next",
+          "to": "a starting session",
+          "kind": "http"
+        },
+        {
+          "name": "/api/thoughts",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/thoughts/{ref}",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/archive",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "/api/frontier",
+          "to": "anything with no context",
+          "kind": "http"
+        },
+        {
+          "name": "/api/handoff/{sessionRef}",
+          "to": "a successor session",
+          "kind": "http"
+        },
+        {
+          "name": "/api/seats",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "/api/login",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/logout",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/cycle/tick",
+          "to": "a cycle",
+          "kind": "http"
+        },
+        {
+          "name": "data/thoughts.json",
+          "to": "the next boot",
+          "kind": "file"
+        },
+        {
+          "name": "data/frontier.md",
+          "to": "a session with every door down",
+          "kind": "file"
+        },
+        {
+          "name": "data/frontier.json",
+          "to": "a parser with every door down",
+          "kind": "file"
+        },
+        {
+          "name": "data/thoughts/{ref}/",
+          "to": "the artifacts of one intention",
+          "kind": "folder"
+        }
+      ],
+      "page": "modules/TrainOfThought.html",
+      "source": "module/TrainOfThought/help.html"
+    },
+    {
+      "name": "Join",
+      "title": "Join",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8131,
+      "boot": true,
+      "needs": [
+        {
+          "name": "shelf root",
+          "from": "--shelf / JOIN_SHELF_ROOT, default module/",
+          "required": true
+        },
+        {
+          "name": "join.json per module",
+          "from": "each module folder",
+          "required": false
+        },
+        {
+          "name": "process wrapper",
+          "from": "ProcessWrapper :8125 (JOIN_PW_URL)",
+          "required": false
+        },
+        {
+          "name": "offered catalog",
+          "from": "Services :8128 (JOIN_SERVICES_URL)",
+          "required": false
+        },
+        {
+          "name": "member store",
+          "from": "Join/data/members.json",
+          "required": false
+        },
+        {
+          "name": "door token",
+          "from": "JOIN_TOKEN / --token",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "anyone",
+          "kind": "http"
+        },
+        {
+          "name": "/api/shelf",
+          "to": "readers and agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/resolve/{name}",
+          "to": "wiring and agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/plan",
+          "to": "start-up scripts",
+          "kind": "http"
+        },
+        {
+          "name": "/api/kinds",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/members",
+          "to": "joining nodes",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "agents",
+          "kind": "jsonrpc"
+        },
+        {
+          "name": "Join/data/members.json",
+          "to": "the next boot",
+          "kind": "file"
+        }
+      ],
+      "page": "modules/Join.html",
+      "source": "module/Join/help.html"
+    },
+    {
+      "name": "Scheduler",
+      "title": "Scheduler",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8132,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": false
+        },
+        {
+          "name": "catalog",
+          "from": "Services :8128",
+          "required": false
+        },
+        {
+          "name": "runs",
+          "from": "Basic_App :8130",
+          "required": false
+        },
+        {
+          "name": "processes",
+          "from": "ProcessWrapper :8125",
+          "required": false
+        },
+        {
+          "name": "book",
+          "from": "./data/jobs.json",
+          "required": false
+        },
+        {
+          "name": "node ref",
+          "from": "Core/data/node.json",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/api/jobs",
+          "to": "Menu, agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/jobs/<id>",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/jobs/<id>/cancel",
+          "to": "callers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/queue",
+          "to": "pollers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/stats",
+          "to": "pollers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/resident",
+          "to": "the menu",
+          "kind": "http"
+        },
+        {
+          "name": "/api/active",
+          "to": "readers, agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/switch",
+          "to": "agents",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "agents",
+          "kind": "mcp"
+        },
+        {
+          "name": "scheduler_submit",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "scheduler_jobs",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "scheduler_status",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "node_switch",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "node_active",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "node.<ref>.scheduler",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.scheduler.booked.<jobId>",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.intent",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.active",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "node.<ref>.progress",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "data/jobs.json",
+          "to": "the node's disk",
+          "kind": "file"
+        }
+      ],
+      "page": "modules/Scheduler.html",
+      "source": "module/Scheduler/help.html"
+    },
+    {
+      "name": "ProcessWrapper",
+      "title": "ProcessWrapper",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8125,
+      "boot": true,
+      "needs": [
+        {
+          "name": "streams",
+          "from": "data/streams/",
+          "required": true
+        },
+        {
+          "name": "event_handler_embed",
+          "from": "module/Event_Handler/Event_Handler_module.js",
+          "required": true
+        },
+        {
+          "name": "registry",
+          "from": "data.yaml",
+          "required": false
+        },
+        {
+          "name": "bind",
+          "from": "--port 8125 / --host 127.0.0.1",
+          "required": true
+        },
+        {
+          "name": "state",
+          "from": "--state (default http://127.0.0.1:8127)",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/api/processes",
+          "to": "any launcher",
+          "kind": "http"
+        },
+        {
+          "name": "/api/processes/<id>/output",
+          "to": "a reader",
+          "kind": "text"
+        },
+        {
+          "name": "/api/processes/<id>/stream",
+          "to": "a reader",
+          "kind": "sse"
+        },
+        {
+          "name": "/api/processes/<id>/file",
+          "to": "a reader",
+          "kind": "json"
+        },
+        {
+          "name": "/api/processes/<id>/input",
+          "to": "an operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/processes/<id>/kill",
+          "to": "an operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/commands",
+          "to": "the GUI",
+          "kind": "http"
+        },
+        {
+          "name": "/api/events",
+          "to": "any hand",
+          "kind": "http"
+        },
+        {
+          "name": "/api/events/trigger",
+          "to": "any hand",
+          "kind": "http"
+        },
+        {
+          "name": "/api/root/output",
+          "to": "an operator",
+          "kind": "text"
+        },
+        {
+          "name": "/api/stop",
+          "to": "the window",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "an agent",
+          "kind": "mcp"
+        },
+        {
+          "name": "/",
+          "to": "a browser",
+          "kind": "html"
+        },
+        {
+          "name": "/window.html",
+          "to": "a browser",
+          "kind": "html"
+        },
+        {
+          "name": "/health",
+          "to": "a monitor",
+          "kind": "json"
+        },
+        {
+          "name": "pm.root / pm.commands / pm.processes.<id>",
+          "to": "State :8127",
+          "kind": "state"
+        }
+      ],
+      "page": "modules/ProcessWrapper.html",
+      "source": "module/ProcessWrapper/help.html"
+    },
+    {
+      "name": "Event_Handler",
+      "title": "Event_Handler",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8126,
+      "boot": false,
+      "needs": [
+        {
+          "name": "logPath",
+          "from": "the host thread \u2014 createModule({logPath})",
+          "required": true
+        },
+        {
+          "name": "writable folder",
+          "from": "the host filesystem",
+          "required": true
+        },
+        {
+          "name": "registrations",
+          "from": "the loading thread (ProcessWrapper, Basic_App)",
+          "required": true
+        },
+        {
+          "name": "own door",
+          "from": ":8126, wiredAtBoot false",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "register",
+          "to": "the host thread",
+          "kind": "api"
+        },
+        {
+          "name": "trigger",
+          "to": "the host thread",
+          "kind": "api"
+        },
+        {
+          "name": "read",
+          "to": "the host thread",
+          "kind": "api"
+        },
+        {
+          "name": "on",
+          "to": "the host thread",
+          "kind": "api"
+        },
+        {
+          "name": "createModule",
+          "to": "any module that wants a bus",
+          "kind": "module"
+        },
+        {
+          "name": "data/events.log",
+          "to": "whoever reads later",
+          "kind": "jsonl"
+        },
+        {
+          "name": "/api/events",
+          "to": "a page, an agent",
+          "kind": "http"
+        },
+        {
+          "name": "/api/events/trigger",
+          "to": "any hand",
+          "kind": "http"
+        },
+        {
+          "name": "/api/events/log",
+          "to": "a page, an agent",
+          "kind": "http"
+        },
+        {
+          "name": "/api/events/stream",
+          "to": "a live reader",
+          "kind": "sse"
+        },
+        {
+          "name": "/api/events/purge",
+          "to": "an operator",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "an agent",
+          "kind": "mcp"
+        },
+        {
+          "name": "hydra_tot",
+          "to": "an agent",
+          "kind": "mcp-tool"
+        },
+        {
+          "name": "hydra_phoenix",
+          "to": "an agent",
+          "kind": "mcp-tool"
+        },
+        {
+          "name": "hydra_monitor",
+          "to": "an agent",
+          "kind": "mcp-tool"
+        },
+        {
+          "name": "hydra_doors",
+          "to": "an agent",
+          "kind": "mcp-tool"
+        },
+        {
+          "name": "/",
+          "to": "a browser",
+          "kind": "html"
+        },
+        {
+          "name": "/health",
+          "to": "a monitor",
+          "kind": "json"
+        }
+      ],
+      "page": "modules/Event_Handler.html",
+      "source": "module/Event_Handler/help.html"
+    },
+    {
+      "name": "Services",
+      "title": "Services",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8128,
+      "boot": false,
+      "needs": [
+        {
+          "name": "services folder",
+          "from": "./services (SERVICES_DIR)",
+          "required": false
+        },
+        {
+          "name": "public folder",
+          "from": "<cwd>/public",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/api/services",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/api/services/<name>",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/api/services/<name>/ad",
+          "to": "Menu",
+          "kind": "http"
+        },
+        {
+          "name": "/api/services/<name>/inputs",
+          "to": "Menu",
+          "kind": "http"
+        },
+        {
+          "name": "/api/services/reload",
+          "to": "authors",
+          "kind": "http"
+        },
+        {
+          "name": "/api/services/validate",
+          "to": "authors",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "agents",
+          "kind": "mcp"
+        },
+        {
+          "name": "services_list",
+          "to": "MCP / Api_Root",
+          "kind": "tool"
+        },
+        {
+          "name": "services_get",
+          "to": "MCP / Api_Root",
+          "kind": "tool"
+        },
+        {
+          "name": "services_ad",
+          "to": "MCP / Api_Root",
+          "kind": "tool"
+        },
+        {
+          "name": "services_inputs",
+          "to": "MCP / Api_Root",
+          "kind": "tool"
+        },
+        {
+          "name": "services_reload",
+          "to": "MCP / Api_Root",
+          "kind": "tool"
+        },
+        {
+          "name": "services_validate",
+          "to": "MCP / Api_Root",
+          "kind": "tool"
+        }
+      ],
+      "page": "modules/Services.html",
+      "source": "module/Services/help.html"
+    },
+    {
+      "name": "AppPlug",
+      "title": "AppPlug",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8156,
+      "boot": false,
+      "needs": [
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": true
+        },
+        {
+          "name": "manifest",
+          "from": "--app",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "foo_bar (the link)",
+          "to": "State",
+          "kind": "entry"
+        },
+        {
+          "name": "/api/resolve",
+          "to": "any resolver",
+          "kind": "http"
+        },
+        {
+          "name": "/api/values",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/AppPlug.html",
+      "source": "module/AppPlug/help.html"
+    },
+    {
+      "name": "Access",
+      "title": "Access",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "door",
+      "port": 8143,
+      "boot": null,
+      "needs": [
+        {
+          "name": "ledger",
+          "from": "C:/AI/fleet/access.json",
+          "required": true
+        },
+        {
+          "name": "agent",
+          "from": "EchidnaAccess :8142 per node",
+          "required": true
+        },
+        {
+          "name": "install page",
+          "from": "http://192.168.1.123:8140/echidna.html",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/api/nodes",
+          "to": "page, scripts",
+          "kind": "http"
+        },
+        {
+          "name": "/api/run",
+          "to": "page, agents",
+          "kind": "http"
+        },
+        {
+          "name": "/api/runs",
+          "to": "display",
+          "kind": "http"
+        },
+        {
+          "name": "/api/audit",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/Access.html",
+      "source": "module/Access/help.html"
+    },
+    {
+      "name": "Contract",
+      "title": "Contract",
+      "group": "plumbing",
+      "accent": "violet",
+      "kind": "library",
+      "port": null,
+      "boot": null,
+      "needs": [
+        {
+          "name": "a state door",
+          "from": ":8127 (node) or :8148 (LAN tier)",
+          "required": true
+        },
+        {
+          "name": "a wrapper to report",
+          "from": "any process that does work",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "name": "entry shape",
+          "route": "agent.<ref>.<wrapper>",
+          "shape": "{state,error{code,message,retryable},fix,needs_human,at}"
+        },
+        {
+          "name": "error vocabulary",
+          "route": "lib/publish.js CODES",
+          "shape": "12 fixed codes incl. RESOURCE_UNUSUAL, UNKNOWN"
+        },
+        {
+          "name": "fix kinds",
+          "route": "fix.{http|pw|agent|task}",
+          "shape": "the only four Phoenix will execute"
+        },
+        {
+          "name": "publishers",
+          "route": "lib/publish.js",
+          "shape": "ok, fail, needsHuman, guard(fields, job)"
+        }
+      ],
+      "page": "modules/Contract.html",
+      "source": "module/Contract/help.html"
+    },
+    {
+      "name": "AudioIn",
+      "title": "AudioIn",
+      "group": "devices",
+      "accent": "green",
+      "kind": "door",
+      "port": 8161,
+      "boot": false,
+      "needs": [
+        "ffmpeg.exe (comms.ffmpeg)"
+      ],
+      "gives": [
+        "GET /api/devices",
+        "GET /api/level",
+        "POST /api/capture",
+        "GET /api/audio"
+      ],
+      "page": "modules/AudioIn.html",
+      "source": "module/AudioIn/help.html"
+    },
+    {
+      "name": "AudioOut",
+      "title": "AudioOut",
+      "group": "devices",
+      "accent": "green",
+      "kind": "door",
+      "port": 8163,
+      "boot": false,
+      "needs": [
+        "piper.exe + voice, ffplay, powershell"
+      ],
+      "gives": [
+        "POST /api/say",
+        "POST /api/play",
+        "GET /api/devices"
+      ],
+      "page": "modules/AudioOut.html",
+      "source": "module/AudioOut/help.html"
+    },
+    {
+      "name": "VideoIn",
+      "title": "VideoIn",
+      "group": "devices",
+      "accent": "green",
+      "kind": "door",
+      "port": 8162,
+      "boot": false,
+      "needs": [
+        "ffmpeg.exe (comms.ffmpeg)"
+      ],
+      "gives": [
+        "GET /api/devices",
+        "GET /api/snapshot",
+        "GET /api/video"
+      ],
+      "page": "modules/VideoIn.html",
+      "source": "module/VideoIn/help.html"
+    },
+    {
+      "name": "WakeWord",
+      "title": "WakeWord",
+      "group": "devices",
+      "accent": "green",
+      "kind": "door",
+      "port": 8164,
+      "boot": false,
+      "needs": [
+        "powershell System.Speech",
+        "CommsNode :8160"
+      ],
+      "gives": [
+        "POST /api/arm",
+        "POST /api/disarm",
+        "GET /api/status",
+        "POST /api/test"
+      ],
+      "page": "modules/WakeWord.html",
+      "source": "module/WakeWord/help.html"
+    },
+    {
+      "name": "CommsNode",
+      "title": "CommsNode",
+      "group": "devices",
+      "accent": "green",
+      "kind": "door",
+      "port": 8160,
+      "boot": false,
+      "needs": [
+        "State :8127"
+      ],
+      "gives": [
+        "POST /api/listen",
+        "POST /api/wake",
+        "POST /api/say",
+        "GET /api/devices",
+        "GET /api/state"
+      ],
+      "page": "modules/CommsNode.html",
+      "source": "module/CommsNode/help.html"
+    },
+    {
+      "name": "TTS",
+      "title": "TTS",
+      "group": "devices",
+      "accent": "green",
+      "kind": "speech-door",
+      "port": 8144,
+      "boot": null,
+      "needs": [
+        {
+          "name": "kokoro-worker",
+          "from": "python kokoro_worker.py :8145",
+          "required": false
+        },
+        {
+          "name": "sapi",
+          "from": "Windows System.Speech (PowerShell)",
+          "required": false
+        },
+        {
+          "name": "voices",
+          "from": "module/TTS/data/voices.json",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "Echidna, Menu, operator",
+          "kind": "http"
+        },
+        {
+          "name": "/say",
+          "to": "Echidna, any caller",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/TTS.html",
+      "source": "module/TTS/help.html"
+    },
+    {
+      "name": "LiteGraph",
+      "title": "LiteGraph",
+      "group": "compute",
+      "accent": "rose",
+      "kind": "door",
+      "port": 8150,
+      "boot": true,
+      "needs": [
+        {
+          "from": "State",
+          "what": "/api/state and /api/state/pull for branches and node.<ref>.doors",
+          "required": true
+        },
+        {
+          "from": "ProcessWrapper",
+          "what": "/api/processes for pid, spawn time and owning folder",
+          "required": false
+        },
+        {
+          "from": "Mirror",
+          "what": "/api/lan.json for peers and ready services",
+          "required": false
+        },
+        {
+          "from": "Services",
+          "what": "/api/services for the catalog layer",
+          "required": false
+        },
+        {
+          "from": "instance tree",
+          "what": "join.json per module, DOOR_TABLE, and the source scan",
+          "required": true
+        }
+      ],
+      "gives": [
+        {
+          "to": "HTTP",
+          "what": "/health, /api/map, /api/modules, /api/branch, /api/visionmap",
+          "shape": "json"
+        },
+        {
+          "to": "Menu tab",
+          "what": "the LiteGraph pane at / and the blank sheet at /visionmap",
+          "shape": "html"
+        }
+      ],
+      "page": "modules/LiteGraph.html",
+      "source": "module/LiteGraph/help.html"
+    },
+    {
+      "name": "HermesService",
+      "title": "HermesService",
+      "group": "compute",
+      "accent": "rose",
+      "kind": "door",
+      "port": 8151,
+      "boot": null,
+      "needs": [
+        {
+          "name": "nodes",
+          "from": "config.json",
+          "required": true
+        },
+        {
+          "name": "ssh",
+          "from": "the fleet key against each node",
+          "required": true
+        },
+        {
+          "name": "git + python",
+          "from": "the node, for install/update",
+          "required": false
+        },
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "hermes.service",
+          "to": "State",
+          "kind": "state"
+        },
+        {
+          "name": "node.<ref>.hermes",
+          "to": "State",
+          "kind": "state"
+        },
+        {
+          "name": "/api/status",
+          "to": "the page, scripts, models",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "agents",
+          "kind": "mcp"
+        }
+      ],
+      "page": "modules/HermesService.html",
+      "source": "module/HermesService/help.html"
+    },
+    {
+      "name": "MinerState",
+      "title": "MinerState",
+      "group": "compute",
+      "accent": "rose",
+      "kind": "door",
+      "port": 8147,
+      "boot": null,
+      "needs": [
+        {
+          "name": "nodes",
+          "from": "data/nodes.json",
+          "required": true
+        },
+        {
+          "name": "miner api",
+          "from": "http://<host>:<apiPort>/ or the node's EchidnaAccess agent",
+          "required": true
+        },
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": true
+        },
+        {
+          "name": "ledger",
+          "from": "C:/AI/fleet/access.json",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "node.<ref>.miner",
+          "to": "State",
+          "kind": "state"
+        },
+        {
+          "name": "/state",
+          "to": "any reader",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/",
+          "to": "the operator",
+          "kind": "html"
+        }
+      ],
+      "page": "modules/MinerState.html",
+      "source": "module/MinerState/help.html"
+    },
+    {
+      "name": "ResourceManager",
+      "title": "ResourceManager",
+      "group": "compute",
+      "accent": "rose",
+      "kind": "door",
+      "port": 8129,
+      "boot": false,
+      "needs": [
+        {
+          "name": "machine read",
+          "from": "powershell.exe + nvidia-smi",
+          "required": false
+        },
+        {
+          "name": "bookings.json",
+          "from": "./data (RM_DATA)",
+          "required": false
+        },
+        {
+          "name": "shares.json",
+          "from": "./data (RM_SHARES)",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/api/resources",
+          "to": "pollers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/resources/refresh",
+          "to": "pollers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/bookings",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/bookings/<id>",
+          "to": "readers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/book",
+          "to": "Basic_App, the Scheduler later",
+          "kind": "http"
+        },
+        {
+          "name": "/api/bookings/<id>/pop",
+          "to": "run callers",
+          "kind": "http"
+        },
+        {
+          "name": "/api/bookings/<id>/clear",
+          "to": "humans",
+          "kind": "http"
+        },
+        {
+          "name": "/mcp",
+          "to": "agents",
+          "kind": "mcp"
+        },
+        {
+          "name": "rm_resources",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "rm_book",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "rm_bookings",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "rm_pop",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "rm_clear",
+          "to": "MCP",
+          "kind": "tool"
+        },
+        {
+          "name": "data/bookings.json",
+          "to": "the node's disk",
+          "kind": "file"
+        }
+      ],
+      "page": "modules/ResourceManager.html",
+      "source": "module/ResourceManager/help.html"
+    },
+    {
+      "name": "Monitor",
+      "title": "Monitor",
+      "group": "compute",
+      "accent": "rose",
+      "kind": "door",
+      "port": 8157,
+      "boot": false,
+      "needs": [],
+      "gives": [],
+      "page": "modules/Monitor.html",
+      "source": "module/Monitor/help.html"
+    },
+    {
+      "name": "Basic_App",
+      "title": "Basic_App",
+      "group": "shell",
+      "accent": "blue",
+      "kind": "shell",
+      "port": 8130,
+      "boot": false,
+      "needs": [
+        "electron",
+        "ProcessWrapper:8125",
+        "DOOR_TABLE doors",
+        "Electron_Wrapper module"
+      ],
+      "gives": [
+        "the window",
+        "GET /api/basic/state",
+        "GET /api/basic/services",
+        "GET /api/basic/services/:name/ad",
+        "POST /api/basic/run",
+        "POST /api/basic/stop",
+        "GET /api/basic/progress",
+        "help pages on :8199"
+      ],
+      "page": "modules/Basic_App.html",
+      "source": "module/Basic_App/help.html"
+    },
+    {
+      "name": "Electron_Wrapper",
+      "title": "Electron_Wrapper",
+      "group": "shell",
+      "accent": "blue",
+      "kind": "shell",
+      "port": null,
+      "boot": true,
+      "needs": [
+        "an Electron main process",
+        "window options",
+        "template",
+        "entries (tabs and menus)",
+        "event handler sink"
+      ],
+      "gives": [
+        "the window",
+        "register(entry)",
+        "unregister(kind,key)",
+        "list()",
+        "panes()",
+        "show/hide/quit/stop",
+        "sendEvent(kind,detail)",
+        "tab-close and menu events"
+      ],
+      "page": "modules/Electron_Wrapper.html",
+      "source": "module/Electron_Wrapper/help.html"
+    },
+    {
+      "name": "Phoenix",
+      "title": "Phoenix",
+      "group": "shell",
+      "accent": "blue",
+      "kind": "door",
+      "port": 8146,
+      "boot": true,
+      "needs": [
+        {
+          "name": "registry",
+          "from": "data/registry.json",
+          "required": true
+        },
+        {
+          "name": "tot",
+          "from": "TrainOfThought :8135",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "/api/entries",
+          "to": "display",
+          "kind": "http"
+        },
+        {
+          "name": "/api/register",
+          "to": "owner modules",
+          "kind": "http"
+        },
+        {
+          "name": "/api/tick",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/receipts",
+          "to": "operator",
+          "kind": "http"
+        }
+      ],
+      "page": "modules/Phoenix.html",
+      "source": "module/Phoenix/help.html"
+    },
+    {
+      "name": "PhoenixCycle",
+      "title": "Phoenix Cycle",
+      "group": "shell",
+      "accent": "blue",
+      "kind": "upkeep-controller",
+      "port": 8161,
+      "boot": true,
+      "needs": [],
+      "gives": [],
+      "page": "modules/PhoenixCycle.html",
+      "source": "module/PhoenixCycle/help.html"
+    },
+    {
+      "name": "FirstRun",
+      "title": "FirstRun",
+      "group": "shell",
+      "accent": "blue",
+      "kind": "door",
+      "port": 8166,
+      "boot": false,
+      "needs": [
+        {
+          "name": "an agent on this box",
+          "from": "where.exe hermes|claude|codex|aider|gemini",
+          "required": true
+        },
+        {
+          "name": "measured hardware",
+          "from": "ResourceManager :8129 /api/inventory",
+          "required": false
+        },
+        {
+          "name": "the service library",
+          "from": "<hydra>/library/*/service.json",
+          "required": false
+        },
+        {
+          "name": "the state door",
+          "from": ":8127 (to publish the personality)",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "readiness verdict",
+          "route": "GET /api/scan",
+          "shape": "{agents[], agentChosen, verdict, hardware, brain, personality}"
+        },
+        {
+          "name": "fit list",
+          "route": "GET /api/plan",
+          "shape": "{fits, blocked, services[{id,needs,fits,reasons[]}]}"
+        },
+        {
+          "name": "brain probe",
+          "route": "POST /api/probe-brain",
+          "shape": "{ok,id,ms,status|error,answer|models}"
+        },
+        {
+          "name": "birth",
+          "route": "POST /api/birth",
+          "shape": "{ok,born{ref,name},agent,personality,nodeFile} | 409 already born"
+        },
+        {
+          "name": "personality",
+          "route": "GET|POST /api/personality",
+          "shape": "{ok,file,personality,publishedTo}"
+        },
+        {
+          "name": "doors",
+          "route": "GET /api/doors",
+          "shape": "{count,up,verified,unverified,occupied,malformed,collisions[],doors[]}"
+        },
+        {
+          "name": "start doors",
+          "route": "POST /api/doors/start",
+          "shape": "{started,skipped,failed,results[{name,port,action}]}"
+        }
+      ],
+      "page": "modules/FirstRun.html",
+      "source": "module/FirstRun/help.html"
+    },
+    {
+      "name": "TellMom",
+      "title": "Tell Mom",
+      "group": "shell",
+      "accent": "blue",
+      "kind": "door",
+      "port": 8139,
+      "boot": null,
+      "needs": [
+        {
+          "name": "policy",
+          "from": "data/policy.json",
+          "required": true
+        },
+        {
+          "name": "pane channel",
+          "from": "Echidna :8138",
+          "required": false
+        },
+        {
+          "name": "discord token",
+          "from": "DISCORD_BOT_TOKEN in the Hermes .env",
+          "required": false
+        },
+        {
+          "name": "state",
+          "from": "State :8127",
+          "required": false
+        }
+      ],
+      "gives": [
+        {
+          "name": "/api/tell",
+          "to": "any module",
+          "kind": "http"
+        },
+        {
+          "name": "/api/told",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/policy",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/mute",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/api/channels",
+          "to": "operator",
+          "kind": "http"
+        },
+        {
+          "name": "/health",
+          "to": "the LAN",
+          "kind": "http"
+        },
+        {
+          "name": "node.<ref>.told",
+          "to": "State readers",
+          "kind": "state"
+        }
+      ],
+      "page": "modules/TellMom.html",
+      "source": "module/TellMom/help.html"
+    },
+    {
+      "name": "Core",
+      "title": "Core",
+      "group": "shell",
+      "accent": "blue",
+      "kind": null,
+      "port": null,
+      "boot": null,
+      "needs": [],
+      "gives": [],
+      "page": "modules/Core.html",
+      "source": "module/Core/help.html"
+    }
+  ]
+}

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en" data-accent="blue">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tell Mom — one verb, a policy, a receipt</title>
+<meta name="description" content="Every module eventually has something to say to the operator, and the worst way to say it is a transport of its own: five modules, five tokens, five loops that can page a phone at 3am.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Tell Mom</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:74" d="M53.4 113.6 A54 54 0 0 1 6.1 63.8"/><path class="arc" style="--len:80" d="M55.1 99.7 A40 40 0 0 1 26.5 38.2"/><path class="arc" style="--len:42" d="M37.6 44.9 A27 27 0 0 1 75.1 37.6"/><circle class="dot" cx="53.4" cy="113.6" r="1.9"/><circle class="dot" cx="18.7" cy="94.8" r="1.9"/><circle class="dot" cx="6.1" cy="57.4" r="1.9"/><circle class="dot" cx="22.2" cy="21.4" r="1.9"/><circle class="dot" cx="58.5" cy="6.0" r="1.9"/><circle class="dot" cx="95.6" cy="19.4" r="1.9"/><circle class="dot" cx="113.7" cy="54.5" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">TE</text></svg>
+      <p class="kicker">one verb for telling the operator · door on :8139</p>
+      <h1>Tell Mom</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8139</dd></div><div><dt>needs</dt><dd>4</dd></div><div><dt>gives</dt><dd>7</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Every module eventually has something to say to the operator, and the worst way to say it is a transport of its own:
+five modules, five tokens, five loops that can page a phone at 3am. This door owns the one verb — <code>tell</code> —
+the policy that governs it, and the receipt that proves what happened. A caller names itself, says what it wants to
+say, and gets back a verdict: sent to which channels, or muted for which reason. Nothing is ever silently dropped,
+because the whole point of a receipt is that "I told the operator" and "nothing happened" are different sentences.</p>
+<div class="banner"><strong>No Telegram.</strong> The operator does not want it and there is no adapter for it here.
+Discord is the phone channel because this rig already has a token — used <em>outbound only</em>: one HTTPS POST per
+message, no gateway, nothing that stays connected between messages.</div></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">The policy is a file, and a hand edit lands on the next request</span></h2><p><code>data/policy.json</code> is stat-ed on every tell and reloaded when its mtime moves, so "I muted that subject"
+becomes true the moment the file is saved. A policy cached until restart would leave the operator arguing with a door
+that cannot hear them.</p>
+<table>
+<tr><th>key</th><th>what it does</th></tr>
+<tr><td><code>dedupeWindowSec</code></td><td>the same <code>dedupeKey</code> inside this window is muted, and says so (900 s)</td></tr>
+<tr><td><code>maxPerHour</code></td><td>the door's floor across all senders, measured on what was actually sent (6)</td></tr>
+<tr><td><code>quiet</code></td><td><code>{from,to}</code> local hours; everything is muted except <code>alert</code></td></tr>
+<tr><td><code>channels</code></td><td>which transports a tell tries, in order — <code>pane</code>, <code>discord</code></td></tr>
+<tr><td><code>senders</code></td><td>a declaration per module: <code>{"phoenix": {"perHour": 4}}</code>. <b>perHour 0 = this module may not tell at all</b> (403, with the reason). A <code>severities</code> list caps what it may send.</td></tr>
+<tr><td><code>mutedSubjects</code></td><td>subject prefixes the operator has silenced. <code>"Phoenix upkeep"</code> mutes that subject while the module still tells others; <code>"*"</code> mutes everything. Alerts do not cross a mute — the operator's word outranks the severity.</td></tr>
+</table>
+<h2>Why a sender declaration, not a rate limit alone</h2>
+<p>A runaway loop is not a policy problem until the module has a name. Once it does, the loop's own declaration is the
+throttle: four an hour is four an hour no matter how often the beat fires, and a module that should never page is
+declared at zero rather than trusted to behave.</p>
+<h2>Receipts, not silence</h2>
+<p>Every tell is written to <code>data/told.jsonl</code> whether or not a transport took it — including refusals, with
+the reason: <code>subject muted by policy (…)</code>, <code>sender 'x' ceiling reached (2/4 this hour)</code>,
+<code>same dedupeKey told 1x inside 900s</code>, <code>quiet hours</code>. The same verdict is republished to State as
+<code>node.&lt;ref&gt;.told</code> with <code>by</code>, <code>reachedSomething</code> and <code>count1h</code>, so the LAN
+row shows a tell that reached nobody instead of burying it in a log. A channel that is not configured fails naming the
+exact variable it wants.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">4 needs · 7 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 304" class="wgraph" role="img" aria-label="Wiring: TellMom needs 4, gives 7"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">policy</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">data/policy.json</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">pane channel</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">Echidna :8138</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">discord token</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">DISCORD_BOT_TOKEN…</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">state</text><text x="290" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">State :8127</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/api/tell</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">any module</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/told</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/api/policy</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/api/mute</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">/api/channels</text><text x="990" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="214" width="300" height="24" rx="6"/><text x="712" y="230">/health</text><text x="990" y="230" text-anchor="end" style="fill:var(--faint);font-size:9px">the LAN</text><rect class="node-box" x="700" y="246" width="300" height="24" rx="6"/><text x="712" y="262">node.&lt;ref&gt;.told</text><text x="990" y="262" text-anchor="end" style="fill:var(--faint);font-size:9px">State readers</text><path class="edge needs flow" d="M306 66 C430 66, 315 166, 405 166"/><path class="edge needs flow" d="M306 98 C430 98, 315 166, 405 166"/><path class="edge needs flow" d="M306 130 C430 130, 315 166, 405 166"/><path class="edge needs flow" d="M306 162 C430 162, 315 166, 405 166"/><path class="edge gives" d="M595 166 C685 166, 570 66, 694 66"/><path class="edge gives" d="M595 166 C685 166, 570 98, 694 98"/><path class="edge gives" d="M595 166 C685 166, 570 130, 694 130"/><path class="edge gives" d="M595 166 C685 166, 570 162, 694 162"/><path class="edge gives" d="M595 166 C685 166, 570 194, 694 194"/><path class="edge gives" d="M595 166 C685 166, 570 226, 694 226"/><path class="edge gives" d="M595 166 C685 166, 570 258, 694 258"/><rect class="hub" x="405.0" y="137.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="163.0">Tell Mom</text><text class="hub-sub" x="500.0" y="180.0">port 8139</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><table>
+<tr><th>needs</th><th>from</th><th>required</th></tr>
+<tr><td>the policy and the ledger</td><td><code>data/policy.json</code>, <code>data/told.jsonl</code></td><td>yes — written on first boot</td></tr>
+<tr><td>the pane channel</td><td>Echidna <code>:8138</code> (<code>/api/note</code>)</td><td>no — a tell still records without it</td></tr>
+<tr><td>the phone channel</td><td><code>DISCORD_BOT_TOKEN</code> in the Hermes <code>.env</code>, read at runtime and never echoed</td><td>no — absent means the channel says which variable it wants</td></tr>
+<tr><td>a place to publish the verdict</td><td>State <code>:8127</code></td><td>no — a State outage does not undo a delivered message</td></tr>
+</table>
+<table>
+<tr><th>gives</th><th>to</th><th>shape</th></tr>
+<tr><td><code>POST /api/tell</code></td><td>any module</td><td><code>{severity, subject, body, wants, dedupeKey, by, channels}</code> → <code>{ok, deduped?, record}</code>; 403 when the sender is declared at 0</td></tr>
+<tr><td><code>GET /api/told?limit=</code></td><td>an operator</td><td>the ledger, newest last</td></tr>
+<tr><td><code>GET /api/policy</code></td><td>an operator</td><td>policy, senders, muted subjects, and who told how often in the last hour</td></tr>
+<tr><td><code>POST /api/mute</code> · <code>/api/unmute</code></td><td>an operator</td><td><code>{subject}</code> — a key, persisted to the file</td></tr>
+<tr><td><code>GET /api/channels</code></td><td>an operator</td><td>each channel's state and what it is missing</td></tr>
+<tr><td><code>GET /health</code></td><td>the LAN</td><td>door, policy, channels, tells, senders, muted counts</td></tr>
+</table>
+<p class="note">Phoenix is the first client: a beat that fails an entry calls this door with <code>by: "phoenix"</code>
+and the dedupe key <code>phoenix.upkeep.failed</code>, so a red beat is one message and not a stream of them. The
+inbound side — reading Discord messages, brokering node-to-node traffic through double NAT — belongs to a broker
+module that owns that one connection; Tell Mom stays a sender.</p>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "TellMom",
+  "port": 8139,
+  "kind": "door",
+  "needs": [
+    {
+      "name": "policy",
+      "from": "data/policy.json",
+      "required": true
+    },
+    {
+      "name": "pane channel",
+      "from": "Echidna :8138",
+      "required": false
+    },
+    {
+      "name": "discord token",
+      "from": "DISCORD_BOT_TOKEN in the Hermes .env",
+      "required": false
+    },
+    {
+      "name": "state",
+      "from": "State :8127",
+      "required": false
+    }
+  ],
+  "gives": [
+    {
+      "name": "/api/tell",
+      "to": "any module",
+      "kind": "http"
+    },
+    {
+      "name": "/api/told",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/policy",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/mute",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/channels",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/health",
+      "to": "the LAN",
+      "kind": "http"
+    },
+    {
+      "name": "node.<ref>.told",
+      "to": "State readers",
+      "kind": "state"
+    }
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="FirstRun" href="FirstRun.html"><span class="k">previous</span><span class="v">← FirstRun</span></a>
+    <a class="step next" data-mod="Core" href="Core.html"><span class="k">next</span><span class="v">Core →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/TellMom/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HermesService — Hermes installed per node, and the brain it actually points at</title>
+<style>
+ :root { --bg:#0f1218; --fg:#dfe5ee; --muted:#8b97a8; --line:#232936; --accent:#8fb3d9; --ok:#8fd18f; --bad:#e08a8a; --warn:#e0c27a; }
+ html,body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif; }
+ main { max-width: 900px; margin: 0 auto; padding: 40px 28px 72px; }
+ h1 { font-size: 28px; font-weight: 600; letter-spacing:-.01em; margin:0 0 4px; }
+ h2 { font-size: 13px; font-weight:600; text-transform:uppercase; letter-spacing:.09em; color:var(--accent); margin:34px 0 10px; }
+ p { margin: 10px 0; max-width: 74ch; }
+ .kicker { color: var(--muted); margin: 0 0 26px; }
+ code, .k { font-family: ui-monospace,SFMono-Regular,Consolas,monospace; font-size:13px; background:#161b24; border:1px solid var(--line); border-radius:4px; padding:1px 5px; color:#c9d3df; }
+ table { border-collapse: collapse; width:100%; margin:12px 0; }
+ td, th { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); font-size:14px; vertical-align:top; }
+ th { color: var(--muted); font-weight:500; }
+ .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+ .note { border-left:2px solid var(--line); padding-left:14px; color:var(--muted); }
+</style></head><body><main>
+<header>
+ <h1>HermesService</h1>
+ <p class="kicker">Hermes installed, updated and started per node · door on :8151 · publishes <code>hermes.service</code> and <code>node.&lt;ref&gt;.hermes</code></p>
+</header>
+
+<section id="summary">
+<p>This module answers one question per node, from facts the node reports about itself: <em>is Hermes installed, at what
+revision, is it running, and is the brain it points at a local llama.cpp model or a cloud provider?</em> It installs and
+updates over SSH, starts and stops the node's <code>hermes-service</code> task, and publishes the answer into State so the
+Menu and any small model read the same rows without ssh access of their own.</p>
+<p>The one variable that matters most is the brain. <code>hermes</code> in the service catalogue carries
+<code>localModel</code>, and it is resolved from the node's own <code>%LOCALAPPDATA%\hermes\config.yaml</code>:
+<code>model.base_url</code> on <code>127.0.0.1</code>, <code>localhost</code> or a <code>192.168</code> address means a
+GGUF is answering on this box (or on the LAN) — anything else is a hosted provider. It is read, never guessed, because
+"local model picked" is exactly the kind of claim that must be provable.</p>
+</section>
+
+<section id="concepts">
+<h2>The node speaks, this door listens</h2>
+<p>One SSH round trip per node returns identity, install state, git revision and dirt, Python and git versions, whether
+the task exists, the processes, the GGUF files on disk and the three config lines that name the brain. A Windows probe
+can exit non-zero while still having printed its JSON (a cmdlet's <code>$?</code> leaks into the exit code), so the
+door parses first and only calls a node offline when there is no reading at all.</p>
+<h2>Install is reported by the node, not by optimism</h2>
+<p>A missing <code>git</code> or <code>python</code> comes back as a named failure (<code>NO_GIT</code>,
+<code>NO_PYTHON</code>) with the node's own output attached. The install path is
+<code>git clone --depth 1</code> (or <code>fetch</code> + <code>reset --hard origin/main</code> for an update) followed by
+<code>python -m pip install -e</code>, and the revision the node lands on is the receipt.</p>
+<h2>Start is a task, not a hidden process</h2>
+<p><code>POST /api/start</code> creates the <code>hermes-service</code> task on first use (<code>onlogon</code>, interactive)
+and runs it. <code>POST /api/stop</code> ends the task and any <code>hermes</code> processes. The task's state is read back
+on the next scan, so the row reflects what Windows says, not what the button hoped.</p>
+<h2>Everything is published</h2>
+<p><code>hermes.service</code> carries the fleet view (nodes, online, installed, running, how many local brains);
+<code>node.&lt;ref&gt;.hermes</code> carries one node's row: revision, dirty count, task, provider/model/baseUrl, whether the
+brain is local, GGUF count. Publishing is best-effort — a State that is down never blocks a scan.</p>
+</section>
+
+<section id="wiring">
+<h2>Wiring</h2>
+<table>
+<tr><th>it needs</th><th>from</th><th>required</th></tr>
+<tr><td>the node list (ref, ip, ssh user) — <code>config.json</code></td><td>this module</td><td>yes</td></tr>
+<tr><td>SSH with the fleet key, BatchMode, per node</td><td>the nodes (<code>id_ed25519_echidna</code>)</td><td>yes</td></tr>
+<tr><td>git and Python 3.11–3.14 on a node, for install/update</td><td>the node</td><td>only for install</td></tr>
+<tr><td>State, to publish <code>hermes.service</code> / <code>node.&lt;ref&gt;.hermes</code></td><td>State :8127</td><td>no — a down State never blocks a scan</td></tr>
+<tr><td>the hermes service definition (variables incl. <code>localModel</code>)</td><td><code>module/Services/services/hermes.js</code> → <code>library/hermes/service.json</code></td><td>yes</td></tr>
+</table>
+<table>
+<tr><th>it gives</th><th>to</th><th>what</th></tr>
+<tr><td><code>GET /health</code></td><td>the LAN</td><td>door identity, node count, State url — no upstream calls</td></tr>
+<tr><td><code>GET /api/status</code> · <code>/api/status.txt</code> · <code>/api/nodes</code></td><td>the page, a script, a model</td><td>per-node rows (20 s cache, <code>?fresh=1</code> to force)</td></tr>
+<tr><td><code>POST /api/install</code> · <code>/api/start</code> · <code>/api/stop</code></td><td>an operator or agent</td><td><code>{ref}</code>; returns the node's output and exit code</td></tr>
+<tr><td><code>POST /mcp</code></td><td>an agent</td><td>tools <code>hermes_status</code>, <code>hermes_install</code>, <code>hermes_start</code></td></tr>
+<tr><td><code>hermes.service</code> · <code>node.&lt;ref&gt;.hermes</code></td><td>State</td><td>the fleet view and one row per node</td></tr>
+</table>
+</section>
+
+<script type="application/json" id="contract">
+{
+  "module": "HermesService",
+  "port": 8151,
+  "kind": "door",
+  "needs": [
+    { "name": "nodes", "from": "config.json", "required": true },
+    { "name": "ssh", "from": "the fleet key against each node", "required": true },
+    { "name": "git + python", "from": "the node, for install/update", "required": false },
+    { "name": "state", "from": "State :8127", "required": false }
+  ],
+  "gives": [
+    { "name": "hermes.service", "to": "State", "kind": "state" },
+    { "name": "node.<ref>.hermes", "to": "State", "kind": "state" },
+    { "name": "/api/status", "to": "the page, scripts, models", "kind": "http" },
+    { "name": "/mcp", "to": "agents", "kind": "mcp" }
+  ]
+}
+</script>
+</main></body></html>

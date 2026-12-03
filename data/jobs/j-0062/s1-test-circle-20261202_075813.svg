@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g id="background">
+    <path fill="#fff" d="M0 0H1024V1024H0Z"/>
+  </g>
+  <g id="frame">
+    <path fill="#000" fill-rule="evenodd" d="M72 72H952V952H72ZM88 87V937H936V87Z"/>
+  </g>
+  <g id="central-disc">
+    <path fill="#dc2427" d="M792 512A280 276 0 1 1 232 512 280 276 0 1 1 792 512Z"/>
+  </g>
+</svg>

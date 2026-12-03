@@ -250,6 +250,42 @@ function createLocalRunner(options = {}) {
       }
     }
   }
+  /* THE MINER IS AN IDLE PROCESS, NOT A JOB. A service declares how to stop it in its catalog
+     `stop` block ({via:'processwrapper', match, port}). Before the step runs, every running row whose
+     name matches is killed THROUGH ProcessWrapper, and the launch does not proceed until those rows
+     are gone and the miner's API port is empty. The standby guard resumes it on its own grace after
+     the work ends - the scheduler never starts the miner. */
+  async function yieldMiner(def, jobId) {
+    const stop = def?.stop;
+    if (!stop || String(stop.via || "").toLowerCase() !== "processwrapper" || !stop.match) return null;
+    const re = new RegExp(String(stop.match), "i");
+    const port = Number(stop.port) || null;
+    const stillRunning = async () => (await processes()).filter((p) => p.life === "running" && re.test(String(p.name ?? "")));
+    const rows = await stillRunning();
+    if (rows.length === 0) {
+      log(`[local] ${jobId}: miner already down (nothing running matches /${stop.match}/)`);
+      return { stopped: [], port };
+    }
+    for (const p of rows) {
+      log(`[local] ${jobId}: stopping idle miner ${p.name} (${p.id}, pid ${p.pid}) - real work wants the card`);
+      try {
+        await json(`${pwUrl}/api/processes/${encodeURIComponent(p.id)}/kill`, { method: "POST" });
+      } catch (e) {
+        log(`[local] ${jobId}: kill ${p.id} failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const deadline = Date.now() + 3e4;
+    while (Date.now() < deadline) {
+      const alive = await stillRunning();
+      const held = port ? listenerPid(port) : null;
+      if (alive.length === 0 && !held) {
+        log(`[local] ${jobId}: miner yielded (${rows.length} row(s) stopped, port ${port ?? "-"} free)`);
+        return { stopped: rows.map((r) => String(r.name)), port };
+      }
+      await sleep(500);
+    }
+    throw new Error(`miner_would_not_yield: ${rows.map((r) => r.name).join(", ")} still running after 30s`);
+  }
   async function run(job) {
     const steps = Array.isArray(job.steps) && job.steps.length ? job.steps : fromLegacyJob(job);
     const check = validateGraph(steps);
@@ -286,6 +322,7 @@ function createLocalRunner(options = {}) {
         log(`[local] ${job.id}/${id} -> ${step.service}`);
         const def = await definition(String(step.service));
         if (!def) throw new Error(`no_such_service: "${step.service}" is not in the catalog`);
+        await yieldMiner(def, job.id);
         let value;
         let note;
         try {

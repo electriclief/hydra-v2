@@ -1,33 +1,49 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" data-accent="rose">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MinerState — hashes and shares into Hydra State</title>
-<style>
- :root { color-scheme: dark; --bg:#111318; --panel:#191c23; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; }
- * { box-sizing: border-box; }
- body { margin:0; padding:32px; background:var(--bg); color:var(--text); font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; max-width:78ch; }
- h1 { margin:0 0 4px; font-size:24px; font-weight:600; }
- h2 { margin:30px 0 10px; font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
- .kicker { margin:0 0 26px; color:var(--muted); font-size:13px; }
- code { font:13px/1.5 ui-monospace,Consolas,monospace; background:#0b0d11; border:1px solid var(--border); border-radius:5px; padding:1px 5px; }
- table { width:100%; border-collapse:collapse; margin:6px 0 14px; font-size:14px; }
- th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
- th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
- .note { color:var(--muted); font-size:14px; }
-</style></head><body>
-<header><h1>MinerState</h1>
-<p class="kicker">hashes and shares into Hydra State · door on :8147 · publishes <code>node.&lt;ref&gt;.miner</code></p></header>
+<meta name="description" content="A mining node has no Hydra shelf and does not need one: it runs a miner, and the miner publishes its own JSON on an API port. MinerState is the adapter between those two facts.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
 
-<section id="summary">
-<p>A mining node has no Hydra shelf and does not need one: it runs a miner, and the miner publishes its own JSON on an
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">MinerState</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:116" d="M72.1 112.6 A54 54 0 0 1 9.6 40.6"/><path class="arc" style="--len:120" d="M23.2 44.4 A40 40 0 0 1 98.5 71.0"/><path class="arc" style="--len:31" d="M35.7 48.2 A27 27 0 0 1 60.9 33.0"/><circle class="dot" cx="72.1" cy="112.6" r="1.9"/><circle class="dot" cx="12.3" cy="85.4" r="1.9"/><circle class="dot" cx="23.2" cy="20.5" r="1.9"/><circle class="dot" cx="88.6" cy="14.2" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">MI</text></svg>
+      <p class="kicker">hashes and shares into Hydra State · door on :8147</p>
+      <h1>MinerState</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8147</dd></div><div><dt>needs</dt><dd>4</dd></div><div><dt>gives</dt><dd>4</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">A mining node has no Hydra shelf and does not need one: it runs a miner, and the miner publishes its own JSON on an
 API port. MinerState is the adapter between those two facts. It reads each declared node's miner API every fifteen
 seconds, normalises the answer, and registers <code>node.&lt;ref&gt;.miner</code> in State — the same place every other
 node publishes its own <code>node.&lt;ref&gt;.*</code>. Mirror already reads State, the Menu reads Mirror, so a share
-count becomes a fleet question instead of a terminal command on a slow box.</p>
-</section>
-
-<section id="concepts">
-<h2>An unreadable miner is not a miner at zero</h2>
-<p>When nothing answers, State gets <code>{readable:false, why:"no miner answering on 192.168.1.147:60130"}</code>, never
+count becomes a fleet question instead of a terminal command on a slow box.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">An unreadable miner is not a miner at zero</span></h2><p>When nothing answers, State gets <code>{readable:false, why:"no miner answering on 192.168.1.147:60130"}</code>, never
 <code>hashrate: 0</code>. A zero reads as "mining fine, earning nothing" and hides the one fault this door exists to
 surface. The same rule applies to a miner that answers with a shape nobody declared: the reading is refused with the
 keys it did see, rather than fabricated.</p>
@@ -62,12 +78,8 @@ later.</p>
 <h2>Share deltas, not just a rate</h2>
 <p>Every change in <code>accepted</code> or <code>rejected</code> is appended to <code>data/miner-state.log</code> as its
 own line. A hashrate never shows a rejection: a miner pointed at a pool that refuses everything looks identical to one
-earning, until the counter is read line by line.</p>
-</section>
-
-<section id="wiring">
-<h2>Wiring, for humans</h2>
-<table>
+earning, until the counter is read line by line.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">4 needs · 4 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 208" class="wgraph" role="img" aria-label="Wiring: MinerState needs 4, gives 4"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">nodes</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">data/nodes.json</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">miner api</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">http://&lt;host&gt;:&lt;api…</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">state</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">State :8127</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">ledger</text><text x="290" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">C:/AI/fleet/access…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">node.&lt;ref&gt;.miner</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">State</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/state</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">any reader</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/health</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">the LAN</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">the operator</text><path class="edge needs flow" d="M306 66 C430 66, 315 118, 405 118"/><path class="edge needs flow" d="M306 98 C430 98, 315 118, 405 118"/><path class="edge needs flow" d="M306 130 C430 130, 315 118, 405 118"/><path class="edge needs flow" d="M306 162 C430 162, 315 118, 405 118"/><path class="edge gives" d="M595 118 C685 118, 570 66, 694 66"/><path class="edge gives" d="M595 118 C685 118, 570 98, 694 98"/><path class="edge gives" d="M595 118 C685 118, 570 130, 694 130"/><path class="edge gives" d="M595 118 C685 118, 570 162, 694 162"/><rect class="hub" x="405.0" y="89.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="115.0">MinerState</text><text class="hub-sub" x="500.0" y="132.0">port 8147</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><table>
 <tr><th>needs</th><th>from</th><th>required</th></tr>
 <tr><td>the node list and its API ports</td><td><code>data/nodes.json</code></td><td>yes</td></tr>
 <tr><td>the miner's JSON</td><td><code>http://&lt;host&gt;:&lt;apiPort&gt;/</code> or the node's agent</td><td>yes</td></tr>
@@ -83,25 +95,91 @@ earning, until the counter is read line by line.</p>
 </table>
 <p class="note">Started by the shell as a door (<code>Basic_App/electron/main.cjs</code>, key <code>minerstate</code>):
 one ProcessWrapper row, visible and closeable. A mining node stays a mining node — nothing of Hydra has to run on it.</p>
-</section>
-
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
 <script type="application/json" id="contract">
 {
   "module": "MinerState",
   "port": 8147,
   "kind": "door",
   "needs": [
-    { "name": "nodes", "from": "data/nodes.json", "required": true },
-    { "name": "miner api", "from": "http://<host>:<apiPort>/ or the node's EchidnaAccess agent", "required": true },
-    { "name": "state", "from": "State :8127", "required": true },
-    { "name": "ledger", "from": "C:/AI/fleet/access.json", "required": false }
+    {
+      "name": "nodes",
+      "from": "data/nodes.json",
+      "required": true
+    },
+    {
+      "name": "miner api",
+      "from": "http://<host>:<apiPort>/ or the node's EchidnaAccess agent",
+      "required": true
+    },
+    {
+      "name": "state",
+      "from": "State :8127",
+      "required": true
+    },
+    {
+      "name": "ledger",
+      "from": "C:/AI/fleet/access.json",
+      "required": false
+    }
   ],
   "gives": [
-    { "name": "node.<ref>.miner", "to": "State", "kind": "state" },
-    { "name": "/state", "to": "any reader", "kind": "http" },
-    { "name": "/health", "to": "the LAN", "kind": "http" },
-    { "name": "/", "to": "the operator", "kind": "html" }
+    {
+      "name": "node.<ref>.miner",
+      "to": "State",
+      "kind": "state"
+    },
+    {
+      "name": "/state",
+      "to": "any reader",
+      "kind": "http"
+    },
+    {
+      "name": "/health",
+      "to": "the LAN",
+      "kind": "http"
+    },
+    {
+      "name": "/",
+      "to": "the operator",
+      "kind": "html"
+    }
   ]
 }
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="HermesService" href="HermesService.html"><span class="k">previous</span><span class="v">← HermesService</span></a>
+    <a class="step next" data-mod="ResourceManager" href="ResourceManager.html"><span class="k">next</span><span class="v">ResourceManager →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/MinerState/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
 </script>
-</body></html>
+</body>
+</html>

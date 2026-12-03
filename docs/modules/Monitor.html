@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-accent="rose">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor — the board you can read, and the agent you can reach</title>
+<meta name="description" content="The board you can read and the agent you can reach. One slide per Train of Thought topic - state, intent, the unanswered questions, the last key messages - with a dot for every topic. A click is a Tell Mom tell: it posts to Tell Mom…">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Monitor</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:164" d="M21.2 97.5 A54 54 0 0 1 95.4 19.2"/><path class="arc" style="--len:47" d="M49.6 98.6 A40 40 0 0 1 20.3 64.9"/><path class="arc" style="--len:84" d="M38.2 44.1 A27 27 0 0 1 81.8 75.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">MO</text></svg>
+      <p class="kicker">one slide per topic · dots for every topic</p>
+      <h1>Monitor</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8157</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Monitor is the page that answers "what is the fleet working on, and what is still unanswered" without asking anyone.
+It reads the train of thought (<code>module/TrainOfThought/data/thoughts.json</code>) and turns each topic into one slide:
+state, intent, the questions still open, and the last key messages. Every topic gets a dot. And every slide carries one
+button that does not link anywhere — it <b>tells Mom</b>: a Tell Mom tell goes to :8139, whose pane channel inserts the
+note into Echidna's thread, and Echidna's own agent (:8138) answers in its own continuing session.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">Three rules</span></h2><table>
+<tr><th>rule</th><th>why</th></tr>
+<tr><td><b>A click reaches a live agent, or says it cannot.</b></td>
+<td>Tell Mom (:8139) and Echidna (:8138) are probed every ten seconds. If either is down, or the pane channel is not
+configured, the button is disabled and names which door is missing — never a link that goes nowhere.</td></tr>
+<tr><td><b>No credential lives here.</b></td>
+<td>Tell Mom and Echidna own their own keys; this door holds none, reads none, and forwards none. A door that cannot reach
+the agent returns a typed reason (<code>tellmom_down</code>, <code>echidna_down</code>, <code>no_pane</code>, <code>busy</code>)
+instead of an empty answer.</td></tr>
+<tr><td><b>An unreadable board is a refusal.</b></td>
+<td>If <code>thoughts.json</code> is missing or torn, <code>/api/topics</code> answers <b>503</b> with the path. An empty
+board would look like a quiet fleet; it is not the same thing.</td></tr>
+</table>
+
+<h2>What a slide shows</h2>
+<table>
+<tr><th>field</th><th>source</th></tr>
+<tr><td>state, ref, tags, trail count</td><td>the topic's own record</td></tr>
+<tr><td>unanswered</td><td><code>next[]</code> — the topic's own list of what is still open</td></tr>
+<tr><td>key messages</td><td>the last two trail entries, each with its <code>kind</code></td></tr>
+</table></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">0 needs · 0 gives</span></h2><table>
+<tr><td><code>GET /</code></td><td>the page</td></tr>
+<tr><td><code>GET /api/topics</code></td><td><code>{ok, counts, topics:[{ref,title,state,intent,questions,messages}]}</code>, 503 when unreadable</td></tr>
+<tr><td><code>GET /api/agent</code></td><td><code>{alive, why, tellmom, echidna:{session}, pane, discord}</code>, cached 5 s</td></tr>
+<tr><td><code>POST /api/ask</code></td><td><code>{ref, question?}</code> → <code>{ok, answer, ms, sessionId, told}</code> · 502 with <code>why</code> when the agent cannot answer</td></tr>
+<tr><td><code>GET /health</code></td><td>door, port, thoughts path, agent liveness</td></tr>
+</table>
+
+<h2>Run it</h2>
+<pre>node src/main.js --port 8157 --host 0.0.0.0
+  --thoughts C:/AI/hydra-local/module/TrainOfThought/data/thoughts.json
+  --tellmom  http://127.0.0.1:8139
+  --echidna  http://127.0.0.1:8138</pre>
+<p>Raised as a ProcessWrapper row named <code>monitor-8157</code>, so it is visible in the app and can be closed like
+any other door. Depends on <code>TrainOfThought</code> for the data, <code>TellMom</code> for the protocol, and <code>Echidna</code> for the agent session.</p>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="ResourceManager" href="ResourceManager.html"><span class="k">previous</span><span class="v">← ResourceManager</span></a>
+    <a class="step next" data-mod="Basic_App" href="Basic_App.html"><span class="k">next</span><span class="v">Basic_App →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Monitor/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

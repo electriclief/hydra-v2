@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en" data-accent="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portal — module help</title>
+<meta name="description" content="The phone face of this node: one page with a microphone and a text box that puts what arrives into THIS box&#x27;s own Hermes instance (the local gateway, addressed by session id) and returns the answer as HTML. Tell Mom is the fallback when…">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Portal</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:149" d="M68.4 113.3 A54 54 0 0 1 33.0 13.2"/><path class="arc" style="--len:90" d="M20.4 65.6 A40 40 0 0 1 80.6 25.7"/><path class="arc" style="--len:51" d="M44.5 37.9 A27 27 0 0 1 86.0 52.6"/><circle class="dot" cx="68.4" cy="113.3" r="1.9"/><circle class="dot" cx="45.1" cy="111.9" r="1.9"/><circle class="dot" cx="24.6" cy="100.8" r="1.9"/><circle class="dot" cx="10.7" cy="82.0" r="1.9"/><circle class="dot" cx="6.0" cy="59.1" r="1.9"/><circle class="dot" cx="11.5" cy="36.3" r="1.9"/><circle class="dot" cx="26.0" cy="18.0" r="1.9"/><circle class="dot" cx="46.9" cy="7.6" r="1.9"/><circle class="dot" cx="70.3" cy="7.0" r="1.9"/><circle class="dot" cx="91.7" cy="16.3" r="1.9"/><circle class="dot" cx="107.2" cy="33.8" r="1.9"/><circle class="dot" cx="113.9" cy="56.2" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">PO</text></svg>
+      <p class="kicker">door · :8888</p>
+      <h1>Portal</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8888</dd></div><div><dt>needs</dt><dd>9</dd></div><div><dt>gives</dt><dd>14</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">What it is</span></h2><p class="lede">The phone face of this node. One page — <code>http://192.168.1.123:8888</code> — with a microphone and a text
+      box; what arrives is put into <b>this box's own Hermes instance</b>, the one already running here, and the answer
+      comes back as rendered HTML. It is the Communication Node concept without the hardware half: no camera door, no
+      local speaker door, no wake word — just a handset at one end and the instance at the other.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">How it holds together</span></h2><p><b>An instance is a session id, not a process.</b> The local gateway (<code>:8642</code>, the Hermes API server
+      inside the same running gateway) serves every session on this box. The portal resolves the newest non-archived
+      session whose <code>source</code> is <code>cli</code> — the conversation a person is sitting in — and addresses
+      that id on every turn. So a phone turn is written into the same transcript the desk sees: one conversation, two
+      windows. "An instance" would be a fresh session with none of the memory; this is the opposite by construction.</p>
+    <p><b>Follow or pin.</b> <code>data/portal.json</code> carries <code>follow</code>. <code>newest-cli</code> (default)
+      re-resolves on each request so a new desktop session is picked up without touching the door;
+      <code>pin</code> keeps one id forever, which is what a room-specific page wants. The page's own chip shows
+      which session answered, and the options sheet can switch either way.</p>
+    <p><b>The key never reaches the page.</b> <code>API_SERVER_KEY</code> is read from
+      <code>%LOCALAPPDATA%\hermes\.env</code> per call, inside the door. The browser holds no credential; the door holds
+      it for one request at a time and never logs it.</p>
+    <p>The page is a <b>starting point</b>, and that is on purpose. <code>public/index.html</code> is plain HTML, inline
+      CSS and one small script with no build step: edit it on disk, reload on the phone, the change is live. The shape
+      in it (header / output pages / Hermes panel / footer nav) came from the operator's own sketch, kept verbatim at
+      <code>GET /concept</code> — the working page is that sketch wired up, not a finished design. Five calls are
+      load-bearing (<code>api/pages</code>, <code>api/instance</code>, <code>api/conversation</code>,
+      <code>api/say/stream</code>, <code>api/stt</code>); everything else is dressing, and a person or Echidna may
+      rewrite it at will.</p>
+    <p><b>Speech in is a local whisper, or the handset's own.</b> Local mode records with
+      <code>MediaRecorder</code>, converts to 16 kHz mono with ffmpeg and runs <code>whisper-cli.exe</code> with
+      <code>ggml-tiny.en.bin</code> on the CPU — this box is a Xeon E5-2650 v2, so a five-second clip costs ~5 s.
+      Phone mode uses the browser's recogniser: instant, but the audio is transcribed by the phone. The choice is
+      per-device in <code>localStorage</code>, and the notice line always says which one transcribed.</p>
+    <p><b>The fleet page is State's, not a second opinion.</b> The Nodes page is built from the Menu door's own
+      <code>/api/tree</code> — the same parse of State the Hydra app's tree draws — so a node that was just rebooted
+      flips on the next poll instead of waiting for Mirror's aggregate to catch up. Each row keeps the portal's own
+      dress: a fold per node, its services behind it, and a <code>beat …s ago</code> that ticks once a second from the
+      node's absolute heartbeat time. Mirror stays as the labelled fallback when the Menu door is silent.</p>
+    <p><b>Tiers are made for a listener.</b> Tier 2 (spoken) and tier 3 (the bite) are model calls; the door only makes
+      them while a portal page has asked within the last 25 s. A desk conversation with no page open costs no tier
+      calls, and the first page to connect gets the newest desk answer condensed once. <code>/health</code> says
+      <code>clients: connected|none</code>, so the gate can be read rather than assumed.</p>
+    <p><b>Tell Mom is the fallback, not the road.</b> If the gateway is down, refuses the key, or the session is gone,
+      the door POSTs the same text to Tell Mom (<code>:8139/api/tell</code>, <code>wants:"answer"</code>) so it still
+      lands on the Echidna pane and Discord, and the page says so. A failed answer is never dressed as silence.</p>
+    <p><b>The page renders; the door does not decide.</b> Turns stream as named SSE frames (<code>turn</code>,
+      <code>delta</code>, <code>tool</code>, <code>note</code>, <code>done</code>, <code>fail</code>); the page draws
+      the draft, then replaces it with the finished turn so history and stream can never disagree.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">9 needs · 14 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 304" class="wgraph" role="img" aria-label="Wiring: Portal needs 9, gives 14"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">hermes-gateway:8642</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">api_server_key</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">whisper-cli</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">ggml-tiny.en</text><rect class="node-box" x="0" y="182" width="300" height="24" rx="6"/><text x="12" y="198">ffmpeg</text><rect class="node-box" x="0" y="214" width="300" height="24" rx="6"/><text x="12" y="230">tellmom:8139</text><rect class="node-box" x="0" y="246" width="300" height="24" rx="6"/><text x="12" y="262">state:8127</text><text class="more" x="0" y="292" text-anchor="start">+2 more</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">page:/</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">health</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">api/instance</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">api/instance/attach</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">api/sessions</text><rect class="node-box" x="700" y="214" width="300" height="24" rx="6"/><text x="712" y="230">api/conversation</text><rect class="node-box" x="700" y="246" width="300" height="24" rx="6"/><text x="712" y="262">api/say</text><text class="more" x="1000" y="292" text-anchor="end">+7 more</text><path class="edge needs flow" d="M306 66 C430 66, 315 166, 405 166"/><path class="edge needs flow" d="M306 98 C430 98, 315 166, 405 166"/><path class="edge needs flow" d="M306 130 C430 130, 315 166, 405 166"/><path class="edge needs flow" d="M306 162 C430 162, 315 166, 405 166"/><path class="edge needs flow" d="M306 194 C430 194, 315 166, 405 166"/><path class="edge needs flow" d="M306 226 C430 226, 315 166, 405 166"/><path class="edge needs flow" d="M306 258 C430 258, 315 166, 405 166"/><path class="edge gives" d="M595 166 C685 166, 570 66, 694 66"/><path class="edge gives" d="M595 166 C685 166, 570 98, 694 98"/><path class="edge gives" d="M595 166 C685 166, 570 130, 694 130"/><path class="edge gives" d="M595 166 C685 166, 570 162, 694 162"/><path class="edge gives" d="M595 166 C685 166, 570 194, 694 194"/><path class="edge gives" d="M595 166 C685 166, 570 226, 694 226"/><path class="edge gives" d="M595 166 C685 166, 570 258, 694 258"/><rect class="hub" x="405.0" y="137.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="163.0">Portal</text><text class="hub-sub" x="500.0" y="180.0">port 8888</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><table>
+      <thead><tr><th>needs</th><th>why</th><th>required</th></tr></thead>
+      <tbody>
+        <tr><td><code>http://127.0.0.1:8642</code> — Hermes gateway</td><td><code>GET /api/sessions</code>, <code>GET /api/sessions/{id}/messages</code>, <code>POST /api/sessions/{id}/chat[/stream]</code></td><td>yes</td></tr>
+        <tr><td><code>http://127.0.0.1:8133</code> — the Menu door's tree</td><td><code>GET /api/tree</code> for the Nodes page: the same parse of State the Hydra app draws</td><td>no — Mirror is the labelled fallback</td></tr>
+        <tr><td><code>API_SERVER_KEY</code> in <code>%LOCALAPPDATA%\hermes\.env</code></td><td>session continuation and turn execution are key-gated</td><td>yes</td></tr>
+        <tr><td><code>C:/AI/speech/stage/whisper/Release/whisper-cli.exe</code></td><td>local speech to text</td><td>for the mic</td></tr>
+        <tr><td><code>C:/AI/speech/models/ggml-tiny.en.bin</code></td><td>the acoustic model</td><td>for the mic</td></tr>
+        <tr><td><code>ffmpeg</code> on PATH</td><td>browser audio (webm/opus, mp4) to 16 kHz mono wav</td><td>for the mic</td></tr>
+        <tr><td><code>http://127.0.0.1:8139</code> — Tell Mom</td><td>fallback delivery when the gateway will not answer</td><td>no</td></tr>
+        <tr><td><code>http://127.0.0.1:8127</code> — State, <code>:8136</code> — resolver</td><td>publishes <code>node.&lt;ref&gt;.portal</code></td><td>no</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>gives</th><th>shape</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /</code></td><td>the page (output pages, mic, text, streamed rendered answers)</td></tr>
+        <tr><td><code>GET /concept</code></td><td>the operator's original sketch, verbatim — the starting point the page was drawn from</td></tr>
+        <tr><td><code>GET /api/pages</code></td><td><code>{everyMs, count, pages:[{kind,title,lines[]}|{kind,title,source,tree:[{ref,name,verdict,status[],beatAt,checkedAt,doing,services[]}]}]}</code> — the output half, composed per request: the fleet page from the Menu's <code>/api/tree</code> (one parse of State, Mirror as the labelled fallback), the rest from TrainOfThought and the display</td></tr>
+        <tr><td><code>GET /health</code></td><td><code>{ok, door, port, instance:{sessionId,source,from}, gateway:{ok,detail}, stt:{ok,model}, clients:"connected"|"none", key}</code></td></tr>
+        <tr><td><code>GET /api/instance</code></td><td><code>{sessionId, short, source, title, messageCount, from, follow}</code></td></tr>
+        <tr><td><code>POST /api/instance/attach</code></td><td><code>{sessionId}</code> pins; <code>{follow:"newest-cli"}</code> follows</td></tr>
+        <tr><td><code>GET /api/sessions</code></td><td>the pickable list, newest first</td></tr>
+        <tr><td><code>GET /api/conversation?limit=N</code></td><td><code>{turns:[{role,text,at}]}</code> from the pinned session</td></tr>
+        <tr><td><code>POST /api/say</code></td><td><code>{text}</code> → <code>{ok,answer,status,usage,ms,sessionId,told?}</code></td></tr>
+        <tr><td><code>POST /api/say/echidna</code></td><td>410 gone — the operator killed this route; the portal talks to this session, never to a second agent</td></tr>
+        <tr><td><code>GET /api/tts</code></td><td>which node answered the TTS door, and every candidate it tried with the reason</td></tr>
+        <tr><td><code>POST /api/tts</code></td><td><code>{text,voice?}</code> → audio/wav from a LAN node's own TTS door (<code>x-portal-tts</code>: which node spoke, <code>x-portal-voice</code>: which voice — default <code>kate</code>, kokoro af_bella); a cast name or a raw kokoro id both work; 503 <code>no_tts_door</code> when none answers</td></tr>
+        <tr><td><code>POST /api/say/warm</code></td><td><code>{text}</code></td><td><code>{ok,answer,ms,messageId}</code> — the same session as the desk, answered by the resident CLI (no boot). Spawns the row <code>portal-warm</code> through ProcessWrapper if it is not up.</td></tr>
+      <tr><td><code>POST /api/say/gateway</code></td><td><code>{text}</code> → <code>{ok,answer,ms,tokens}</code> from the box's own gateway (<code>/v1/chat/completions</code>, model <code>hermes-agent</code>) — the v1 road: no child process, no queue, and not this transcript</td></tr>
+        <tr><td><code>POST /api/condense</code></td><td><code>{text}</code> → <code>{spoken,bite,icon,by,chain:{tier2,tier3}}</code> — tier 3 is computed from tier 2, never from the answer — tier 2 (read aloud) and tier 3 (one emoji, six words) for the display page; <code>by</code> says whether the model wrote them or the local cut fell back</td></tr>
+        <tr><td><code>POST /api/say/stream</code></td><td>SSE: <code>turn</code>, <code>delta</code>, <code>tool</code>, <code>note</code>, <code>done</code>, <code>fail</code></td></tr>
+        <tr><td><code>POST /api/stt</code></td><td>raw audio body → <code>{ok,text,engine,ms}</code></td></tr>
+        <tr><td><code>POST /api/tell</code></td><td><code>{text}</code> → Tell Mom by hand</td></tr>
+        <tr><td>State</td><td><code>node.&lt;ref&gt;.portal = {door,port,sessionId,session,from,gateway,stt,at}</code></td></tr>
+      </tbody>
+    </table>
+    <p class="note">No credential is ever returned by any route; the page receives text and facts, never the key.</p>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "Portal",
+  "port": 8888,
+  "kind": "door",
+  "needs": [
+    "hermes-gateway:8642",
+    "api_server_key",
+    "whisper-cli",
+    "ggml-tiny.en",
+    "ffmpeg",
+    "tellmom:8139",
+    "state:8127",
+    "resolver:8136",
+    "menu:8133"
+  ],
+  "gives": [
+    "page:/",
+    "health",
+    "api/instance",
+    "api/instance/attach",
+    "api/sessions",
+    "api/conversation",
+    "api/say",
+    "api/say/stream",
+    "api/say/gateway",
+    "api/condense",
+    "api/stt",
+    "api/tts",
+    "api/tell",
+    "state:node.<ref>.portal"
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Menu" href="Menu.html"><span class="k">previous</span><span class="v">← Menu</span></a>
+    <a class="step next" data-mod="Echidna" href="Echidna.html"><span class="k">next</span><span class="v">Echidna →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Portal/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """
-Build the published help site from the pages the app actually serves.
+ARCHIVED 2026-11-30. Build the published help site from the pages the app actually serves.
 
-The app's help is the source of truth: every door carries its own help.html, and the help door on :8199
-lists them. This script copies those pages into docs/modules/ and writes docs/index.html as the hub, so the
-published site cannot drift from what the operator reads inside Hydra. Run it before committing docs/.
+This script's DOORS list predates the current shelf (it still names Core and omits Echidna, TellMom, Access,
+TTS, Phoenix, Portal and others). Its output was moved to docs/obsolete/. Do not run it as-is: it will
+recreate a misleading docs/index.html. Update DOORS/SHELL to the current door table first, then set
+HYDRA_DOCS_BUILD=1.
 
-    python scripts/build-docs-site.py
+The live help is module/<Name>/help.html, served on :8199. The current overview is docs/notebooklm/.
 """
 from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -94,6 +96,12 @@ def row(href: str, name: str, what: str, port: str = "") -> str:
 
 
 def main() -> None:
+    if os.environ.get("HYDRA_DOCS_BUILD") != "1":
+        raise SystemExit(
+            "build-docs-site.py is archived (2026-11-30) with its output in docs/obsolete/.\n"
+            "Update DOORS/SHELL to the current door table first, then run with HYDRA_DOCS_BUILD=1.\n"
+            "Current authority: docs/notebooklm/ and module/<Name>/help.html."
+        )
     OUT_MODULES.mkdir(parents=True, exist_ok=True)
     copied = 0
 

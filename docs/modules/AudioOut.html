@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" data-accent="green">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AudioOut - Hydra V2</title>
+<meta name="description" content="The speaker as a door: text in, wav out, and it says who spoke - piper when the voice is installed, Windows SAPI when it is not. Plays it in the room and returns the audio.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">AudioOut</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#two-providers-one-answer" style="padding-left:26px;font-size:12px">Two providers, one answer</a></li><li><a href="#rtf-from-piper-itself" style="padding-left:26px;font-size:12px">RTF from piper itself</a></li><li><a href="#the-file-is-the-interface" style="padding-left:26px;font-size:12px">The file is the interface</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:93" d="M23.2 99.5 A54 54 0 0 1 26.8 17.4"/><path class="arc" style="--len:111" d="M20.1 62.1 A40 40 0 0 1 96.5 43.7"/><path class="arc" style="--len:45" d="M49.0 35.3 A27 27 0 0 1 85.8 52.1"/><circle class="dot" cx="23.2" cy="99.5" r="1.9"/><circle class="dot" cx="27.5" cy="16.9" r="1.9"/><circle class="dot" cx="108.1" cy="35.5" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">AU</text></svg>
+      <p class="kicker">door on port 8163</p>
+      <h1>AudioOut</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8163</dd></div><div><dt>needs</dt><dd>1</dd></div><div><dt>gives</dt><dd>3</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Turns text into speech and plays it in the room, with piper when a voice is installed and Windows System.Speech when it is not, and the answer names the provider that actually spoke along with what it fell back from — so a node with nothing installed still talks, and says why it sounded like that. Every provider writes a file, because SAPI can only write a wav and never stdout audio; that file is also the reply, so a caller that wants the audio keeps it. piper's own real-time factor, printed to stderr, is reported instead of a stopwatch over model load, because it is the only number that says whether this box can speak faster than it can think.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">how its parts hold together</span></h2>Concepts</h2>
+  <h3 id="two-providers-one-answer">Two providers, one answer</h3>
+  <p>x-tts-provider names who spoke and fellBackFrom names why. A node with nothing installed still talks.</p>
+  <h3 id="rtf-from-piper-itself">RTF from piper itself</h3>
+  <p>piper prints its real-time factor to stderr; that number is reported rather than a stopwatch over model load.</p>
+  <h3 id="the-file-is-the-interface">The file is the interface</h3>
+  <p>SAPI can only write a wav file, never stdout audio, so every provider writes a file and the caller gets that file.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">1 needs · 3 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 176" class="wgraph" role="img" aria-label="Wiring: AudioOut needs 1, gives 3"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">piper.exe + voice, ffplay, powershell</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70" style="fill:var(--faint);font-size:9px">POST</text><text x="742" y="70">/api/say</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102" style="fill:var(--faint);font-size:9px">POST</text><text x="742" y="102">/api/play</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134" style="fill:var(--faint);font-size:9px">GET</text><text x="742" y="134">/api/devices</text><path class="edge needs flow" d="M306 66 C430 66, 315 102, 405 102"/><path class="edge gives" d="M595 102 C685 102, 570 66, 694 66"/><path class="edge gives" d="M595 102 C685 102, 570 98, 694 98"/><path class="edge gives" d="M595 102 C685 102, 570 130, 694 130"/><rect class="hub" x="405.0" y="73.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="99.0">AudioOut</text><text class="hub-sub" x="500.0" y="116.0">port 8163</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><ul>
+Wiring</h2>
+
+  <li>needs: piper.exe + voice (comms.piper/comms.voice), ffplay, powershell</li>
+  <li>gives: POST /api/say {text, download}, POST /api/play, GET /api/devices</li>
+
+
+
+</ul>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "AudioOut",
+  "port": 8163,
+  "kind": "door",
+  "needs": [
+    "piper.exe + voice, ffplay, powershell"
+  ],
+  "gives": [
+    "POST /api/say",
+    "POST /api/play",
+    "GET /api/devices"
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="AudioIn" href="AudioIn.html"><span class="k">previous</span><span class="v">← AudioIn</span></a>
+    <a class="step next" data-mod="VideoIn" href="VideoIn.html"><span class="k">next</span><span class="v">VideoIn →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/AudioOut/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

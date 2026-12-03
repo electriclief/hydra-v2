@@ -1,0 +1,134 @@
+{
+  "name": "unlimited-svg",
+  "version": "0.1.0",
+  "schema": 2,
+  "revision": 1,
+  "task": "image-to-vector",
+  "tasks": [
+    "image-to-vector"
+  ],
+  "advert": {
+    "what": "A picture becomes an editable SVG: Baidu's Unlimited-SVG (DeepSeek-OCR backbone, 0.5B active) redraws the image as paths, gradients and groups instead of tracing pixels. One image in, one .svg out, on this node, nothing leaving the room.",
+    "time": "measured on this node 2026-12-02, CPU build (Q5_K_M, -t 12): vision encode 97-105 s fixed, then ~18 tok/s. A flat logo is ~2-4 min; a detailed crest is ~30 min at a 30000-token budget. The Vulkan build is not measured yet - that is the open number.",
+    "karma": 3
+  },
+  "provider": {
+    "name": "llama.cpp (patched: svg.patch)",
+    "repo": "https://github.com/baidu/Unlimited-SVG",
+    "build": "base ce94c097 + svg.patch (registers UnlimitedSVGForCausalLM -> deepseek and the single 2048x2048 view). build2 = CPU, build-vk = Vulkan.",
+    "backend": "cpu | vulkan",
+    "launch": "powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/User/make_svg/Make_SVG.ps1 -Image \"{{image}}\" -Tokens {{tokens}} -Temp {{temp}} -RepeatPenalty {{repeatPenalty}} -Threads {{threads}} -Engine \"{{engine}}\"",
+    "probe": "{{engine}}/llama-mtmd-cli.exe --version",
+    "update": "git pull the patched tree at ce94c097, reapply svg.patch, rebuild into a new build dir, repoint the engine variable",
+    "note": "Upstream llama.cpp cannot open this GGUF at all: it refuses the 'unlimitedsvg' projector, so a stock binary is not an option - the patch is compiled into the loader. Greedy decoding (temp 0) collapses into coordinate loops on illustration; the card's own advice is 0.5-0.8 for natural scenes, and 0.35 with repeat-penalty 1.1 was enough to break the loop on the HYDRA crest."
+  },
+  "models": [
+    {
+      "family": "Unlimited-SVG",
+      "quant": "Q5_K_M",
+      "file": "Unlimited-SVG-Q5_K_M.gguf",
+      "bytes": 2219057440,
+      "role": "quality",
+      "vramGb": 3,
+      "note": "F:/03-MODELS/llm. The proven cell on this node."
+    },
+    {
+      "family": "Unlimited-SVG",
+      "quant": "BF16 (vision projector)",
+      "file": "mmproj-Unlimited-SVG-BF16.gguf",
+      "bytes": 867582080,
+      "role": "required",
+      "vramGb": 1,
+      "note": "The DeepEncoder projector. Without it the GGUF has no eyes; on a non-bf16 backend it is converted down."
+    }
+  ],
+  "stop": {
+    "via": "processwrapper",
+    "match": "SRBMiner-MULTI|unMiner|standby-miner",
+    "port": 60130,
+    "signal": "kill",
+    "how": "The miner is an IDLE process, not a job. Before this service launches, the Scheduler kills every running row whose name matches through ProcessWrapper and refuses to start until the rows are gone and the miner API port is empty.",
+    "verify": "GET :8125/api/processes shows no running row matching match, and port 60130 has no listener"
+  },
+  "needs": {
+    "gpu": true,
+    "vramGb": 4,
+    "ramMb": 8000,
+    "cores": 12,
+    "diskGb": 3
+  },
+  "variables": {
+    "init": [
+      {
+        "name": "engine",
+        "label": "Engine build",
+        "type": "select",
+        "default": "C:/AI/builds/llamacpp-svg/build2/bin",
+        "options": [
+          "C:/AI/builds/llamacpp-svg/build2/bin",
+          "C:/AI/builds/llamacpp-svg/build-vk/bin"
+        ],
+        "help": "build2 is CPU-only (12 threads, ~18 tok/s). build-vk carries the Vulkan backend and runs on the RX 6800; pick it once its speed is measured."
+      },
+      {
+        "name": "tokens",
+        "label": "Token budget",
+        "type": "number",
+        "default": 30000,
+        "min": 4000,
+        "max": 30000,
+        "help": "The reference implementation uses 30000. A detailed drawing needs it: at 14000 the HYDRA crest was cut off mid-path with no closing </svg>."
+      },
+      {
+        "name": "temp",
+        "label": "Temperature",
+        "type": "number",
+        "default": 0.35,
+        "min": 0,
+        "max": 1,
+        "help": "0 is greedy and right for CAD/diagrams, but it loops on illustration. 0.3-0.4 keeps geometry tight and escapes the loop."
+      },
+      {
+        "name": "repeatPenalty",
+        "label": "Repeat penalty",
+        "type": "number",
+        "default": 1.1,
+        "min": 1,
+        "max": 1.5,
+        "help": "Second brake behind temperature. 1.0 disables it."
+      },
+      {
+        "name": "threads",
+        "label": "CPU threads",
+        "type": "number",
+        "default": 12,
+        "min": 4,
+        "max": 16,
+        "help": "Ignored once the engine is a GPU build."
+      },
+      {
+        "name": "outDir",
+        "label": "Output folder",
+        "type": "text",
+        "default": "C:/Users/User/make_svg/out"
+      }
+    ],
+    "input": [
+      {
+        "name": "image",
+        "label": "Image to redraw",
+        "type": "text",
+        "required": true,
+        "full": true,
+        "help": "Absolute path. Long edge is padded to 2048x2048 on grey, alpha composited onto white, then the whole image is one view - no tiling."
+      }
+    ],
+    "files": []
+  },
+  "output": {
+    "kind": "file",
+    "location": "C:/Users/User/make_svg/out - one .svg per run, timestamped",
+    "description": "An editable SVG (groups + gradients + paths), plus the raw CLI log beside it for when the drawing stops early. The wrapper prints 'WROTE <path>' so the Scheduler can attach the artifact to the job."
+  },
+  "library": "unlimited-svg"
+}

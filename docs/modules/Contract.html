@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" data-accent="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contract — Hydra V2</title>
+<meta name="description" content="The vocabulary every wrapper speaks to State. A wrapper is anything that runs work for Hydra - a ProcessWrapper row, an EchidnaAccess job, an idle-service guard, a miner launcher, a watchdog.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Contract</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#the-entry-agent" style="padding-left:26px;font-size:12px">The entry: agent.&lt;ref&gt;.&lt;wrapper&gt;</a></li><li><a href="#the-error-vocabulary-fixed" style="padding-left:26px;font-size:12px">The error vocabulary (fixed)</a></li><li><a href="#the-four-fix-kinds" style="padding-left:26px;font-size:12px">The four fix kinds</a></li><li><a href="#the-rungs" style="padding-left:26px;font-size:12px">The rungs</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:138" d="M41.5 110.7 A54 54 0 0 1 47.9 7.4"/><path class="arc" style="--len:49" d="M52.4 99.3 A40 40 0 0 1 20.4 65.6"/><path class="arc" style="--len:70" d="M56.7 33.2 A27 27 0 0 1 76.2 81.6"/><circle class="dot" cx="41.5" cy="110.7" r="1.9"/><circle class="dot" cx="6.2" cy="55.3" r="1.9"/><circle class="dot" cx="50.6" cy="6.8" r="1.9"/><circle class="dot" cx="108.9" cy="37.2" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">CO</text></svg>
+      <p class="kicker">library</p>
+      <h1>Contract</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>library</dd></div><div><dt>needs</dt><dd>2</dd></div><div><dt>gives</dt><dd>4</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">The vocabulary every wrapper speaks to State. A wrapper is anything that runs work for Hydra - a ProcessWrapper row,
+an EchidnaAccess job, an idle-service guard, a miner launcher, a watchdog. Each one answers the same four questions in
+the same shape, so Phoenix can act on a failure without reading prose and the Menu can show it without special cases:</p>
+<ol>
+  <li><b>what are you doing?</b> - <code>state</code> (starting, running, idle, blocked, failed, stopped)</li>
+  <li><b>what went wrong?</b> - <code>error.code</code> from a fixed vocabulary, not a sentence</li>
+  <li><b>can you be fixed?</b> - <code>fix</code>: the declared remedy, one of four kinds, or none</li>
+  <li><b>who must know?</b> - <code>needs_human</code> when a declared fix did not work</li>
+</ol></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">how its parts hold together</span></h2><h3 id="the-entry-agent">The entry: <code>agent.&lt;ref&gt;.&lt;wrapper&gt;</code></h3>
+<p>Published into the node's own State (<code>:8127</code>) and republished on a cadence, exactly like every other branch.
+"State boots blank and persists nothing" - an entry lives as long as its wrapper; a dead wrapper is a stale entry, which
+is itself the signal.</p>
+<pre>
+{
+  "ref": "xpsw",
+  "wrapper": "standby-miner",
+  "owner": "idle-service",            // the module that owns this wrapper
+  "host": "DESKTOP-OIE507H",
+  "tier": "node",                     // node | lan | global: same shape at every rung
+  "state": "running",                 // starting | running | idle | blocked | failed | stopped
+  "at": "2026-11-15T12:20:31-05:00",  // last heartbeat
+  "lastOkAt": "2026-11-15T12:20:31-05:00",
+  "pid": 8124,
+  "restarts": 1,                      // how many times this wrapper has already come back
+  "error": null,                      // or { code, message, at, retryable }
+  "fix": { "pw": { "name": "standby-miner" } },   // what WOULD fix it - declared, never invented
+  "needs_human": false                // true once the declared fix has been tried and failed
+}
+</pre>
+
+<h3 id="the-error-vocabulary-fixed">The error vocabulary (fixed)</h3>
+<p>Codes exist so a machine can route a failure. A wrapper that cannot pick one is reporting something nobody planned
+for, and <code>UNKNOWN</code> is the honest answer - it escalates immediately rather than being retried forever.</p>
+<pre>
+POOL_UNREACHABLE   DEVICE_MISSING   EXE_MISSING      CONFIG_INVALID
+API_SILENT         AUTH_DENIED      PORT_IN_USE      CRASHED
+TIMEOUT            DEPENDENCY_DOWN  AGENT_SILENT     UNKNOWN
+</pre>
+<p>Each error also carries <code>retryable</code>: true means "a restart may help", false means "a person must change
+something first" (missing GPU, wrong wallet, dead pool). Phoenix never repairs a non-retryable error - it escalates.</p>
+
+<h3 id="the-four-fix-kinds">The four fix kinds</h3>
+<p>Phoenix may only execute what the entry declares. There is no shell kind on purpose: an automation that invents
+commands is a second operator.</p>
+<table>
+  <tr><th>kind</th><th>shape</th><th>what it does</th></tr>
+  <tr><td><code>http</code></td><td><code>{ "http": "http://...", "method": "POST", "body": {} }</code></td><td>a door or endpoint that knows how to repair itself</td></tr>
+  <tr><td><code>pw</code></td><td><code>{ "pw": { "name": "standby-miner", "url": "http://127.0.0.1:8125" } }</code></td><td>restart a ProcessWrapper row (locally or on a peer's own wrapper)</td></tr>
+  <tr><td><code>agent</code></td><td><code>{ "agent": { "node": "richard", "cmd": "schtasks /run /tn \"hydra-mine-gpu\"" } }</code></td><td>one declared command through Access on that node</td></tr>
+  <tr><td><code>task</code></td><td><code>{ "task": { "node": "xpsw", "name": "EchidnaAccess" } }</code></td><td>start a scheduled task on that node</td></tr>
+</table>
+
+<h3 id="the-rungs">The rungs</h3>
+<pre>
+wrapper                publishes agent.&lt;ref&gt;.&lt;wrapper&gt; with error + declared fix
+   |
+Phoenix cycle          check fails -> run the declared fix once -> re-check
+   |                     ok      -> outcome "repaired" (a receipt, not a page)
+   |                     failed  -> error travels with the receipt, wrapper marked needs_human
+   |
+Echidna / Tell Mom     one alert naming the node, the wrapper, the code and what was already tried
+   |
+Menu                   the node's headline turns red and says the code; the full detail stays in the receipt
+</pre></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">2 needs · 4 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 208" class="wgraph" role="img" aria-label="Wiring: Contract needs 2, gives 4"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">a state door</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">:8127 (node) or…</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">a wrapper to report</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">any process that…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">entry shape</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">error vocabulary</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">fix kinds</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">publishers</text><path class="edge needs flow" d="M306 66 C430 66, 315 118, 405 118"/><path class="edge needs flow" d="M306 98 C430 98, 315 118, 405 118"/><path class="edge gives" d="M595 118 C685 118, 570 66, 694 66"/><path class="edge gives" d="M595 118 C685 118, 570 98, 694 98"/><path class="edge gives" d="M595 118 C685 118, 570 130, 694 130"/><path class="edge gives" d="M595 118 C685 118, 570 162, 694 162"/><rect class="hub" x="405.0" y="89.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="115.0">Contract</text><text class="hub-sub" x="500.0" y="132.0">library</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><table>
+  <tr><th>who</th><th>talks to</th><th>how</th></tr>
+  <tr><td>any wrapper</td><td>State <code>:8127</code></td><td><code>POST /api/state/register {name, content}</code></td></tr>
+  <tr><td>Phoenix <code>:8146</code> local / <code>:8156</code> LAN</td><td>the failing thing</td><td><code>action.http</code>, then <code>fix</code>, then re-check</td></tr>
+  <tr><td>Phoenix</td><td>Access <code>:8143</code></td><td><code>POST /api/run {node, cmd}</code> - only for a declared <code>agent</code>/<code>task</code> fix</td></tr>
+  <tr><td>Phoenix</td><td>Tell Mom <code>:8139</code></td><td><code>POST /api/tell {severity, subject, body, dedupeKey, by}</code></td></tr>
+  <tr><td>Menu <code>:8133</code></td><td>Mirror <code>:8137</code> / LAN State <code>:8148</code></td><td>reads <code>lan.agents</code> and each node's <code>agent.*</code></td></tr>
+</table>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "Contract",
+  "version": 1,
+  "kind": "library",
+  "needs": [
+    {
+      "name": "a state door",
+      "from": ":8127 (node) or :8148 (LAN tier)",
+      "required": true
+    },
+    {
+      "name": "a wrapper to report",
+      "from": "any process that does work",
+      "required": true
+    }
+  ],
+  "gives": [
+    {
+      "name": "entry shape",
+      "route": "agent.<ref>.<wrapper>",
+      "shape": "{state,error{code,message,retryable},fix,needs_human,at}"
+    },
+    {
+      "name": "error vocabulary",
+      "route": "lib/publish.js CODES",
+      "shape": "12 fixed codes incl. RESOURCE_UNUSUAL, UNKNOWN"
+    },
+    {
+      "name": "fix kinds",
+      "route": "fix.{http|pw|agent|task}",
+      "shape": "the only four Phoenix will execute"
+    },
+    {
+      "name": "publishers",
+      "route": "lib/publish.js",
+      "shape": "ok, fail, needsHuman, guard(fields, job)"
+    }
+  ],
+  "rule": "a fix is declared, never invented; a repaired fault is a receipt, not a page",
+  "entry_fields": {
+    "state": [
+      "starting",
+      "running",
+      "idle",
+      "blocked",
+      "failed",
+      "stopped"
+    ],
+    "outcomes": [
+      "ok",
+      "repaired",
+      "failed",
+      "refused",
+      "cancelled",
+      "skipped"
+    ]
+  }
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Access" href="Access.html"><span class="k">previous</span><span class="v">← Access</span></a>
+    <a class="step next" data-mod="AudioIn" href="AudioIn.html"><span class="k">next</span><span class="v">AudioIn →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Contract/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

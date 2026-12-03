@@ -6,7 +6,7 @@ param(
   [string]$StateUrl = 'http://127.0.0.1:8127',
   [string]$EventUrl = 'http://127.0.0.1:8126',
   [string]$Ref = '',
-  [string[]]$AiProcs = @('audiocpp_cli','audiocpp_server','audiocpp_gguf','llama-server','llama-cli','llama-bench','sd-server','sd','sd-cli','whisper-cli')
+  [string[]]$AiProcs = @('audiocpp_cli','audiocpp_server','audiocpp_gguf','llama-server','llama-cli','llama-mtmd-cli','llama-bench','sd-server','sd','sd-cli','whisper-cli')
 )
 
 # ── THE INTERIM IDLE SERVICE, for one node ──────────────────────────────────────

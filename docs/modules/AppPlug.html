@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en" data-accent="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AppPlug — the plug for apps that only know how to print</title>
+<meta name="description" content="The plug for apps that only know how to print. It runs one app, parses its console lines into paths per a manifest, publishes ONE link into State (app -&gt; this door), and answers /api/resolve with the value and the moment it was seen. A…">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">AppPlug</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:160" d="M110.1 80.2 A54 54 0 0 1 7.2 48.8"/><path class="arc" style="--len:51" d="M20.9 51.7 A40 40 0 0 1 57.2 20.1"/><path class="arc" style="--len:57" d="M51.2 34.5 A27 27 0 0 1 86.3 66.1"/><circle class="dot" cx="110.1" cy="80.2" r="1.9"/><circle class="dot" cx="53.4" cy="113.6" r="1.9"/><circle class="dot" cx="6.5" cy="67.5" r="1.9"/><circle class="dot" cx="38.9" cy="10.3" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">AP</text></svg>
+      <p class="kicker">one app, one namespace · door on :8156</p>
+      <h1>AppPlug</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8156</dd></div><div><dt>needs</dt><dd>2</dd></div><div><dt>gives</dt><dd>4</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">AppPlug is the plug for programs that only know how to print. It runs the app, reads its console, turns the lines a
+manifest names into paths, and publishes <b>one link</b> into State — <code>foo_bar -&gt; http://127.0.0.1:8156</code>. From
+then on the LAN asks <code>foo_bar.progress</code> and gets the app's own live number, with the moment it was seen,
+without the app knowing Hydra exists.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">Three rules that keep it honest</span></h2><table>
+<tr><th>rule</th><th>what it prevents</th></tr>
+<tr><td><b>freshness travels:</b> every value carries <code>at</code>; silence past <code>staleMs</code> answers
+<code>{ok:false, why:'stale'}</code></td><td>last week's percentage presented as live</td></tr>
+<tr><td><b>death is typed:</b> an exited app answers <code>gone</code> with its exit code</td>
+<td>0 % — which reads as "the work reset" instead of "the work ended"</td></tr>
+<tr><td><b>the namespace is locked:</b> a second adapter for a namespace a live one holds refuses to start</td>
+<td>two answers for one name, and a node claiming progress for an app it is not running</td></tr>
+</table>
+<p>The adapter also <b>owns its child</b>: kill the adapter and the app goes with it, so nothing is ever left running
+that the ProcessWrapper table cannot see.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">2 needs · 4 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 208" class="wgraph" role="img" aria-label="Wiring: AppPlug needs 2, gives 4"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">state</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">State :8127</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">manifest</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">--app</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">foo_bar (the link)</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">State</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/resolve</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">any resolver</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/api/values</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/health</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">the LAN</text><path class="edge needs flow" d="M306 66 C430 66, 315 118, 405 118"/><path class="edge needs flow" d="M306 98 C430 98, 315 118, 405 118"/><path class="edge gives" d="M595 118 C685 118, 570 66, 694 66"/><path class="edge gives" d="M595 118 C685 118, 570 98, 694 98"/><path class="edge gives" d="M595 118 C685 118, 570 130, 694 130"/><path class="edge gives" d="M595 118 C685 118, 570 162, 694 162"/><rect class="hub" x="405.0" y="89.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="115.0">AppPlug</text><text class="hub-sub" x="500.0" y="132.0">port 8156</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><pre>{
+  "app": "foo_bar",
+  "namespace": "foo_bar",
+  "command": "C:/Path/To/foo_bar.exe",
+  "args": ["--steps", "100"],
+  "adapter": {
+    "kind": "console",
+    "staleMs": 5000,
+    "patterns": [
+      { "match": "^work:\\s*(?&lt;pct&gt;\\d+)%", "paths": { "progress": "pct" } },
+      { "match": "^phase:\\s*(?&lt;phase&gt;.+)$", "paths": { "phase": "phase" } }
+    ]
+  }
+}</pre>
+<p>A pattern maps a named group to a path (<code>{"progress": "pct"}</code>), a match position to a path
+(<code>{"code": 1}</code>), or several groups at once. Every adapter also gets <code>line</code>, <code>lines</code>,
+and a <code>status</code> object, whether or not the manifest asks for them.</p>
+<table>
+<tr><th>needs</th><th>from</th><th>required</th></tr>
+<tr><td>a registry to publish into</td><td>State <code>:8127</code></td><td>yes</td></tr>
+<tr><td>a manifest</td><td><code>--app apps/&lt;name&gt;.json</code></td><td>yes</td></tr>
+</table>
+<table>
+<tr><th>gives</th><th>to</th><th>shape</th></tr>
+<tr><td><code>GET /api/resolve?name=</code></td><td>any resolver</td><td><code>{ok, name, content:{value,at}}</code> or <code>{ok:false, why}</code></td></tr>
+<tr><td><code>GET /api/values</code></td><td>an operator</td><td>every path held, with age</td></tr>
+<tr><td><code>GET /api/log</code></td><td>an operator</td><td>the last forty console lines</td></tr>
+<tr><td><code>POST /api/restart</code> · <code>/api/stop</code></td><td>an operator</td><td>control the child</td></tr>
+</table>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "AppPlug",
+  "port": 8156,
+  "kind": "door",
+  "needs": [
+    {
+      "name": "state",
+      "from": "State :8127",
+      "required": true
+    },
+    {
+      "name": "manifest",
+      "from": "--app",
+      "required": true
+    }
+  ],
+  "gives": [
+    {
+      "name": "foo_bar (the link)",
+      "to": "State",
+      "kind": "entry"
+    },
+    {
+      "name": "/api/resolve",
+      "to": "any resolver",
+      "kind": "http"
+    },
+    {
+      "name": "/api/values",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/health",
+      "to": "the LAN",
+      "kind": "http"
+    }
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Services" href="Services.html"><span class="k">previous</span><span class="v">← Services</span></a>
+    <a class="step next" data-mod="Access" href="Access.html"><span class="k">next</span><span class="v">Access →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/AppPlug/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

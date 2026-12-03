@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en" data-accent="blue">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phoenix — the upkeep registry</title>
+<meta name="description" content="The upkeep cycle: registered checks that repair themselves from a declared fix or say so out loud. One clock per LAN - a node&#x27;s Phoenix reflects the root&#x27;s beat instead of running a second schedule, so this box publishes node.&lt;ref&gt;.build…">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Phoenix</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:142" d="M67.5 113.5 A54 54 0 0 1 27.5 16.9"/><path class="arc" style="--len:54" d="M45.7 97.3 A40 40 0 0 1 20.5 53.7"/><path class="arc" style="--len:39" d="M47.7 35.9 A27 27 0 0 1 82.4 44.9"/><circle class="dot" cx="67.5" cy="113.5" r="1.9"/><circle class="dot" cx="17.4" cy="93.2" r="1.9"/><circle class="dot" cx="9.9" cy="39.8" r="1.9"/><circle class="dot" cx="52.5" cy="6.5" r="1.9"/><circle class="dot" cx="102.6" cy="26.8" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">PH</text></svg>
+      <p class="kicker">the upkeep registry · door on :8146</p>
+      <h1>Phoenix</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8146</dd></div><div><dt>needs</dt><dd>2</dd></div><div><dt>gives</dt><dd>5</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Phoenix does not know what maintenance is. It is a registry that runs entries their owners register, the same way
+Event_Handler dispatches events and the Process Manager owns processes: the module that knows a piece of upkeep is due
+declares it once, and the beat finds it. An empty registry is correct on a fresh install — a node with nothing
+registered has nothing to do, and says so instead of inventing work.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">Phoenix is not the Scheduler</span></h2><table>
+<tr><th>Phoenix answers</th><th>The Scheduler answers</th></tr>
+<tr><td>what upkeep is due — probes, receipts, dead leases, docs drift</td><td>what this node should be doing with its GPU right now</td></tr>
+<tr><td>runs on a clock, cheap by default</td><td>runs on leases and priorities, can evict</td></tr>
+<tr><td>never starts AI work</td><td>is the only thing allowed to</td></tr>
+</table>
+<p>Each entry carries both surfaces on purpose: the beat is its trigger, and the same door answers for it over HTTP. A
+thread-only entry would be an invisible background process (forbidden here) and a port-only entry needs a caller to
+remember it, which is the thing this module removes.</p>
+<h2>What an entry is</h2>
+<table>
+<tr><th>field</th><th>meaning</th></tr>
+<tr><td><code>id</code>, <code>owner</code>, <code>title</code></td><td>a lowercase slug, the module responsible, and a sentence for a person</td></tr>
+<tr><td><code>kind</code></td><td><code>code</code> runs an action; <code>nag</code> files a train-of-thought node (tag <code>nag</code>)</td></tr>
+<tr><td><code>trigger</code></td><td>exactly one of <code>every</code> (<code>30m</code>, <code>6h</code>, <code>90s</code>) or <code>on</code> (an event name). <code>cron</code> and <code>after</code> are understood and <b>refused</b> at the door in this build.</td></tr>
+<tr><td><code>action.http</code></td><td>call a URL, with optional <code>method</code>, <code>ifChanged</code> (sha256 the body, move nothing when it did not change) and <code>publish</code>.</td></tr>
+<tr><td><code>action.tell</code></td><td>ask Tell Mom to tell the operator: <code>{severity, subject, body, wants, dedupeKey, by, channels}</code>. Phoenix holds no token and no transport — the policy door decides whether the message is sent, throttled or muted.</td></tr>
+<tr><td><code>lease_s</code></td><td>5–3600 seconds, default 120. An overrun is aborted and recorded as <code>cancelled</code>, never left hanging.</td></tr>
+<tr><td><code>enabled</code></td><td><code>false</code> keeps the declaration and stops the work — how an entry is parked without being lost</td></tr>
+</table>
+<h2>Receipts, not silence</h2>
+<p>Every run appends one line to <code>data/receipts/&lt;id&gt;.jsonl</code>: start, end, ms, outcome
+(<code>ok</code> · <code>failed</code> · <code>cancelled</code> · <code>skipped</code> · <code>refused</code>), detail and
+error. The clock in <code>data/clock.json</code> is what makes <code>every</code> mean anything across a restart; the
+hashes in <code>data/hashes.json</code> are what make <code>ifChanged</code> mean anything at all. A refused entry is a
+receipt too — a bad trigger does not disappear at 3am, it shows up as the reason it never ran.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">2 needs · 5 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 240" class="wgraph" role="img" aria-label="Wiring: Phoenix needs 2, gives 5"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">registry</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">data/registry.json</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">tot</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">TrainOfThought…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">/health</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">the LAN</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">/api/entries</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">display</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">/api/register</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">owner modules</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">/api/tick</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">/api/receipts</text><text x="990" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">operator</text><path class="edge needs flow" d="M306 66 C430 66, 315 134, 405 134"/><path class="edge needs flow" d="M306 98 C430 98, 315 134, 405 134"/><path class="edge gives" d="M595 134 C685 134, 570 66, 694 66"/><path class="edge gives" d="M595 134 C685 134, 570 98, 694 98"/><path class="edge gives" d="M595 134 C685 134, 570 130, 694 130"/><path class="edge gives" d="M595 134 C685 134, 570 162, 694 162"/><path class="edge gives" d="M595 134 C685 134, 570 194, 694 194"/><rect class="hub" x="405.0" y="105.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="131.0">Phoenix</text><text class="hub-sub" x="500.0" y="148.0">port 8146</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><table>
+<tr><th>needs</th><th>from</th><th>required</th></tr>
+<tr><td>its own registry file</td><td><code>data/registry.json</code></td><td>yes — an empty file is normal</td></tr>
+<tr><td>a clock and a receipt per entry</td><td><code>data/clock.json</code>, <code>data/receipts/</code></td><td>yes, written by the door</td></tr>
+<tr><td>the DAG, for <code>nag</code> entries</td><td>TrainOfThought <code>:8135</code></td><td>only for <code>kind: nag</code></td></tr>
+<tr><td>the things its entries call</td><td>whatever URL an owner registers</td><td>per entry</td></tr>
+<tr><td>Tell Mom, for <code>action.tell</code> and for a failed beat</td><td>TellMom <code>:8139</code></td><td>only if something must be said out loud</td></tr>
+</table>
+<table>
+<tr><th>gives</th><th>to</th><th>shape</th></tr>
+<tr><td><code>GET /health</code></td><td>the LAN, Echidna's board</td><td>interval, entries, beats, <code>nextBeatInMs</code>, last beat</td></tr>
+<tr><td><code>GET /api/entries</code></td><td>a display</td><td>every entry with its last receipt</td></tr>
+<tr><td><code>POST /api/register</code></td><td>an owning module</td><td>validated entry; unknown triggers refused with a reason</td></tr>
+<tr><td><code>POST /api/tick</code></td><td>an operator</td><td>fires the due list now, without waiting for the beat</td></tr>
+<tr><td><code>GET /api/receipts</code></td><td>an operator</td><td>all entries' last receipt, or <code>?id=</code> for the history</td></tr>
+</table>
+<p class="note">Started by the shell as a door (<code>Basic_App/electron/main.cjs</code>, key <code>phoenix</code>): one
+ProcessWrapper row, visible and closeable, nothing loose on the desktop. A startup beat fires two seconds after the
+port binds, because a beat that only starts counting after the first interval looks dead to the first reader.</p>
+<h2>A beat that fails is told, once</h2>
+<p>When a beat runs an entry whose outcome is <code>failed</code>, <code>refused</code> or <code>cancelled</code>, Phoenix
+calls Tell Mom once with <code>by: "phoenix"</code> and the dedupe key <code>phoenix.upkeep.failed</code> — a red beat
+is a message, not a line in a receipt file nobody opens. Silence is correct for an idle beat: no run, nothing to say.
+If Tell Mom is down the beat still completes and records <code>told: {ok:false}</code>; a notification door being
+unreachable must never turn into a failed cycle.</p>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "Phoenix",
+  "port": 8146,
+  "kind": "door",
+  "needs": [
+    {
+      "name": "registry",
+      "from": "data/registry.json",
+      "required": true
+    },
+    {
+      "name": "tot",
+      "from": "TrainOfThought :8135",
+      "required": false
+    }
+  ],
+  "gives": [
+    {
+      "name": "/health",
+      "to": "the LAN",
+      "kind": "http"
+    },
+    {
+      "name": "/api/entries",
+      "to": "display",
+      "kind": "http"
+    },
+    {
+      "name": "/api/register",
+      "to": "owner modules",
+      "kind": "http"
+    },
+    {
+      "name": "/api/tick",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/receipts",
+      "to": "operator",
+      "kind": "http"
+    }
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="Electron_Wrapper" href="Electron_Wrapper.html"><span class="k">previous</span><span class="v">← Electron_Wrapper</span></a>
+    <a class="step next" data-mod="PhoenixCycle" href="PhoenixCycle.html"><span class="k">next</span><span class="v">Phoenix Cycle →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Phoenix/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

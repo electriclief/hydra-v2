@@ -1,33 +1,1102 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en" data-accent="rose">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Monitor — the board you can read, and the agent you can reach</title>
+<meta name="description" content="The board you can read and the agent you can reach. One slide per Train of Thought topic - state, intent, the unanswered questions, the last key messages - with a dot for every topic. A click is a Tell Mom tell: it posts to Tell Mom…">
+<meta name="generator" content="scripts/build-help-site.py">
 <style>
- :root { color-scheme: dark; --bg:#111318; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; }
- * { box-sizing: border-box; }
- body { margin:0; padding:32px; background:var(--bg); color:var(--text); font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; max-width:78ch; }
- h1 { margin:0 0 4px; font-size:24px; font-weight:600; }
- h2 { margin:30px 0 10px; font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
- .kicker { margin:0 0 26px; color:var(--muted); font-size:13px; }
- code { font:13px/1.5 ui-monospace,Consolas,monospace; background:#0b0d11; border:1px solid var(--border); border-radius:5px; padding:1px 5px; }
- pre { background:#0b0d11; border:1px solid var(--border); border-radius:7px; padding:12px 14px; overflow-x:auto; font:12.5px/1.6 ui-monospace,Consolas,monospace; }
- table { width:100%; border-collapse:collapse; margin:6px 0 14px; font-size:14px; }
- th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
- th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
-</style></head><body>
-<header><h1>Monitor</h1>
-<p class="kicker">one slide per topic · dots for every topic · a click that reaches a live agent · door on :8157</p></header>
+/* =============================================================================
+   Hydra V2 — module documentation theme
+   -----------------------------------------------------------------------------
+   One stylesheet for every page in the docs tree: the root index and every
+   module help page. Generated pages are built by scripts/build-help-site.py,
+   which inlines this file into module/<Name>/help.html (the in-app help server
+   returns only help.html, so those pages cannot fetch an external asset) and
+   links it as ../theme.css from docs/modules/*.
 
-<section id="summary">
-<p>Monitor is the page that answers "what is the fleet working on, and what is still unanswered" without asking anyone.
+   Rules of the house:
+     · dark, quiet, typographic — the page is read, not admired
+     · one accent per module family, set with [data-accent]
+     · motion is decoration with a job: flow along wiring, draw-in on sigils
+     · every animation is cancelled under prefers-reduced-motion
+   ============================================================================= */
+
+/* ---------- tokens -------------------------------------------------------- */
+
+:root {
+  color-scheme: dark;
+
+  --bg:        #08090c;
+  --bg-lift:   #0b0d12;
+  --panel:     #101319;
+  --panel-2:   #14181f;
+  --line:      #1d222c;
+  --line-2:    #2a3140;
+
+  --ink:       #e8ebf1;
+  --ink-2:     #b8bfcc;
+  --dim:       #8b94a6;
+  --faint:     #626b7d;
+
+  --accent:    #7aa2f7;
+  --accent-2:  #a6c0ff;
+  --accent-dim: rgba(122, 162, 247, .14);
+
+  --ok:        #6ec98a;
+  --warn:      #e0a44a;
+  --bad:       #e2889a;
+
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  --measure: 70ch;
+  --rail: 200px;
+  --gap: clamp(28px, 5vw, 64px);
+
+  --ease: cubic-bezier(.22, .61, .36, 1);
+}
+
+/* family accents — one hue per group so a reader can find a shelf by colour */
+[data-accent="amber"]  { --accent: #e0a44a; --accent-2: #f0c07a; --accent-dim: rgba(224,164,74,.14); }
+[data-accent="cyan"]   { --accent: #56c7d8; --accent-2: #8adcea; --accent-dim: rgba(86,199,216,.14); }
+[data-accent="violet"] { --accent: #9a8cf0; --accent-2: #bdb2ff; --accent-dim: rgba(154,140,240,.14); }
+[data-accent="green"]  { --accent: #6ec98a; --accent-2: #9adfb0; --accent-dim: rgba(110,201,138,.14); }
+[data-accent="rose"]   { --accent: #e2889a; --accent-2: #f0aab8; --accent-dim: rgba(226,136,154,.14); }
+[data-accent="blue"]   { --accent: #7aa2f7; --accent-2: #a6c0ff; --accent-dim: rgba(122,162,247,.14); }
+
+/* ---------- reset --------------------------------------------------------- */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  scroll-padding-top: 84px;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 clamp(15px, .42vw + 14px, 16px)/1.68 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+/* the ambient wash: two very slow radial pools, no image, no request */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -20vmax;
+  z-index: -2;
+  background:
+    radial-gradient(38vmax 30vmax at 18% -8%, var(--accent-dim), transparent 62%),
+    radial-gradient(34vmax 28vmax at 96% 4%, rgba(122,162,247,.05), transparent 60%);
+  animation: drift 34s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+/* a hairline grid, barely there — reads as graph paper under the text */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-image:
+    linear-gradient(to right, rgba(255,255,255,.022) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255,255,255,.022) 1px, transparent 1px);
+  background-size: 68px 68px;
+  mask-image: radial-gradient(120% 90% at 50% 0%, #000 20%, transparent 78%);
+  pointer-events: none;
+}
+
+::selection { background: var(--accent); color: #07080b; }
+
+img, svg { max-width: 100%; }
+
+/* ---------- reading progress --------------------------------------------- */
+
+.progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 2px;
+  z-index: 60;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  animation: progress linear both;
+  animation-timeline: scroll(root block);
+}
+
+@keyframes progress { to { transform: scaleX(1); } }
+
+/* ---------- shell --------------------------------------------------------- */
+
+.shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: clamp(22px, 4vw, 44px) clamp(18px, 4vw, 40px) 96px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+
+@media (min-width: 1040px) {
+  .shell {
+    grid-template-columns: var(--rail) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+main { min-width: 0; }
+
+.prose { max-width: var(--measure); }
+
+/* ---------- top bar ------------------------------------------------------- */
+
+.topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: clamp(24px, 4vw, 48px);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.brand:hover { color: var(--ink); }
+
+.brand .mark { width: 20px; height: 20px; color: var(--accent); flex: none; }
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--faint);
+  letter-spacing: .01em;
+}
+
+.crumbs a { color: var(--dim); text-decoration: none; }
+.crumbs a:hover { color: var(--accent); }
+.crumbs .sep { color: var(--line-2); }
+.crumbs .here { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.topbar .spacer { flex: 1 1 auto; }
+
+.topbar .step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--dim);
+  font-size: 12px;
+  text-decoration: none;
+  transition: border-color .18s var(--ease), color .18s var(--ease), background .18s var(--ease);
+}
+
+.topbar .step:hover { color: var(--ink); border-color: var(--line-2); background: var(--panel-2); }
+.topbar .step svg { width: 13px; height: 13px; }
+
+/* ---------- rail (on this page) ------------------------------------------ */
+
+.rail {
+  position: sticky;
+  top: 28px;
+  display: none;
+  font-size: 13px;
+}
+
+@media (min-width: 1040px) { .rail { display: block; } }
+
+.rail h2 {
+  margin: 0 0 12px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.rail ol { list-style: none; margin: 0 0 26px; padding: 0; border-left: 1px solid var(--line); }
+
+.rail li { position: relative; }
+
+.rail a {
+  display: block;
+  padding: 6px 0 6px 14px;
+  color: var(--dim);
+  text-decoration: none;
+  border-left: 1px solid transparent;
+  margin-left: -1px;
+  transition: color .16s var(--ease), border-color .16s var(--ease);
+  line-height: 1.4;
+}
+
+.rail a:hover { color: var(--ink); border-left-color: var(--line-2); }
+.rail a .num { font-variant-numeric: tabular-nums; color: var(--faint); font-family: var(--mono); font-size: 11px; margin-right: 7px; }
+.rail .rail-foot { border-top: 1px solid var(--line); padding-top: 16px; }
+.rail .rail-foot a { padding-left: 0; color: var(--dim); }
+
+/* ---------- hero ---------------------------------------------------------- */
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(4px, 1vw, 10px) 0 clamp(26px, 4vw, 40px);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: clamp(28px, 4vw, 46px);
+}
+
+.hero .kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 18px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.hero .kicker::before {
+  content: "";
+  width: 22px;
+  height: 1px;
+  background: currentColor;
+  opacity: .8;
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: clamp(34px, 5.6vw, 56px);
+  font-weight: 600;
+  letter-spacing: -.028em;
+  line-height: 1.02;
+  color: #fff;
+}
+
+/* (no .hero .tagline: the hero carries the name and the facts, the lede carries the
+   sentence — the same words twice above the fold is a brochure, not a document) */
+
+/* the fact strip: what this thing is, in five cells, all machine-derived */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 28px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  overflow: hidden;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.facts div {
+  padding: 11px 18px;
+  border-right: 1px solid var(--line);
+  min-width: 96px;
+}
+
+.facts div:last-child { border-right: 0; }
+
+.facts dt {
+  margin: 0 0 3px;
+  font-size: 9.5px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.facts dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: #f2f4f9;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts dd.accent { color: var(--accent); }
+
+.sigil {
+  position: absolute;
+  top: -6px;
+  right: 0;
+  width: clamp(96px, 15vw, 150px);
+  height: auto;
+  opacity: .9;
+  pointer-events: none;
+}
+
+.sigil .ring, .sigil .arc, .sigil .spoke {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+
+.sigil .dot { fill: var(--accent); }
+.sigil .inner { fill: var(--accent-dim); stroke: var(--accent); stroke-width: 1; }
+.sigil .glyph {
+  font: 600 17px var(--mono);
+  fill: var(--ink);
+  text-anchor: middle;
+  letter-spacing: .02em;
+}
+
+@media (max-width: 620px) { .sigil { display: none; } }
+
+/* ---------- sections ------------------------------------------------------ */
+
+section[id] { scroll-margin-top: 90px; }
+
+.section {
+  margin: 0 0 clamp(38px, 5vw, 62px);
+}
+
+.section > h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .19em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.section > h2 .n {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  letter-spacing: 0;
+}
+
+.section > h2 .aside {
+  margin-left: auto;
+  font-size: 11px;
+  letter-spacing: .02em;
+  text-transform: none;
+  color: var(--faint);
+}
+
+/* sub-headings chosen by hand inside sections */
+.section h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 30px 0 10px;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -.005em;
+  color: var(--ink);
+}
+
+.section h3::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  background: var(--accent);
+  transform: rotate(45deg);
+  opacity: .85;
+}
+
+.section h2 + h3 { margin-top: 12px; }
+
+.section h4 {
+  margin: 22px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+/* ---------- prose --------------------------------------------------------- */
+
+p { margin: 0 0 1.05em; }
+
+.section p, .section li { color: var(--ink-2); }
+
+/* the lead paragraph — one breath that says what the thing is */
+.lede {
+  position: relative;
+  margin: 0;
+  padding-top: 20px;
+  max-width: 62ch;
+  font-family: var(--serif);
+  font-size: clamp(17px, 1.6vw, 20px);
+  line-height: 1.62;
+  color: #e2e7f0;
+  letter-spacing: -.003em;
+  hanging-punctuation: first;
+}
+
+/* the section rule above already marks the start; no second line here */
+.lede { padding-top: 4px; }
+
+.section .lede + p { margin-top: 1.1em; }
+
+a { color: var(--accent); text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; }
+a:hover { text-decoration-color: var(--accent); }
+
+strong, b { color: var(--ink); font-weight: 600; }
+
+em { color: var(--ink); font-style: italic; }
+
+code {
+  padding: .12em .42em;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: #d7dced;
+  font-family: var(--mono);
+  font-size: .875em;
+  white-space: nowrap;
+}
+
+pre {
+  margin: 1.2em 0;
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b0e13;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+pre code { padding: 0; border: 0; background: none; white-space: pre; font-size: inherit; }
+
+ul, ol { margin: 0 0 1.1em; padding-left: 1.25em; }
+li { margin: .3em 0; }
+li::marker { color: var(--faint); }
+
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+
+blockquote {
+  margin: 1.2em 0;
+  padding: .2em 0 .2em 18px;
+  border-left: 2px solid var(--line-2);
+  color: var(--dim);
+  font-family: var(--serif);
+  font-size: 1.06em;
+}
+
+/* ---------- tables (the wiring tables) ------------------------------------ */
+
+table {
+  width: 100%;
+  margin: 16px 0 26px;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+thead th {
+  padding: 9px 14px;
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  color: var(--ink-2);
+}
+
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: rgba(255,255,255,.015); }
+
+/* inside a table, an identifier must be allowed to wrap: a nowrap cell wins the
+   column-width fight and crushes the prose cell to one character per line */
+td code, th code {
+  font-size: 12.5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+td { min-width: 10ch; }
+
+/* the "required?" cell reads as a status dot */
+td .yes, td .no {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: .02em;
+}
+td .yes { color: var(--ok); }
+td .no { color: var(--faint); }
+
+/* ---------- figures: the generated wiring diagram ------------------------- */
+
+.figure {
+  margin: 26px 0 30px;
+  padding: 18px 18px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 130% at 50% -30%, var(--accent-dim), transparent 70%),
+    var(--bg-lift);
+  overflow: hidden;
+}
+
+.figure svg { display: block; width: 100%; height: auto; }
+
+.figure figcaption {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.figure .legend { display: inline-flex; align-items: center; gap: 6px; }
+.figure .legend i {
+  width: 14px;
+  height: 0;
+  border-top: 1.5px dashed currentColor;
+  opacity: .9;
+}
+.figure .legend.needs { color: var(--dim); }
+.figure .legend.gives { color: var(--accent); }
+.figure .legend b { color: var(--ink-2); font-weight: 500; }
+
+/* diagram internals */
+.wgraph text { font-family: var(--mono); font-size: 11px; fill: var(--ink-2); }
+.wgraph .lbl { fill: var(--faint); font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; }
+.wgraph .node-box { fill: var(--panel); stroke: var(--line-2); }
+.wgraph .hub { fill: var(--panel-2); stroke: var(--accent); stroke-width: 1.2; }
+.wgraph .hub-name { fill: #fff; font-size: 13px; font-weight: 600; text-anchor: middle; font-family: var(--sans); }
+.wgraph .hub-sub { fill: var(--accent); font-size: 9.5px; letter-spacing: .12em; text-anchor: middle; text-transform: uppercase; }
+.wgraph .edge { fill: none; stroke-width: 1.2; stroke-dasharray: 5 5; }
+.wgraph .edge.needs { stroke: var(--line-2); }
+.wgraph .edge.gives { stroke: var(--accent); opacity: .65; animation: flow 1.9s linear infinite; }
+.wgraph .edge.needs.flow { animation: flow 3.2s linear infinite; }
+.wgraph .more { fill: var(--faint); font-size: 10px; }
+
+@keyframes flow { to { stroke-dashoffset: -40; } }
+
+/* ---------- callouts ------------------------------------------------------ */
+
+.note {
+  margin: 22px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: var(--panel);
+  font-size: 13.5px;
+  color: var(--dim);
+}
+
+.note b { color: var(--ink-2); }
+
+/* the honesty line every page ends on */
+.honesty {
+  margin: 30px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--faint);
+  font-style: italic;
+}
+
+/* ---------- footer: back to root + walk the shelf ------------------------- */
+
+main > .section:last-of-type { margin-bottom: 0; }
+
+.footnav {
+  grid-column: 1 / -1;
+  margin-top: 0;            /* the shell's own grid gap already separates it */
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 14px;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 760px) { .footnav { grid-template-columns: 1fr 1fr; } }
+
+.footnav .home {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--panel-2), var(--panel));
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color .2s var(--ease), transform .2s var(--ease), background .2s var(--ease);
+}
+
+.footnav .home:hover { border-color: var(--accent); transform: translateY(-1px); }
+
+.footnav .home svg { width: 26px; height: 26px; color: var(--accent); flex: none; }
+
+.footnav .home .t { display: block; font-size: 14px; font-weight: 600; }
+.footnav .home .s { display: block; font-size: 12px; color: var(--faint); margin-top: 2px; }
+.footnav .home .arrow { margin-left: auto; color: var(--faint); font-size: 18px; }
+
+.footnav .step {
+  display: block;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  text-decoration: none;
+  transition: border-color .2s var(--ease), background .2s var(--ease);
+}
+
+.footnav .step:hover { border-color: var(--line-2); background: var(--panel-2); }
+.footnav .step .k { display: block; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); margin-bottom: 5px; }
+.footnav .step .v { display: block; font-size: 14px; color: var(--ink-2); font-weight: 500; }
+.footnav .step.next { text-align: right; }
+.footnav .step.disabled { opacity: .35; pointer-events: none; }
+
+.colophon {
+  grid-column: 1 / -1;
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.colophon code { font-size: 11px; background: none; border: 0; padding: 0; color: var(--dim); }
+
+/* =============================================================================
+   INDEX PAGE
+   ============================================================================= */
+
+/* the index has no rail: one column, and no grid gap eating the fold */
+.shell.index { gap: 0; grid-template-columns: minmax(0, 1fr); }
+.shell.index > * { grid-column: 1; }
+
+/* a port that two pages both claim. Marked, never silently resolved. */
+.facts dd.warn,
+.card .port.warn {
+  color: var(--warn);
+  background: rgba(224, 164, 74, .12);
+  border-color: rgba(224, 164, 74, .35);
+}
+
+.facts dd.warn::after { content: " ⚠"; font-size: 11px; }
+
+.clashnote {
+  margin: 22px 0 0;
+  padding: 12px 15px;
+  max-width: 78ch;
+  border: 1px solid rgba(224, 164, 74, .28);
+  border-left: 2px solid var(--warn);
+  border-radius: 0 10px 10px 0;
+  background: rgba(224, 164, 74, .05);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--dim);
+}
+
+.clashnote > span { color: var(--warn); }
+.clashnote code { font-size: 12px; color: var(--ink); background: none; border: 0; padding: 0; }
+.clashnote .who { color: var(--faint); }
+
+.index-hero {
+  position: relative;
+  padding: clamp(30px, 7vw, 76px) 0 clamp(30px, 4vw, 46px);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: clamp(26px, 4vw, 44px);
+}
+
+.index-hero .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 0 0 20px;
+}
+
+.index-hero .eyebrow::before { content: ""; width: 26px; height: 1px; background: currentColor; }
+
+.index-hero h1 {
+  margin: 0;
+  font-size: clamp(40px, 8vw, 82px);
+  line-height: .96;
+  letter-spacing: -.035em;
+  font-weight: 600;
+  color: #fff;
+  max-width: 18ch;
+}
+
+.index-hero h1 .dim { color: var(--faint); }
+
+.index-hero .sub {
+  margin: 22px 0 0;
+  max-width: 62ch;
+  font-family: var(--serif);
+  font-size: clamp(17px, 2vw, 21px);
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.index-hero .stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 30px 44px;
+  margin: 34px 0 0;
+}
+
+.index-hero .stat .n {
+  display: block;
+  font-family: var(--mono);
+  font-size: 26px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.index-hero .stat .l {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+/* search + filters */
+.tools {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  margin-bottom: 10px;
+  /* opaque, not blurred: a backdrop-filter on a sticky bar over a 39-card page
+     costs a full-surface composite on every scroll frame for no readable gain */
+  background: var(--bg);
+  box-shadow: 0 12px 18px -18px #000;
+  border-bottom: 1px solid var(--line);
+}
+
+.tools .search {
+  position: relative;
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+}
+
+.tools .search svg { position: absolute; left: 12px; width: 15px; height: 15px; color: var(--faint); pointer-events: none; }
+
+.tools input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px 0 36px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+  transition: border-color .18s var(--ease), background .18s var(--ease);
+}
+
+.tools input::placeholder { color: var(--faint); }
+.tools input:focus { border-color: var(--accent); background: var(--panel-2); }
+
+.chip {
+  height: 30px;
+  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--dim);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all .16s var(--ease);
+  white-space: nowrap;
+  font-family: inherit;
+}
+
+.chip:hover { color: var(--ink); border-color: var(--line-2); }
+.chip[aria-pressed="true"] { color: #07080b; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .8; }
+
+/* group blocks */
+.group { margin: 0 0 clamp(34px, 5vw, 54px); scroll-margin-top: 76px; }
+
+.group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin: 0 0 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.group-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .17em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.group-head .count { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.group-head .blurb { margin-left: auto; font-size: 12px; color: var(--faint); display: none; }
+@media (min-width: 860px) { .group-head .blurb { display: block; } }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 12px;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding: 16px 17px 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(170deg, var(--panel-2), var(--panel));
+  text-decoration: none;
+  color: inherit;
+  overflow: hidden;
+  transition: border-color .2s var(--ease), transform .2s var(--ease), background .2s var(--ease);
+}
+
+.card::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0;
+  transition: opacity .25s var(--ease);
+}
+
+.card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2)); transform: translateY(-2px); }
+.card:hover::after { opacity: .9; }
+
+.card .ico { flex: none; width: 34px; height: 34px; color: var(--accent); opacity: .92; }
+.card .ico svg { width: 100%; height: 100%; }
+.card:hover .ico { animation: spin-slow 9s linear infinite; }
+
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+
+.card .body { min-width: 0; flex: 1; }
+
+.card .name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -.005em;
+}
+
+.card .port {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--accent);
+  background: var(--accent-dim);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 5px;
+  padding: 1px 6px;
+  letter-spacing: 0;
+}
+
+.card .what {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card .meta {
+  display: flex;
+  gap: 10px;
+  margin-top: 9px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+  letter-spacing: .02em;
+}
+
+.card .meta span { display: inline-flex; align-items: center; gap: 4px; }
+.card .meta .k { color: var(--line-2); }
+
+.card.hidden, .group.hidden { display: none; }
+
+.empty {
+  padding: 40px 0;
+  color: var(--faint);
+  font-size: 14px;
+}
+
+/* =============================================================================
+   MOTION
+   ============================================================================= */
+
+@keyframes drift {
+  from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  to   { transform: translate3d(1.5%, 1.5%, 0) scale(1.06); }
+}
+
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.sigil .ring, .sigil .arc {
+  stroke-dasharray: var(--len, 260);
+  stroke-dashoffset: var(--len, 260);
+  animation: draw 1.5s var(--ease) forwards;
+}
+.sigil .arc:nth-of-type(2) { animation-delay: .12s; }
+.sigil .arc:nth-of-type(3) { animation-delay: .24s; }
+
+.hero > *, .index-hero > * { animation: rise .6s var(--ease) both; }
+.hero h1 { animation-delay: .04s; }
+.hero .tagline { animation-delay: .1s; }
+.hero .facts { animation-delay: .16s; }
+
+.sigil .dot { animation: pulse-dot 3.6s ease-in-out infinite; transform-origin: center; }
+.sigil .dot:nth-of-type(2n) { animation-delay: -1.2s; }
+.sigil .dot:nth-of-type(3n) { animation-delay: -2.4s; }
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: .35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+  }
+  .progress { display: none; }
+  .sigil .ring, .sigil .arc { stroke-dashoffset: 0; }
+}
+
+/* =============================================================================
+   PRINT — a page handed to a person, not a screenshot
+   ============================================================================= */
+
+@media print {
+  :root { --bg: #fff; --panel: #fff; --panel-2: #fff; --line: #d6d9e0; --ink: #111; --ink-2: #333; --dim: #555; --faint: #777; }
+  body { background: #fff; color: #111; }
+  body::before, body::after, .progress, .rail, .topbar .step, .footnav, .tools { display: none !important; }
+  .shell { display: block; padding: 0; max-width: none; }
+  .section { break-inside: avoid-page; }
+  a { color: #111; }
+}
+
+</style>
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../../docs/index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../../docs/index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Monitor</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../../docs/index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../../docs/index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:164" d="M21.2 97.5 A54 54 0 0 1 95.4 19.2"/><path class="arc" style="--len:47" d="M49.6 98.6 A40 40 0 0 1 20.3 64.9"/><path class="arc" style="--len:84" d="M38.2 44.1 A27 27 0 0 1 81.8 75.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">MO</text></svg>
+      <p class="kicker">one slide per topic · dots for every topic</p>
+      <h1>Monitor</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8157</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Monitor is the page that answers "what is the fleet working on, and what is still unanswered" without asking anyone.
 It reads the train of thought (<code>module/TrainOfThought/data/thoughts.json</code>) and turns each topic into one slide:
 state, intent, the questions still open, and the last key messages. Every topic gets a dot. And every slide carries one
 button that does not link anywhere — it <b>tells Mom</b>: a Tell Mom tell goes to :8139, whose pane channel inserts the
-note into Echidna's thread, and Echidna's own agent (:8138) answers in its own continuing session.</p>
-</section>
-
-<section id="concepts">
-<h2>Three rules</h2>
-<table>
+note into Echidna's thread, and Echidna's own agent (:8138) answers in its own continuing session.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">Three rules</span></h2><table>
 <tr><th>rule</th><th>why</th></tr>
 <tr><td><b>A click reaches a live agent, or says it cannot.</b></td>
 <td>Tell Mom (:8139) and Echidna (:8138) are probed every ten seconds. If either is down, or the pane channel is not
@@ -47,12 +1116,8 @@ board would look like a quiet fleet; it is not the same thing.</td></tr>
 <tr><td>state, ref, tags, trail count</td><td>the topic's own record</td></tr>
 <tr><td>unanswered</td><td><code>next[]</code> — the topic's own list of what is still open</td></tr>
 <tr><td>key messages</td><td>the last two trail entries, each with its <code>kind</code></td></tr>
-</table>
-</section>
-
-<section id="wiring">
-<h2>Endpoints</h2>
-<table>
+</table></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">0 needs · 0 gives</span></h2><table>
 <tr><td><code>GET /</code></td><td>the page</td></tr>
 <tr><td><code>GET /api/topics</code></td><td><code>{ok, counts, topics:[{ref,title,state,intent,questions,messages}]}</code>, 503 when unreadable</td></tr>
 <tr><td><code>GET /api/agent</code></td><td><code>{alive, why, tellmom, echidna:{session}, pane, discord}</code>, cached 5 s</td></tr>
@@ -67,5 +1132,40 @@ board would look like a quiet fleet; it is not the same thing.</td></tr>
   --echidna  http://127.0.0.1:8138</pre>
 <p>Raised as a ProcessWrapper row named <code>monitor-8157</code>, so it is visible in the app and can be closed like
 any other door. Depends on <code>TrainOfThought</code> for the data, <code>TellMom</code> for the protocol, and <code>Echidna</code> for the agent session.</p>
-</section>
-</body></html>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../../docs/index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="ResourceManager" href="../ResourceManager/help.html"><span class="k">previous</span><span class="v">← ResourceManager</span></a>
+    <a class="step next" data-mod="Basic_App" href="../Basic_App/help.html"><span class="k">next</span><span class="v">Basic_App →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Monitor/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

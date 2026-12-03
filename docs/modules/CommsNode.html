@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-accent="green">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CommsNode - Hydra V2</title>
+<meta name="description" content="The face of a communication node: it knows no devices of its own, asks the four doors, and runs the one loop that matters - trigger, capture, transcribe, answer, speak. Publishes node.&lt;ref&gt;.comms into State so the Menu can say what this…">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
+
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">CommsNode</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
+
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#doors-not-devices" style="padding-left:26px;font-size:12px">Doors, not devices</a></li><li><a href="#the-loop" style="padding-left:26px;font-size:12px">The loop</a></li><li><a href="#typed-absence" style="padding-left:26px;font-size:12px">Typed absence</a></li><li><a href="#published-fact" style="padding-left:26px;font-size:12px">Published fact</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:75" d="M108.5 83.7 A54 54 0 0 1 45.1 111.9"/><path class="arc" style="--len:116" d="M31.2 87.8 A40 40 0 0 1 81.8 26.5"/><path class="arc" style="--len:30" d="M35.9 47.7 A27 27 0 0 1 60.5 33.0"/><circle class="dot" cx="108.5" cy="83.7" r="1.9"/><circle class="dot" cx="63.8" cy="113.9" r="1.9"/><circle class="dot" cx="15.2" cy="90.2" r="1.9"/><circle class="dot" cx="11.5" cy="36.3" r="1.9"/><circle class="dot" cx="56.2" cy="6.1" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">CO</text></svg>
+      <p class="kicker">door on port 8160</p>
+      <h1>CommsNode</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div title="also declared by Store"><dt>port</dt><dd class="accent warn">8160</dd></div><div><dt>needs</dt><dd>1</dd></div><div><dt>gives</dt><dd>5</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">One node that can hear, see and speak, assembled out of four small doors rather than one large program: AudioIn, VideoIn, AudioOut and WakeWord each own exactly one device, can fail alone, and are asked for their inventory on demand, so the hub can name the door that is down instead of hiding the gap. The hub holds the sequence and the state and never the hardware — wake, trigger, capture for N seconds, transcribe, optionally ask the agent, speak the answer — and every step is an HTTP call, which means any step can be pointed at another node's door by changing one URL. Absence is typed rather than silent: no_mic comes back with the devices that were enumerated, stt_missing with the path it looked for. The node publishes <code>node.&lt;ref&gt;.comms</code> with the four door URLs and the last exchange, refreshed every 30 s under a 120 s TTL, so a dead node stops advertising.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">how its parts hold together</span></h2>Concepts</h2>
+  <h3 id="doors-not-devices">Doors, not devices</h3>
+  <p>AudioIn, VideoIn, AudioOut and WakeWord each own one device and can fail alone. The hub asks each for its inventory on demand and says which one is down instead of hiding the gap.</p>
+  <h3 id="the-loop">The loop</h3>
+  <p>wake -> POST /api/wake -> capture N seconds -> transcribe -> optional agent -> speak the answer. Each step is an HTTP call to a door, so a step can be swapped for another node's door by changing one URL.</p>
+  <h3 id="typed-absence">Typed absence</h3>
+  <p>A missing microphone is no_mic with the devices that were enumerated; a missing STT is stt_missing with the path it looked for. Nothing returns silence and calls it success.</p>
+  <h3 id="published-fact">Published fact</h3>
+  <p>node.<ref>.comms carries the four door URLs, the capture length, the STT engine and the last exchange, refreshed every 30 s with a 120 s TTL so a dead node stops advertising.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">1 needs · 5 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 240" class="wgraph" role="img" aria-label="Wiring: CommsNode needs 1, gives 5"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">State :8127</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70" style="fill:var(--faint);font-size:9px">POST</text><text x="742" y="70">/api/listen</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102" style="fill:var(--faint);font-size:9px">POST</text><text x="742" y="102">/api/wake</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134" style="fill:var(--faint);font-size:9px">POST</text><text x="742" y="134">/api/say</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166" style="fill:var(--faint);font-size:9px">GET</text><text x="742" y="166">/api/devices</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198" style="fill:var(--faint);font-size:9px">GET</text><text x="742" y="198">/api/state</text><path class="edge needs flow" d="M306 66 C430 66, 315 134, 405 134"/><path class="edge gives" d="M595 134 C685 134, 570 66, 694 66"/><path class="edge gives" d="M595 134 C685 134, 570 98, 694 98"/><path class="edge gives" d="M595 134 C685 134, 570 130, 694 130"/><path class="edge gives" d="M595 134 C685 134, 570 162, 694 162"/><path class="edge gives" d="M595 134 C685 134, 570 194, 694 194"/><rect class="hub" x="405.0" y="105.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="131.0">CommsNode</text><text class="hub-sub" x="500.0" y="148.0">port 8160</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><ul>
+Wiring</h2>
+
+  <li>needs: AudioIn :8161, VideoIn :8162, AudioOut :8163, WakeWord :8164, State :8127</li>
+  <li>gives: POST /api/listen {seconds|wav} -> transcript (and the answer, if configured)</li>
+  <li>gives: POST /api/wake (the wake word's landing point), POST /api/say, GET /api/devices, GET /api/state</li>
+  <li>node.json: comms.{ref, whisper, whisperModel, answerUrl, listenSeconds, sttUrl}</li>
+
+
+
+</ul>
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
+<script type="application/json" id="contract">
+{
+  "module": "CommsNode",
+  "port": 8160,
+  "kind": "door",
+  "needs": [
+    "State :8127"
+  ],
+  "gives": [
+    "POST /api/listen",
+    "POST /api/wake",
+    "POST /api/say",
+    "GET /api/devices",
+    "GET /api/state"
+  ]
+}
+</script></section>
+  </main>
+
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="WakeWord" href="WakeWord.html"><span class="k">previous</span><span class="v">← WakeWord</span></a>
+    <a class="step next" data-mod="TTS" href="TTS.html"><span class="k">next</span><span class="v">TTS →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/CommsNode/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
+</body>
+</html>

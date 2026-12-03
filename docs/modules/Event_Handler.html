@@ -1,45 +1,48 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="violet">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Event_Handler — the one door for a click and an agent</title>
-<style>
-  :root { color-scheme: dark; --bg:#111318; --panel:#191c23; --border:#303541; --text:#e5e7eb; --muted:#a1a8b7; --accent:#8ab4f8; }
-  * { box-sizing: border-box; }
-  body { margin:0; padding:32px; background:var(--bg); color:var(--text);
-         font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; max-width:78ch; }
-  h1 { margin:0 0 4px; font-size:24px; font-weight:600; letter-spacing:-.01em; }
-  h2 { margin:32px 0 10px; font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
-  .kicker { margin:0 0 28px; color:var(--muted); font-size:13px; }
-  p { margin:0 0 12px; }
-  code { font:13px/1.5 ui-monospace,Consolas,monospace; background:#0b0d11; border:1px solid var(--border);
-         border-radius:5px; padding:1px 5px; color:#cfd6e4; }
-  pre { background:#0b0d11; border:1px solid var(--border); border-radius:8px; padding:12px 14px; overflow:auto; }
-  table { width:100%; border-collapse:collapse; margin:6px 0 16px; font-size:14px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
-  .note { color:var(--muted); font-size:13px; }
-  .lede { font-size:16px; }
-</style>
+<meta name="description" content="The generic event handler — register, trigger, log. ONE door for a user click and an agent&#x27;s call, and the log records who fired it.">
+<meta name="generator" content="scripts/build-help-site.py">
+<link rel="stylesheet" href="../theme.css">
 </head>
 <body>
+<div class="progress" aria-hidden="true"></div>
+<div class="shell">
 
-<header>
-  <h1>Event_Handler</h1>
-  <p class="kicker">the generic bus · own door on :8126 (not wired at boot) · loaded as a file into someone else's thread</p>
-</header>
+  <nav class="topbar" aria-label="breadcrumb">
+    <a class="brand" href="../index.html" data-root><svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M4.2 7.5l3.5 2M16.3 14.5l3.5 2M4.2 16.5l3.5-2M16.3 9.5l3.5-2"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>Hydra</a>
+    <span class="crumbs"><span class="sep">/</span>
+      <a href="../index.html" data-root>modules</a>
+      <span class="sep">/</span><span class="here">Event_Handler</span></span>
+    <span class="spacer"></span>
+    <a class="step" href="../index.html" data-root>index</a>
+  </nav>
 
-<section id="summary">
-  <p class="lede">Event_Handler is where a name becomes an action. A host registers named events, any hand
+  <aside class="rail" aria-label="on this page">
+    <h2>On this page</h2>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <div class="rail-foot">
+      <a href="../index.html" data-root>← all modules</a>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:79" d="M29.0 104.2 A54 54 0 0 1 12.8 33.8"/><path class="arc" style="--len:117" d="M20.6 66.9 A40 40 0 0 1 97.1 45.0"/><path class="arc" style="--len:78" d="M51.2 34.5 A27 27 0 0 1 74.7 82.6"/><circle class="dot" cx="29.0" cy="104.2" r="1.9"/><circle class="dot" cx="13.2" cy="87.0" r="1.9"/><circle class="dot" cx="6.2" cy="64.7" r="1.9"/><circle class="dot" cx="9.3" cy="41.5" r="1.9"/><circle class="dot" cx="21.8" cy="21.8" r="1.9"/><circle class="dot" cx="41.5" cy="9.3" r="1.9"/><circle class="dot" cx="64.7" cy="6.2" r="1.9"/><circle class="dot" cx="87.0" cy="13.2" r="1.9"/><circle class="dot" cx="104.2" cy="29.0" r="1.9"/><circle class="dot" cx="113.2" cy="50.6" r="1.9"/><circle class="dot" cx="112.2" cy="74.0" r="1.9"/><circle class="dot" cx="101.4" cy="94.7" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">EH</text></svg>
+      <p class="kicker">the generic bus · own door on :8126 (not wired at boot)</p>
+      <h1>Event_Handler</h1>
+      
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8126</dd></div><div><dt>needs</dt><dd>4</dd></div><div><dt>gives</dt><dd>18</dd></div></dl>
+    </header>
+
+    <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Event_Handler is where a name becomes an action. A host registers named events, any hand
   fires one by name, and every firing — plus its outcome, success or throw — lands as a line in one rolling
   log that records who fired it. The same path serves a person's click and an agent's call, so the log is the
-  only place either of them can be checked against the other.</p>
-</section>
-
-<section id="concepts">
-  <h2>How it holds together</h2>
-  <p><b>Registering is the only way an event exists.</b> <code>register(name, handler, {description})</code>
+  only place either of them can be checked against the other.</p></section>
+    <section id="concepts" class="section"><h2><span class="n">02</span>Concepts<span class="aside">How it holds together</span></h2><p><b>Registering is the only way an event exists.</b> <code>register(name, handler, {description})</code>
   puts a name on the palette and makes its handler the action; there is no wildcard, no prefix match, no
   "default handler". Names are letters, digits, <code>.</code>, <code>_</code>, <code>-</code> and spaces, 1–64
   characters, and <code>.result</code> / <code>.error</code> are refused because those two suffixes belong to
@@ -81,12 +84,8 @@
   with a door for a test, a tool, or a box that wants to watch the bus from outside.</p>
   <p><b>Nothing here knows a project word.</b> The three events ProcessWrapper registers, the four generic MCP
   verbs, the four sources: all generic. The module holds no opinion about what an event means, which is why the same
-  file can be the wrapper's console palette and an app's own event sink without a fork.</p>
-</section>
-
-<section id="wiring">
-  <h2>Wiring, for humans</h2>
-  <p>What Event_Handler needs in order to be honest:</p>
+  file can be the wrapper's console palette and an app's own event sink without a fork.</p></section>
+    <section id="wiring" class="section"><h2><span class="n">03</span>Wiring<span class="aside">4 needs · 18 gives</span></h2><figure class="figure"><svg viewBox="0 0 1000 304" class="wgraph" role="img" aria-label="Wiring: Event_Handler needs 4, gives 18"><text class="lbl" x="0" y="20">needs</text><text class="lbl" x="1000" y="20" text-anchor="end">gives</text><rect class="node-box" x="0" y="54" width="300" height="24" rx="6"/><text x="12" y="70">logPath</text><text x="290" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">the host thread …</text><rect class="node-box" x="0" y="86" width="300" height="24" rx="6"/><text x="12" y="102">writable folder</text><text x="290" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">the host…</text><rect class="node-box" x="0" y="118" width="300" height="24" rx="6"/><text x="12" y="134">registrations</text><text x="290" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">the loading…</text><rect class="node-box" x="0" y="150" width="300" height="24" rx="6"/><text x="12" y="166">own door</text><text x="290" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">:8126…</text><rect class="node-box" x="700" y="54" width="300" height="24" rx="6"/><text x="712" y="70">register</text><text x="990" y="70" text-anchor="end" style="fill:var(--faint);font-size:9px">the host thread</text><rect class="node-box" x="700" y="86" width="300" height="24" rx="6"/><text x="712" y="102">trigger</text><text x="990" y="102" text-anchor="end" style="fill:var(--faint);font-size:9px">the host thread</text><rect class="node-box" x="700" y="118" width="300" height="24" rx="6"/><text x="712" y="134">read</text><text x="990" y="134" text-anchor="end" style="fill:var(--faint);font-size:9px">the host thread</text><rect class="node-box" x="700" y="150" width="300" height="24" rx="6"/><text x="712" y="166">on</text><text x="990" y="166" text-anchor="end" style="fill:var(--faint);font-size:9px">the host thread</text><rect class="node-box" x="700" y="182" width="300" height="24" rx="6"/><text x="712" y="198">createModule</text><text x="990" y="198" text-anchor="end" style="fill:var(--faint);font-size:9px">any module that…</text><rect class="node-box" x="700" y="214" width="300" height="24" rx="6"/><text x="712" y="230">data/events.log</text><text x="990" y="230" text-anchor="end" style="fill:var(--faint);font-size:9px">whoever reads…</text><rect class="node-box" x="700" y="246" width="300" height="24" rx="6"/><text x="712" y="262">/api/events</text><text x="990" y="262" text-anchor="end" style="fill:var(--faint);font-size:9px">a page, an agent</text><text class="more" x="1000" y="292" text-anchor="end">+11 more</text><path class="edge needs flow" d="M306 66 C430 66, 315 166, 405 166"/><path class="edge needs flow" d="M306 98 C430 98, 315 166, 405 166"/><path class="edge needs flow" d="M306 130 C430 130, 315 166, 405 166"/><path class="edge needs flow" d="M306 162 C430 162, 315 166, 405 166"/><path class="edge gives" d="M595 166 C685 166, 570 66, 694 66"/><path class="edge gives" d="M595 166 C685 166, 570 98, 694 98"/><path class="edge gives" d="M595 166 C685 166, 570 130, 694 130"/><path class="edge gives" d="M595 166 C685 166, 570 162, 694 162"/><path class="edge gives" d="M595 166 C685 166, 570 194, 694 194"/><path class="edge gives" d="M595 166 C685 166, 570 226, 694 226"/><path class="edge gives" d="M595 166 C685 166, 570 258, 694 258"/><rect class="hub" x="405.0" y="137.0" width="190" height="58" rx="10"/><text class="hub-name" x="500.0" y="163.0">Event_Handler</text><text class="hub-sub" x="500.0" y="180.0">port 8126</text></svg><figcaption><span class="legend needs"><i></i><b>needs</b> — what it asks of the box</span><span class="legend gives"><i></i><b>gives</b> — what it answers with</span><span class="legend" style="margin-left:auto">drawn from <code>#contract</code></span></figcaption></figure><p>What Event_Handler needs in order to be honest:</p>
   <table>
     <thead><tr><th>needs</th><th>from</th><th>required</th></tr></thead>
     <tbody>
@@ -127,45 +126,161 @@
   an empty list, because a 200 carrying <code>[]</code> reads as "nothing to do". They live here because this is the MCP
   door every agent inherits: the server is registered in Hermes as <code>hydra</code>, so a spawned agent gets the fleet
   by calling tools instead of by reading a brief.</p>
-</section>
-
-<footer>
-  <p class="note">If this page and the code disagree, the code is right and this page is a bug.</p>
-</footer>
-
+<p class="honesty">If this page and the code disagree, the code is right and this page is a bug.</p>
 <script type="application/json" id="contract">
 {
   "module": "Event_Handler",
   "port": 8126,
   "kind": "door",
   "needs": [
-    { "name": "logPath", "from": "the host thread — createModule({logPath})", "required": true },
-    { "name": "writable folder", "from": "the host filesystem", "required": true },
-    { "name": "registrations", "from": "the loading thread (ProcessWrapper, Basic_App)", "required": true },
-    { "name": "own door", "from": ":8126, wiredAtBoot false", "required": false }
+    {
+      "name": "logPath",
+      "from": "the host thread — createModule({logPath})",
+      "required": true
+    },
+    {
+      "name": "writable folder",
+      "from": "the host filesystem",
+      "required": true
+    },
+    {
+      "name": "registrations",
+      "from": "the loading thread (ProcessWrapper, Basic_App)",
+      "required": true
+    },
+    {
+      "name": "own door",
+      "from": ":8126, wiredAtBoot false",
+      "required": false
+    }
   ],
   "gives": [
-    { "name": "register", "to": "the host thread", "kind": "api" },
-    { "name": "trigger", "to": "the host thread", "kind": "api" },
-    { "name": "read", "to": "the host thread", "kind": "api" },
-    { "name": "on", "to": "the host thread", "kind": "api" },
-    { "name": "createModule", "to": "any module that wants a bus", "kind": "module" },
-    { "name": "data/events.log", "to": "whoever reads later", "kind": "jsonl" },
-    { "name": "/api/events", "to": "a page, an agent", "kind": "http" },
-    { "name": "/api/events/trigger", "to": "any hand", "kind": "http" },
-    { "name": "/api/events/log", "to": "a page, an agent", "kind": "http" },
-    { "name": "/api/events/stream", "to": "a live reader", "kind": "sse" },
-    { "name": "/api/events/purge", "to": "an operator", "kind": "http" },
-    { "name": "/mcp", "to": "an agent", "kind": "mcp" },
-    { "name": "hydra_tot", "to": "an agent", "kind": "mcp-tool" },
-    { "name": "hydra_phoenix", "to": "an agent", "kind": "mcp-tool" },
-    { "name": "hydra_monitor", "to": "an agent", "kind": "mcp-tool" },
-    { "name": "hydra_doors", "to": "an agent", "kind": "mcp-tool" },
-    { "name": "/", "to": "a browser", "kind": "html" },
-    { "name": "/health", "to": "a monitor", "kind": "json" }
+    {
+      "name": "register",
+      "to": "the host thread",
+      "kind": "api"
+    },
+    {
+      "name": "trigger",
+      "to": "the host thread",
+      "kind": "api"
+    },
+    {
+      "name": "read",
+      "to": "the host thread",
+      "kind": "api"
+    },
+    {
+      "name": "on",
+      "to": "the host thread",
+      "kind": "api"
+    },
+    {
+      "name": "createModule",
+      "to": "any module that wants a bus",
+      "kind": "module"
+    },
+    {
+      "name": "data/events.log",
+      "to": "whoever reads later",
+      "kind": "jsonl"
+    },
+    {
+      "name": "/api/events",
+      "to": "a page, an agent",
+      "kind": "http"
+    },
+    {
+      "name": "/api/events/trigger",
+      "to": "any hand",
+      "kind": "http"
+    },
+    {
+      "name": "/api/events/log",
+      "to": "a page, an agent",
+      "kind": "http"
+    },
+    {
+      "name": "/api/events/stream",
+      "to": "a live reader",
+      "kind": "sse"
+    },
+    {
+      "name": "/api/events/purge",
+      "to": "an operator",
+      "kind": "http"
+    },
+    {
+      "name": "/mcp",
+      "to": "an agent",
+      "kind": "mcp"
+    },
+    {
+      "name": "hydra_tot",
+      "to": "an agent",
+      "kind": "mcp-tool"
+    },
+    {
+      "name": "hydra_phoenix",
+      "to": "an agent",
+      "kind": "mcp-tool"
+    },
+    {
+      "name": "hydra_monitor",
+      "to": "an agent",
+      "kind": "mcp-tool"
+    },
+    {
+      "name": "hydra_doors",
+      "to": "an agent",
+      "kind": "mcp-tool"
+    },
+    {
+      "name": "/",
+      "to": "a browser",
+      "kind": "html"
+    },
+    {
+      "name": "/health",
+      "to": "a monitor",
+      "kind": "json"
+    }
   ]
 }
-</script>
+</script></section>
+  </main>
 
+  <nav class="footnav" aria-label="end of page">
+    <a class="home" href="../index.html" data-root>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span><span class="t">Back to the module index</span>
+      <span class="s">All 6 shelves, every module, every port — docs/index.html</span></span>
+      <span class="arrow">→</span>
+    </a>
+    <a class="step prev" data-mod="ProcessWrapper" href="ProcessWrapper.html"><span class="k">previous</span><span class="v">← ProcessWrapper</span></a>
+    <a class="step next" data-mod="Services" href="Services.html"><span class="k">next</span><span class="v">Services →</span></a>
+    <div class="colophon">
+      <span>Hydra V2</span>
+      <span>built 2026-11-30</span>
+      <span>source <code>module/Event_Handler/help.html</code></span>
+      <span>theme <code>docs/theme.css</code></span>
+    </div>
+  </nav>
+
+</div>
+<script>
+/* Opened from disk, the root link walks up to docs/index.html and "next" walks
+   to ../<Other>/help.html. Served by the in-app help server
+   (module/Basic_App/electron/ui.cjs) the page lives at /<ModuleName>, where the
+   index is "/" and a sibling is "/<Other>". One branch keeps both honest. */
+(function () {
+  if (/^\/[A-Za-z0-9_]+$/.test(location.pathname)) {
+    document.querySelectorAll('a[data-root]').forEach(function (a) { a.setAttribute('href', '/'); });
+    document.querySelectorAll('a[data-mod]').forEach(function (a) {
+      a.setAttribute('href', '/' + a.getAttribute('data-mod'));
+    });
+  }
+})();
+</script>
 </body>
 </html>
