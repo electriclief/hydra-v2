@@ -662,24 +662,6 @@ function audioLinkIn(text) {
   return m ? m[0] : null;
 }
 
-/* A mirror is the text as the desk wrote it, broken to the page's width — no summary, no sentence splicing. The cap is
- * a page, not an opinion: 60 lines is what fits without turning the display into a scroll nobody reads. */
-function wrapMirror(text, width = 104, maxLines = 60) {
-  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  const lines = [];
-  let cur = '';
-  for (const w of words) {
-    if (!cur) { cur = w; continue; }
-    if (cur.length + 1 + w.length <= width) cur += ' ' + w;
-    else {
-      lines.push(cur); cur = w;
-      if (lines.length >= maxLines) return lines;
-    }
-  }
-  if (cur && lines.length < maxLines) lines.push(cur);
-  return lines;
-}
-
 function standingDisplay(counts, rows) {
   const active = rows.filter((r) => r.state === 'active').length;
   const waiting = rows.filter((r) => ['blocked', 'open', 'parked'].includes(r.state)).length;
@@ -1849,29 +1831,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/pages') {
-      const out = await composePages(userOf(u));
-      /* THE AGENT ROAD IS A MIRROR OF THE OUTPUT SHELL, not a second Echidna. Chosen as a persona it puts the desk's own
-         answer on page 0 in full — the words as they were written, and silent, because the voice belongs to Echidna.
-         Before this the page carried "Echidna" whoever was selected, so the operator never saw the shell he asked for. */
-      if (String(u.searchParams.get('persona') || 'echidna').toLowerCase() === 'agent') {
-        const inst = await resolveInstance();
-        const row = inst && inst.sessionId ? lastAssistant(inst.sessionId) : null;
-        const text = row ? String(row.content || '').trim() : '';
-        const p0 = out.pages && out.pages[0];
-        if (p0) {
-          p0.title = 'Agent';
-          p0.voice = 'standing';                 /* a mirror does not talk */
-          p0.bite = null; p0.icon = null;
-          if (text) {
-            p0.lines = wrapMirror(text, 104, 60);
-            p0.audio = audioLinkIn(text) || p0.audio;
-            p0.mirror = { said: Number(row.id), at: row.timestamp };
-          } else {
-            p0.lines = ['the desk has no answer yet — type one in and it lands here'];
-          }
-        }
-      }
-      return send(res, 200, out);
+      /* THE PAGE ABOVE THE BAR IS THE TIER-3 MONITOR, whoever is chosen. The operator's sketch puts only the display
+         there; the agent's terminal words belong BELOW the bar, in the pane, and only when the agent is selected. An
+         earlier build mirrored the desk answer onto page 0 for persona=agent, which put AGENT OUT above the bar —
+         that is the thing this page must never do again. Persona is read by the page, not by this route. */
+      return send(res, 200, await composePages(userOf(u)));
     }
 
     /* Tier 1 on the desk road. When a page types into the desk the answer lands in the desk's own transcript and the

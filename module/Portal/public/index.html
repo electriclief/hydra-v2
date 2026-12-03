@@ -179,6 +179,12 @@
   .turn .text table{border-collapse:collapse;font-size:11.5px;margin:0 0 9px;display:block;overflow-x:auto}
   .turn .text th,.turn .text td{border:1px solid var(--line);padding:4px 6px;text-align:left}
   .turn .meta{font:500 10px/1.3 var(--mono);color:var(--dim);margin-top:5px}
+  /* THE PANE BELOW THE BAR FOLLOWS THE TOGGLE: agent = the terminal's own words in mono (AGENT OUT), echidna = her
+     sentence in the reading face (tier 2). They are different voices of one answer and the styling says which you have. */
+  .turn.agentout .who{color:var(--good)}
+  .turn.agentout .text{font-family:var(--mono);font-size:11.5px;line-height:1.5;color:#c6d0db}
+  .turn.echo .who{color:var(--accent)}
+  .turn.echo .text{font-size:15px;line-height:1.5;font-weight:500}
   .wait{color:var(--muted);font:500 11.5px/1.4 var(--mono)}
   .err{color:var(--bad);font-size:12px}
   .tool{font:500 10.5px/1.4 var(--mono);color:var(--dim);margin:0 0 6px}
@@ -374,10 +380,12 @@
   const scroll = () => { chat.scrollTop = chat.scrollHeight; };
   const setLed = k => { led.className = 'led' + (k ? ' ' + k : ''); };
 
-  function addTurn(role, body, meta){
+  function addTurn(role, body, meta, who){
     const d = document.createElement('div');
-    d.className = 'turn ' + (role === 'you' ? 'you' : 'me');
-    d.innerHTML = '<div class="who">' + (role === 'you' ? 'you' : 'hermes') + '</div><div class="text"></div>';
+    const w = String(who || (role === 'you' ? 'you' : 'hermes'));
+    d.className = 'turn ' + (role === 'you' ? 'you' : 'me')
+      + (/agent out/.test(w) ? ' agentout' : (/echidna/.test(w) ? ' echo' : ''));
+    d.innerHTML = '<div class="who">' + esc(w) + '</div><div class="text"></div>';
     const t = d.querySelector('.text');
     if (role === 'you') t.textContent = body; else t.innerHTML = md(body);
     if (meta){ const m=document.createElement('div'); m.className='meta'; m.innerHTML=meta; d.appendChild(m); }
@@ -396,6 +404,8 @@
       state.pages = d.pages;
       if (state.page >= state.pages.length) state.page = 0;
       drawPage();
+      /* The echo pane has no history to read, so its one line comes from page 0: fill it the first time the pages land. */
+      if(state.persona !== 'agent' && $('chat') && !$('chat').querySelector('.turn.echo')) loadHistory();
     }catch(e){
       $('pageTitle').textContent = 'output';
       $('pageBody').innerHTML = '<div class="line"><span class="k">!</span><span class="v">the door could not compose its pages — ' + esc(e.message) + '</span></div>';
@@ -625,11 +635,18 @@
          without it the reader got a six-word bite and no way to see what was actually said. */
       if(p0.said && String(p0.voice || '') !== 'standing' && shownAnswerId !== Number(p0.said)){
         shownAnswerId = Number(p0.said);
-        if(state.deskkeys){
-          fetch('api/desk/answer', {cache:'no-store'}).then(r => r.json()).then(a => {
-            if(!a || !a.ok || Number(a.id) !== shownAnswerId) return;
-            addTurn('me', String(a.text || ''));
-          }).catch(() => {});
+        /* THE PANE BELOW THE BAR FOLLOWS THE TOGGLE, not the page above it: agent gets AGENT OUT — the terminal's own
+           words — and echidna gets her tier-2 line. Page 0 above the bar is the tier-3 monitor in both cases. */
+        if(state.persona === 'agent'){
+          if(state.deskkeys){
+            fetch('api/desk/answer', {cache:'no-store'}).then(r => r.json()).then(a => {
+              if(!a || !a.ok || Number(a.id) !== shownAnswerId) return;
+              addTurn('me', String(a.text || ''), null, 'agent out · this terminal');
+            }).catch(() => {});
+          }
+        } else {
+          const line = String(((p0.lines || [])[0]) || p0.bite || '');
+          if(line) addTurn('me', line, null, 'echidna · tier 2');
         }
       }
       if(seenDisplayAt === null){ seenDisplayAt = p0.at; spokenAt = p0.at; return; }
@@ -667,6 +684,17 @@
   }
 
   async function loadHistory(){
+    /* THE PANE BELOW THE BAR FOLLOWS THE TOGGLE. Agent = AGENT OUT, the terminal's own words as written. Echidna = her
+       line, tier 2 — the sentence she says — and never the terminal text: the two are different voices of one answer, and
+       the page must not put one where the other belongs. Page 0 above the bar is the tier-3 monitor either way. */
+    if(state.persona !== 'agent'){
+      chat.innerHTML = '';
+      const p0 = state.pages && state.pages[0];
+      const line = p0 ? String(((p0.lines || [])[0]) || p0.bite || '') : '';
+      if(line) addTurn('me', line, null, 'echidna · tier 2');
+      else if(state.pages && state.pages.length) addNote('<div class="wait">the desk is quiet — nothing to echo yet</div>');
+      return;
+    }
     try{
       const d = await (await fetch('api/conversation?limit=200', {cache:'no-store'})).json();
       if(!d.ok || !d.turns) return;
@@ -674,7 +702,7 @@
       const tail = d.turns.slice(-6);
       for(const t of tail){
         if(t.role==='user') addTurn('you', String(t.text||'').slice(0,2000));
-        else if(t.role==='assistant') addTurn('me', String(t.text||'').slice(0,4000));
+        else if(t.role==='assistant') addTurn('me', String(t.text||'').slice(0,4000), null, 'agent out · this terminal');
       }
       if(!tail.length) addNote('<div class="wait">no earlier turns in this session — say something.</div>');
     }catch{}
@@ -1358,6 +1386,7 @@
         ? 'echidna — the phone shows and speaks the condensed version, every time'
         : 'agent — the phone shows the full answer, as the desk wrote it') + '</div>');
       loadPages();
+      loadHistory();
     });
   }
 
