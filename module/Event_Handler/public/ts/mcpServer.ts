@@ -219,7 +219,8 @@ export async function runTests(): Promise<void> {
   const handler = createEventHandler({ logPath: path.join(dir, 'events.log'), purgeIntervalMs: 0 });
   handler.start();
   handler.register('ping-demo', () => 'pong');
-  const server = createMcpServer({ registry: createMcpRegistry(handler) });
+  const registry = createMcpRegistry(handler);
+  const server = createMcpServer({ registry });
 
   // a real HTTP server, a real socket, real JSON-RPC
   const httpServer = http.createServer((req, res) => {
@@ -258,10 +259,15 @@ export async function runTests(): Promise<void> {
 
   const list = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-session-id': String(session) });
   const tools = (list.body as { result?: { tools?: Array<{ name: string }> } }).result?.tools ?? [];
+  // Compare against the REGISTRY's own list, never a frozen count: the assert's claim is "tools/list advertises the
+  // registry", so the registry is the expected value. A hardcoded 8 went red the day hydra_boot became a fifth button
+  // — the gate was measuring its own copy of the truth, not the door.
+  const served = tools.map((t) => t.name);
+  const expected = registry.list().map((t) => t.name);
   ok(
-    'tools/list advertises the registry',
-    tools.length === 8 && tools.some((t) => t.name === 'event_trigger') && tools.some((t) => t.name === 'hydra_tot'),
-    tools.map((t) => t.name).join(','),
+    'tools/list advertises exactly the registry',
+    JSON.stringify(served) === JSON.stringify(expected) && served.includes('event_trigger'),
+    `served ${served.join(',')} vs registry ${expected.join(',')}`,
   );
 
   const callRes = await call({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'event_trigger', arguments: { name: 'ping-demo' } } }, { 'mcp-session-id': String(session) });

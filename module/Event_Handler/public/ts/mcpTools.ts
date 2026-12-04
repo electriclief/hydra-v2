@@ -170,10 +170,14 @@ export async function runTests(): Promise<void> {
   ok('four generic verbs are advertised', generic.length === 4, generic.map((t) => t.name).join(','));
   // The easy buttons exist for a small model: no arguments means nothing to get wrong. They are NOT invoked here —
   // they read other doors, and a unit test that needs the LAN is a test that fails for the wrong reason.
+  // Name the buttons the product promises and assert the zero-argument RULE over all of them; a count is the copy
+  // that drifts, and `easy.length === 4` went red when hydra_boot landed as the fifth button on a door that was right.
+  const REQUIRED_EASY = ['hydra_tot', 'hydra_phoenix', 'hydra_monitor', 'hydra_doors', 'hydra_boot'];
+  const missingEasy = REQUIRED_EASY.filter((name) => !easy.some((t) => t.name === name));
   ok(
-    'four zero-argument easy buttons are advertised',
-    easy.length === 4 && easy.every((t) => Object.keys(t.inputSchema.properties).length === 0 && !t.inputSchema.required),
-    easy.map((t) => t.name).join(','),
+    'every easy button is advertised and takes no arguments',
+    missingEasy.length === 0 && easy.every((t) => Object.keys(t.inputSchema.properties).length === 0 && !t.inputSchema.required),
+    missingEasy.length ? `missing ${missingEasy.join(',')}` : easy.map((t) => t.name).join(','),
   );
   ok('the palette tool is there', advertised.some((t) => t.name === 'event_list'));
   ok('advertised tools carry no run hand', advertised.every((t) => !('run' in t)));
