@@ -42,6 +42,8 @@ const DOORS = {
   rmUrl: process.env.BASIC_RM_URL ?? 'http://127.0.0.1:8129',
   stateUrl: process.env.BASIC_STATE_URL ?? 'http://127.0.0.1:8127',
   schedulerUrl: process.env.BASIC_SCHEDULER_URL ?? 'http://127.0.0.1:8132',
+  // the one book for "what can be clicked" — declared by the shell, read by Echidna, fired by every actor
+  eventHandlerUrl: process.env.BASIC_EH_URL ?? 'http://127.0.0.1:8126',
 };
 
 const load = (rel) => import(pathToFileURL(path.join(MODULE_ROOT, rel)).href);
@@ -350,29 +352,70 @@ async function main() {
   // 1) the app's own door
   const { createBasicServer } = await load('public/js/basicServer.js');
 
-  // 2) the Event_Handler — in-process; unknown event names register themselves on first fire
-  const ehMod = await loadShelf('Event_Handler/Event_Handler_module.js');
-  const eh = ehMod.createModule({ logPath: path.join(MODULE_ROOT, 'data', 'events.log') });
-  const seen = new Set();
-  const ensure = (name) => {
-    if (seen.has(name)) return;
+  // 2) THE EVENT_HANDLER DOOR ON :8126 IS THE ONE BOOK. The shell declares every control it owns there — one
+  //    palette entry per tab and per menu action, each saying what a click does — and fires a click THROUGH the
+  //    door instead of keeping a private log. The private handler this replaced made two books and one was empty:
+  //    the door answered event_list with nothing while the window's own log held 24 tab-clicks, so "what can be
+  //    clicked" had no honest answer anywhere. One handler, one palette, one log.
+  const EH = DOORS.eventHandlerUrl;
+  const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const declaredHere = new Set();
+  const postJson = async (path, body) => {
     try {
-      eh.handler.register(name, () => ({ ok: true }));
+      const r = await fetch(`${EH}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return r.ok ? await r.json() : null;
     } catch {
-      /* already registered or refused — either way it is fine to try the fire */
+      return null;
     }
-    seen.add(name);
+  };
+  const declare = async (name, description) => {
+    if (declaredHere.has(name)) return true;
+    const answer = await postJson('/api/events/declare', { name, description });
+    if (answer && answer.ok) declaredHere.add(name);
+    return !!(answer && answer.ok);
+  };
+  const fire = async (name, payload, source = 'system') => {
+    if (!declaredHere.has(name)) await declare(name, '');
+    return postJson('/api/events/trigger', { name, payload: payload ?? {}, source });
   };
   const ehAdapter = {
     trigger: (name, payload) => {
-      ensure(name);
-      try {
-        return eh.handler.trigger(name, payload ?? {}, { source: 'system' });
-      } catch {
-        return null;
-      }
+      const p = payload ?? {};
+      const tab = typeof p.name === 'string' ? p.name : '';
+      // a click in the strip IS the user's click — it lands on the palette under the tab's own name, with the
+      // source saying who did it, so the record answers "he clicked Thoughts at 02:04" without reading a page.
+      if (name === 'tab-click' && tab) void fire(`electron.tab.${slug(tab)}`, { tab }, 'user');
+      else if (name === 'tab-close' && tab) void fire(`electron.tab.close.${slug(tab)}`, { tab }, 'user');
+      else void fire(name, p, 'system');
+      return null;
     },
   };
+
+  /** The shell's own controls, on the palette: every tab it can select or close, every action its menus offer. */
+  const shellPalette = async () => {
+    let n = 0;
+    for (const tab of ui.CATALOG) {
+      if (await declare(`electron.tab.${slug(tab.name)}`, `select the ${tab.name} tab (${tab.path})`)) n += 1;
+      if (await declare(`electron.tab.close.${slug(tab.name)}`, `close the ${tab.name} tab`)) n += 1;
+    }
+    for (const [name, what] of [
+      ['reload', 'reload every tab in place'],
+      ['restart', 'restart the window'],
+      ['quit', 'quit Hydra and pop every door'],
+      ['open-help', 'open the Help tab for a module'],
+      ['set-mode', 'change the user level (basic · advanced · development)'],
+      ['show-all', 'show or hide every tab'],
+      ['reset-tabs', 'reset the tab list to this level’s defaults'],
+    ]) {
+      if (await declare(`electron.action.${slug(name)}`, what)) n += 1;
+    }
+    console.log(`[events] shell palette: ${n} controls declared on ${EH}`);
+  };
+  void shellPalette();
 
   // 1) the app's own door — wrap it if it is already answering (its own console),
   //    stand one up only when it is not (standalone shell)
@@ -562,6 +605,56 @@ async function main() {
     console.log(`[ui] level=${settings.mode} showAll=${settings.showAll} tabs=${[...keep].join(',')}`);
   }
   refresh();
+
+  // THE HANDS: a tab click fired at the door by an AGENT (Echidna, a phone, a script) is a click on this window.
+  // The shell subscribes to its own palette and acts only on source 'agent' — a user's click is already on
+  // screen, and acting on it again would be one click with two lives. Every action it takes comes back through
+  // the same palette as electron.tab.<x> with source 'user', so the log shows both halves: asked, then done.
+  const watchPalette = async () => {
+    for (;;) {
+      try {
+        const res = await fetch(`${EH}/api/events/stream`);
+        if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let cut;
+          while ((cut = buf.indexOf('\n\n')) >= 0) {
+            const frame = buf.slice(0, cut);
+            buf = buf.slice(cut + 2);
+            const data = frame
+              .split('\n')
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).trim())
+              .join('');
+            if (!data) continue;
+            let line = null;
+            try {
+              line = JSON.parse(data);
+            } catch {
+              continue;
+            }
+            if (!line || line.source !== 'agent' || typeof line.name !== 'string') continue;
+            const m = /^electron\.tab\.([a-z0-9-]+)$/.exec(line.name);
+            if (!m) continue;
+            const tab = ui.CATALOG.find((t) => slug(t.name) === m[1]);
+            if (tab) {
+              actions.openTab(tab.name);
+              void fire(`electron.tab.${m[1]}`, { tab: tab.name, acted: true }, 'user');
+            }
+          }
+        }
+      } catch {
+        /* the door restarted or is down — retry in a breath, never throw out of the watcher */
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  };
+  void watchPalette();
 
   console.log('[basic] shell up — the Menu is the face; View sets the level');
 

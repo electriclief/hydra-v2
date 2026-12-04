@@ -121,6 +121,40 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
       return;
     }
 
+    // DECLARE: an actor over this handler says "this control exists, here is what clicking it does". The palette
+    // is the shelf's own list of controls — one entry per button, tab or menu item, filled by the modules that own
+    // them, so event_list answers "what can be clicked" rather than "what happened to fire". A declare that lands
+    // twice is not a failure: the second one confirms the first.
+    if (pathName === '/api/events/declare' && method === 'POST') {
+      let body: unknown;
+      try {
+        body = JSON.parse((await readBody(req)) || '{}');
+      } catch {
+        sendError(res, 400, 'bad_json', 'body must be JSON: {name, description?}');
+        return;
+      }
+      const input = (body ?? {}) as { name?: unknown; description?: unknown };
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      if (!name) {
+        sendError(res, 400, 'bad_json', 'declare needs a name: {name, description?}');
+        return;
+      }
+      const description = typeof input.description === 'string' ? input.description : '';
+      const already = handler.list().find((event) => event.name === name);
+      if (already) {
+        sendJson(res, 200, { ok: true, already: true, event: already });
+        return;
+      }
+      try {
+        handler.register(name, () => ({ ok: true, declared: true }), description ? { description } : {});
+      } catch (error) {
+        sendError(res, 400, 'declare_refused', (error as Error).message);
+        return;
+      }
+      sendJson(res, 201, { ok: true, event: handler.list().find((event) => event.name === name) ?? null, count: handler.list().length });
+      return;
+    }
+
     if (pathName === '/api/events/trigger' && method === 'POST') {
       let body: unknown;
       try {

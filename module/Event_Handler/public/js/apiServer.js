@@ -68,6 +68,35 @@ function createApiServer(options) {
       sendJson(res, 200, { ok: true, events: handler.list(), stats: handler.stats() });
       return;
     }
+    if (pathName === "/api/events/declare" && method === "POST") {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req) || "{}");
+      } catch {
+        sendError(res, 400, "bad_json", "body must be JSON: {name, description?}");
+        return;
+      }
+      const input = body ?? {};
+      const name = typeof input.name === "string" ? input.name.trim() : "";
+      if (!name) {
+        sendError(res, 400, "bad_json", "declare needs a name: {name, description?}");
+        return;
+      }
+      const description = typeof input.description === "string" ? input.description : "";
+      const already = handler.list().find((event) => event.name === name);
+      if (already) {
+        sendJson(res, 200, { ok: true, already: true, event: already });
+        return;
+      }
+      try {
+        handler.register(name, () => ({ ok: true, declared: true }), description ? { description } : {});
+      } catch (error) {
+        sendError(res, 400, "declare_refused", error.message);
+        return;
+      }
+      sendJson(res, 201, { ok: true, event: handler.list().find((event) => event.name === name) ?? null, count: handler.list().length });
+      return;
+    }
     if (pathName === "/api/events/trigger" && method === "POST") {
       let body;
       try {
@@ -189,7 +218,6 @@ async function runTests() {
   const handler = createEventHandler({ logPath: path.join(dir, "events.log"), purgeIntervalMs: 0 });
   handler.start();
   handler.register("demo", (payload) => ({ got: payload }), { description: "demo event" });
-
   const api = await startApiServer({ handler, port: 0, publicDir: path.join(process.cwd(), "public") });
   const base = api.url;
   const health = await (await fetch(base + "/health")).json();
