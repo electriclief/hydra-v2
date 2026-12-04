@@ -343,6 +343,10 @@ async function runNag(entry) {
 let lastBeat = null;
 let lastBeatAt = null;
 let beatCount = 0;
+// ONE ENTRY AT A TIME, whether it was clicked or due. A manual run is a lease on the same door: while it holds, a
+// second click and a timer beat are both refused with the reason, so two copies of one check cannot race.
+let manualRun = null;
+let lastManual = null;
 // A child is GOVERNED, not independent. The last tick this node received from a parent is the fact that suppresses its
 // own timer: two schedules on one node is two timelines, and the LAN's beat is the one that counts.
 let lastGovernedAt = null;
@@ -675,6 +679,11 @@ async function tickPeers(beat) {
 }
 
 async function beat(reason = 'timer', opts = {}) {
+  // A click and a beat never race: while a manual run holds the door, the beat stands down and says so.
+  if (manualRun) {
+    log(`beat (${reason}) skipped: manual run of ${manualRun.id} holds the door since ${manualRun.startedAt}`);
+    return { skipped: true, because: `manual run of ${manualRun.id} in flight`, ran: 0, receipts: [] };
+  }
   // A governed beat carries the PARENT's id, so the child's receipt and the LAN's receipt name the same beat. Only a
   // self-started beat mints a new one.
   const beatId = opts.beatId || newBeatId();
@@ -771,6 +780,37 @@ function readBody(req) {
   });
 }
 
+/** One line of plain English for WHEN an entry runs — the operator reads this, not the trigger object. */
+function humanWhen(entry) {
+  const t = entry.trigger || {};
+  if (t.boot === true) return `at boot${entry.order != null ? ` (step ${entry.order})` : ''}`;
+  if (t.on) return `on ${Array.isArray(t.on) ? t.on.join(' / ') : String(t.on)}`;
+  if (t.every) return `every ${t.every}`;
+  return 'no trigger — never runs on its own';
+}
+
+/** What the entry actually touches, short enough for a row: the URL, the nag, the publish target. */
+function actionSummary(entry) {
+  const a = entry.action || {};
+  if (a.http) return `${a.method || 'GET'} ${a.http}`;
+  if (a.nag) return `nag: ${String(a.nag).slice(0, 90)}`;
+  if (a.publish) return `publish ${String(a.publish).slice(0, 60)}`;
+  if (entry.kind === 'nag') return 'nag (no action block)';
+  const keys = Object.keys(a);
+  return keys.length ? keys.join(', ') : '(no action declared)';
+}
+
+/** How a failure is allowed to be repaired — named so a click cannot surprise anyone. */
+function fixSummary(entry) {
+  const fix = entry.fix || null;
+  if (!fix) return null;
+  if (fix.http) return 'http';
+  if (fix.pw) return `pw${fix.pw.name ? `:${fix.pw.name}` : ''}`;
+  if (fix.agent) return `agent:${fix.agent.node ?? '?'}`;
+  if (fix.task) return `task:${fix.task.name ?? '?'}`;
+  return 'declared';
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
   const p = url.pathname;
@@ -798,21 +838,45 @@ const server = http.createServer(async (req, res) => {
           waitedMin: Math.round((Date.now() - STARTED_AT) / 60000),
         } : null,
         lastBeat,
+        lastManual,
         boot: lastBoot,
       });
       return;
     }
 
+    // THE PAGE. One tab, one table: every registered entry as a row you can read, and a button that runs that one
+    // entry and prints its receipt underneath. A page load is a receipt that the window raised the tab, so the UA is
+    // logged - the door otherwise only ever sees polls.
+    if ((p === '/' || p === '/index.html') && method === 'GET') {
+      log(`[page] GET ${p} ${String(req.headers['user-agent'] || '').slice(0, 80)}`);
+      try {
+        const html = fs.readFileSync(path.join(MODULE, 'public', 'index.html'), 'utf8');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(html);
+      } catch (error) {
+        sendJson(res, 500, { ok: false, error: `the page is missing: ${path.join(MODULE, 'public', 'index.html')}` });
+      }
+      return;
+    }
+
     if (p === '/api/entries' && method === 'GET') {
+      // title · what · when · action all travel: /api/entries used to drop title and action, so a page could only ever
+      // show an id and the operator's question ("what does this piece of code do?") had no answer on the wire.
       const rows = loadRegistry().map((entry) => ({
         id: entry.id,
         owner: entry.owner,
+        title: entry.title || entry.id,
+        what: entry.what || entry.title || entry.id,
         kind: entry.kind,
+        when: humanWhen(entry),
         trigger: entry.trigger,
+        action: actionSummary(entry),
+        fix: fixSummary(entry),
+        lease_s: entry.lease_s ?? null,
         enabled: entry.enabled !== false,
         last: lastReceipt(entry.id),
       }));
-      sendJson(res, 200, { ok: true, count: rows.length, rows });
+      sendJson(res, 200, { ok: true, count: rows.length, enabled: rows.filter((r) => r.enabled).length, running: manualRun, rows });
       return;
     }
 
@@ -851,6 +915,55 @@ const server = http.createServer(async (req, res) => {
       entry.enabled = payload.enabled !== false;
       fs.writeFileSync(REGISTRY, JSON.stringify(raw, null, 2));
       sendJson(res, 200, { ok: true, entry });
+      return;
+    }
+
+    // ── RUN ONE ENTRY ────────────────────────────────────────────────────────────────────────────────────────────
+    // The operator's sentence: "there should be a list of injections that I can click, and see in simple text what
+    // that piece of code does". A click is ONE entry, under its own lease, with its receipt returned inline - never a
+    // beat. /api/tick beats the whole cycle, so before this there was literally nothing to click.
+    if ((p === '/api/run' || p.startsWith('/api/run/')) && method === 'POST') {
+      const body = p === '/api/run' ? JSON.parse((await readBody(req)) || '{}') : {};
+      const id = p === '/api/run' ? String(body.id || '').trim() : decodeURIComponent(p.slice('/api/run/'.length));
+      if (!id) {
+        sendJson(res, 400, { ok: false, error: 'name the entry: POST /api/run/<id> or {"id":"<id>"}' });
+        return;
+      }
+      const raw = loadRegistry().find((e) => e.id === id);
+      if (!raw) {
+        sendJson(res, 404, { ok: false, error: `no such entry: ${id} — GET /api/entries for the list` });
+        return;
+      }
+      if (manualRun) {
+        sendJson(res, 409, { ok: false, error: `already running ${manualRun.id} since ${manualRun.startedAt} — one entry at a time` });
+        return;
+      }
+      let entry;
+      try {
+        entry = validate(raw);
+      } catch (error) {
+        sendJson(res, 400, { ok: false, error: `this entry is refused: ${error.message}` });
+        return;
+      }
+      manualRun = { id: entry.id, startedAt: nowIso() };
+      try {
+        const receipt = await runEntry(entry);
+        // it really ran, so the timer must not immediately run it again - the clock moves like a beat would move it
+        const clock = readClock();
+        clock[entry.id] = receipt.ended;
+        writeClock(clock);
+        lastManual = { id: entry.id, at: receipt.ended, outcome: receipt.outcome, enabled: entry.enabled !== false };
+        log(`manual run ${entry.id}: ${receipt.outcome} (${receipt.ms} ms)`);
+        sendJson(res, 200, {
+          ok: true,
+          id: entry.id,
+          receipt,
+          wasEnabled: entry.enabled !== false,
+          note: entry.enabled === false ? 'this entry is switched off on the timer; it ran because you asked' : null,
+        });
+      } finally {
+        manualRun = null;
+      }
       return;
     }
 
@@ -1112,7 +1225,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    sendJson(res, 404, { ok: false, error: 'no such path', paths: ['/health', '/api/entries', '/api/register', '/api/unregister', '/api/enable', '/api/tick', '/api/receipts', '/api/version/sync', '/api/version/memory'] });
+    sendJson(res, 404, { ok: false, error: 'no such path', paths: ['/', '/health', '/api/entries', '/api/run/:id', '/api/register', '/api/unregister', '/api/enable', '/api/tick', '/api/receipts', '/api/version/sync', '/api/version/memory'] });
   } catch (error) {
     sendJson(res, 400, { ok: false, error: error.message });
   }

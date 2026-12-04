@@ -1131,9 +1131,11 @@ receipt too — a bad trigger does not disappear at 3am, it shows up as the reas
 </table>
 <table>
 <tr><th>gives</th><th>to</th><th>shape</th></tr>
-<tr><td><code>GET /health</code></td><td>the LAN, Echidna's board</td><td>interval, entries, beats, <code>nextBeatInMs</code>, last beat</td></tr>
-<tr><td><code>GET /api/entries</code></td><td>a display</td><td>every entry with its last receipt</td></tr>
+<tr><td><code>GET /</code></td><td>the operator's window</td><td>the upkeep book as rows: what each entry does, when it runs, its last outcome, and a Run button per row</td></tr>
+<tr><td><code>GET /health</code></td><td>the LAN, Echidna's board</td><td>interval, entries, beats, <code>nextBeatInMs</code>, last beat, last manual run</td></tr>
+<tr><td><code>GET /api/entries</code></td><td>a display</td><td>every entry with its title, what it does, when it runs, its action, and its last receipt</td></tr>
 <tr><td><code>POST /api/register</code></td><td>an owning module</td><td>validated entry; unknown triggers refused with a reason</td></tr>
+<tr><td><code>POST /api/run/:id</code></td><td>an operator</td><td>runs THAT ONE entry under its own lease and returns the receipt inline — never a whole beat; a second run while one is in flight answers <code>409</code></td></tr>
 <tr><td><code>POST /api/tick</code></td><td>an operator</td><td>fires the due list now, without waiting for the beat</td></tr>
 <tr><td><code>GET /api/receipts</code></td><td>an operator</td><td>all entries' last receipt, or <code>?id=</code> for the history</td></tr>
 </table>
@@ -1173,6 +1175,16 @@ unreachable must never turn into a failed cycle.</p>
     {
       "name": "/api/entries",
       "to": "display",
+      "kind": "http"
+    },
+    {
+      "name": "/",
+      "to": "operator",
+      "kind": "http"
+    },
+    {
+      "name": "/api/run/:id",
+      "to": "operator",
       "kind": "http"
     },
     {

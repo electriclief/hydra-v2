@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phoenix Cycle</title>
+<style>
+  :root{
+    --bg:#0e1013; --panel:#15181d; --line:#242a33; --ink:#e6e8ec; --dim:#8d95a3; --faint:#5c6472;
+    --ok:#4ec9a0; --bad:#e0655f; --warn:#e0b355; --accent:#7aa2f7;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+  a{color:var(--accent)}
+  header{position:sticky;top:0;z-index:5;background:rgba(14,16,19,.96);
+    border-bottom:1px solid var(--line);padding:10px 12px;backdrop-filter:blur(4px)}
+  h1{margin:0;font-size:15px;font-weight:600;letter-spacing:.2px}
+  .sub{margin-top:3px;color:var(--dim);font-size:12px}
+  .sub b{color:var(--ink);font-weight:600}
+  main{padding:8px 10px 40px}
+  ul{list-style:none;margin:0;padding:0}
+  li{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin:8px 0;padding:10px 11px;
+    display:flex;flex-direction:column;gap:6px;min-width:0}
+  li.off{opacity:.72;border-style:dashed}
+  .top{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;min-width:0}
+  .title{font-weight:600;min-width:0;overflow-wrap:anywhere}
+  .when{color:var(--dim);font-size:12px;white-space:nowrap}
+  .meta{color:var(--faint);font-size:11.5px;overflow-wrap:anywhere}
+  .act{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--dim);
+    background:#0b0d10;border:1px solid var(--line);border-radius:6px;padding:5px 7px;
+    overflow-wrap:anywhere;word-break:break-word;min-width:0}
+  .row2{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0}
+  .pill{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+  .pill.ok{color:var(--ok);border-color:#245041}
+  .pill.bad{color:var(--bad);border-color:#4a2422}
+  .pill.warn{color:var(--warn);border-color:#4a3d20}
+  .pill.off{color:var(--faint)}
+  button{margin-left:auto;background:#1d2430;color:var(--ink);border:1px solid var(--line);
+    border-radius:7px;padding:5px 11px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+  button:hover{border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.5;cursor:default}
+  pre.receipt{margin:2px 0 0;padding:8px;background:#0b0d10;border:1px solid var(--line);border-radius:7px;
+    font-size:11.5px;line-height:1.5;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
+  .err{color:var(--bad)}
+  .empty{color:var(--dim);padding:24px 6px;text-align:center}
+  .foot{color:var(--faint);font-size:11px;padding:6px 2px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Phoenix Cycle</h1>
+  <div class="sub" id="sub">reading the registry…</div>
+</header>
+<main>
+  <ul id="rows"><li class="empty">loading…</li></ul>
+  <div class="foot" id="foot"></div>
+</main>
+<script>
+(function () {
+  var rowsEl = document.getElementById('rows');
+  var subEl = document.getElementById('sub');
+  var footEl = document.getElementById('foot');
+  var busy = null;           // the id whose run is in flight, so the list does not redraw over the receipt
+  var receipts = {};         // id -> the last receipt this page printed, kept across refreshes
+  var timer = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function ago(iso) {
+    if (!iso) return 'never run';
+    var ms = Date.now() - Date.parse(iso);
+    if (!isFinite(ms)) return 'unknown';
+    var s = Math.round(ms / 1000);
+    if (s < 90) return s + 's ago';
+    var m = Math.round(s / 60);
+    if (m < 90) return m + 'm ago';
+    var h = Math.round(m / 60);
+    if (h < 48) return h + 'h ago';
+    return Math.round(h / 24) + 'd ago';
+  }
+  function outcomeClass(o) {
+    if (o === 'ok' || o === 'repaired') return 'ok';
+    if (o === 'failed' || o === 'refused' || o === 'cancelled') return 'bad';
+    return 'warn';
+  }
+  function receiptText(r) {
+    var bits = [r.outcome + (r.ms != null ? ' in ' + r.ms + ' ms' : ''), 'at ' + (r.ended || r.started || '')];
+    if (r.error) bits.push('error: ' + r.error);
+    var d = r.detail || {};
+    if (d.url) bits.push('url: ' + d.url + (d.status ? ' → ' + d.status : '') + (d.bytes != null ? ' (' + d.bytes + ' bytes)' : ''));
+    if (d.repair) bits.push('repair: ' + d.repair.fix?.kind + ' ' + (d.repair.fix?.ok ? 'ok' : 'failed') + ' → after: ' + d.repair.after);
+    if (d.told) bits.push('told the operator: ' + (d.told.ok ? 'sent' : 'not sent'));
+    return bits.join('\n');
+  }
+
+  function draw(data) {
+    var rows = data.rows || [];
+    subEl.innerHTML = '<b>' + rows.length + '</b> entr' + (rows.length === 1 ? 'y' : 'ies') +
+      ' · <b>' + (data.enabled != null ? data.enabled : rows.filter(function (r) { return r.enabled; }).length) + '</b> on the clock' +
+      (data.running ? ' · <b>running ' + esc(data.running.id) + '</b>' : '');
+    if (!rows.length) {
+      rowsEl.innerHTML = '<li class="empty">no entries registered — a fresh install has no upkeep, and that is correct</li>';
+      return;
+    }
+    rowsEl.innerHTML = rows.map(function (r) {
+      var last = r.last;
+      var pill = last
+        ? '<span class="pill ' + outcomeClass(last.outcome) + '">' + esc(last.outcome) + '</span><span class="meta">' + esc(ago(last.ended)) + '</span>'
+        : '<span class="pill off">never run</span>';
+      var on = r.enabled ? '' : '<span class="pill off">off the clock</span>';
+      var printed = receipts[r.id];
+      return '<li class="' + (r.enabled ? '' : 'off') + '" data-id="' + esc(r.id) + '">' +
+        '<div class="top"><span class="title">' + esc(r.title || r.id) + '</span><span class="when">' + esc(r.when || '') + '</span></div>' +
+        (r.what && r.what !== r.title ? '<div class="meta">' + esc(r.what) + '</div>' : '') +
+        '<div class="act">' + esc(r.action || '') + '</div>' +
+        '<div class="row2">' + pill + on +
+          '<span class="meta">' + esc(r.owner || '') + (r.fix ? ' · repair: ' + esc(r.fix) : '') + '</span>' +
+          '<button data-run="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + (r.enabled ? 'Run now' : 'Run anyway') + '</button>' +
+        '</div>' +
+        (printed ? '<pre class="receipt">' + esc(receiptText(printed)) + '</pre>' : '') +
+      '</li>';
+    }).join('');
+  }
+
+  function load() {
+    if (busy) return;   // a run owns the screen until its receipt is printed
+    fetch('/api/entries', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(draw)
+      .catch(function (e) { subEl.innerHTML = '<span class="err">the door did not answer: ' + esc(e.message) + '</span>'; });
+  }
+
+  function run(id, btn) {
+    if (busy) return;
+    busy = id;
+    btn.disabled = true;
+    btn.textContent = 'running…';
+    fetch('/api/run/' + encodeURIComponent(id), { method: 'POST', headers: { 'content-type': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (body) {
+        if (!body.ok) throw new Error(body.error || 'run refused');
+        receipts[id] = body.receipt;
+        if (body.note) receipts[id].note = body.note;
+      })
+      .catch(function (e) {
+        receipts[id] = { outcome: 'refused', error: e.message, ended: new Date().toISOString() };
+      })
+      .then(function () { busy = null; load(); });
+  }
+
+  rowsEl.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('button[data-run]');
+    if (!btn) return;
+    run(btn.getAttribute('data-run'), btn);
+  });
+
+  load();
+  timer = setInterval(load, 10000);
+  window.addEventListener('beforeunload', function () { clearInterval(timer); });
+})();
+</script>
+</body>
+</html>
