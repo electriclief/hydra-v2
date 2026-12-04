@@ -164,7 +164,8 @@ async function runTests() {
   const handler = createEventHandler({ logPath: path.join(dir, "events.log"), purgeIntervalMs: 0 });
   handler.start();
   handler.register("ping-demo", () => "pong");
-  const server = createMcpServer({ registry: createMcpRegistry(handler) });
+  const registry = createMcpRegistry(handler);
+  const server = createMcpServer({ registry });
   const httpServer = http.createServer((req, res) => {
     if (req.url?.startsWith("/mcp")) {
       void server.handle(req, res);
@@ -197,10 +198,12 @@ async function runTests() {
   ok("a notification answers 202 with no body", note.status === 202, String(note.status));
   const list = await call({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": String(session) });
   const tools = list.body.result?.tools ?? [];
+  const served = tools.map((t) => t.name);
+  const expected = registry.list().map((t) => t.name);
   ok(
-    "tools/list advertises the registry",
-    tools.length === 8 && tools.some((t) => t.name === "event_trigger") && tools.some((t) => t.name === "hydra_tot"),
-    tools.map((t) => t.name).join(",")
+    "tools/list advertises exactly the registry",
+    JSON.stringify(served) === JSON.stringify(expected) && served.includes("event_trigger"),
+    `served ${served.join(",")} vs registry ${expected.join(",")}`
   );
   const callRes = await call({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "event_trigger", arguments: { name: "ping-demo" } } }, { "mcp-session-id": String(session) });
   const callBody = callRes.body;

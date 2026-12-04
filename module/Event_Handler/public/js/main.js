@@ -50,39 +50,6 @@ async function startWrapper(options = {}) {
     maxBytes: full.maxBytes
   });
   handler.start();
-
-  // ── the version events, as an EVENT and not a hidden cron ───────────────────────────────────────────────────────────
-  // "Is this node on the latest pull from github" is a question anyone may ask: the operator from the Menu, an agent over
-  // MCP, or Phoenix on a beat. It goes through this door so the log records WHO asked and what came back. Join answers it,
-  // because Join owns the shelf - so Join owns "is my shelf current", and it publishes node.<ref>.version either way.
-  const JOIN = (process.env.EH_JOIN ?? "http://127.0.0.1:8131").replace(/\/$/, "");
-  const callJoin = async (pathname) => {
-    const r = await fetch(`${JOIN}${pathname}`, {
-      method: pathname.includes("/pull") ? "POST" : "GET",
-      headers: { "content-type": "application/json" },
-      signal: AbortSignal.timeout(180000)
-    });
-    const body = await r.json().catch(() => ({}));
-    return { status: r.status, ...body };
-  };
-  handler.register("version.check", () => callJoin("/api/version"), {
-    description: "Ask Join what this node runs vs origin/main on github; Join publishes node.<ref>.version."
-  });
-  handler.register("version.pull", () => callJoin("/api/version/pull"), {
-    description: "Fast-forward this node to origin/main and publish node.<ref>.version; refuses on a dirty tree or a conflict."
-  });
-  // ── upkeep failures, on the palette ─────────────────────────────────────────────────────────────────────────────────
-  // The Phoenix Cycle already puts a card on Echidna's board for every failed entry, and asks her for one turn when the
-  // entry declares a repair. This event is not a second delivery path — it is the RECORD: anything watching the palette
-  // (a person, an agent over MCP, another node) can see that upkeep failed without reading the controller's files, and
-  // the log says when. It deliberately does not duplicate the card.
-  handler.register("phoenix.entry.failed", (payload) => {
-    const p = payload || {};
-    return { ok: true, noted: true, id: p.id ?? null, owner: p.owner ?? null,
-             outcome: p.outcome ?? null, fixable: Boolean(p.fix) };
-  }, {
-    description: "A Phoenix Cycle entry failed. Payload {id, owner, outcome, detail, fix}. Recorded here; the board card and any agent turn are raised by the controller."
-  });
   const api = await startApiServer({
     handler,
     port: full.port,
