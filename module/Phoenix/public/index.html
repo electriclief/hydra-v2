@@ -36,6 +36,12 @@
   .pill.bad{color:var(--bad);border-color:#4a2422}
   .pill.warn{color:var(--warn);border-color:#4a3d20}
   .pill.off{color:var(--faint)}
+  /* WHICH KIND OF ENTRY, AND WHICH CYCLE. BOOT runs once at door start; TIC runs on the beat. The scope pill repeats on
+     every row because a row is what a person quotes back, and "which cycle ran this" must not need the port. */
+  .pill.boot{color:var(--warn);border-color:#4a3d20}
+  .pill.tic{color:var(--accent);border-color:#2a3a52}
+  .pill.scope{color:var(--ink);border-color:#39424f}
+  .tier{color:var(--accent);font-weight:600}
   button{margin-left:auto;background:#1d2430;color:var(--ink);border:1px solid var(--line);
     border-radius:7px;padding:5px 11px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
   button:hover{border-color:var(--accent);color:#fff}
@@ -49,7 +55,7 @@
 </head>
 <body>
 <header>
-  <h1>Phoenix Cycle</h1>
+  <h1>Phoenix Cycle <span class="tier" id="tier">—</span></h1>
   <div class="sub" id="sub">reading the registry…</div>
 </header>
 <main>
@@ -99,11 +105,22 @@
 
   function draw(data) {
     var rows = data.rows || [];
-    subEl.innerHTML = '<b>' + rows.length + '</b> entr' + (rows.length === 1 ? 'y' : 'ies') +
+    // WHICH CYCLE THIS IS, in the header, from the door's own answer - never a hardcoded word in the page: the same file
+    // is served by the node book (:8146) and the LAN book (:8149), so a fixed label would be wrong on one of them.
+    var scope = data.scope === 'lan' ? 'LAN LEVEL' : 'NODE LEVEL';
+    var tierEl = document.getElementById('tier');
+    if (tierEl) tierEl.textContent = '— ' + scope;
+    document.title = 'Phoenix Cycle — ' + scope;
+    var boots = rows.filter(function (r) { return r.runs === 'boot'; }).length;
+    var tics = rows.filter(function (r) { return r.runs === 'tic'; }).length;
+    subEl.innerHTML = '<b>' + esc(scope) + '</b>' +
+      (data.book ? ' · book <b>' + esc(data.book) + '</b>' : '') +
+      ' · <b>' + rows.length + '</b> entr' + (rows.length === 1 ? 'y' : 'ies') +
       ' · <b>' + (data.enabled != null ? data.enabled : rows.filter(function (r) { return r.enabled; }).length) + '</b> on the clock' +
+      ' · <b>' + boots + '</b> boot · <b>' + tics + '</b> tic' +
       (data.running ? ' · <b>running ' + esc(data.running.id) + '</b>' : '');
     if (!rows.length) {
-      rowsEl.innerHTML = '<li class="empty">no entries registered — a fresh install has no upkeep, and that is correct</li>';
+      rowsEl.innerHTML = '<li class="empty">no entries registered in the ' + esc(scope) + ' book — a fresh install has no upkeep, and that is correct</li>';
       return;
     }
     rowsEl.innerHTML = rows.map(function (r) {
@@ -112,12 +129,17 @@
         ? '<span class="pill ' + outcomeClass(last.outcome) + '">' + esc(last.outcome) + '</span><span class="meta">' + esc(ago(last.ended)) + '</span>'
         : '<span class="pill off">never run</span>';
       var on = r.enabled ? '' : '<span class="pill off">off the clock</span>';
+      // BOOT = once, at door start, in order. TIC = on the beat. Two words the operator asked for, on the row itself.
+      var runPill = r.runs === 'boot' ? '<span class="pill boot">BOOT</span>'
+        : r.runs === 'tic' ? '<span class="pill tic">TIC</span>'
+        : '<span class="pill off">no trigger</span>';
+      var scopePill = '<span class="pill scope">' + esc(r.scope || '') + '</span>';
       var printed = receipts[r.id];
       return '<li class="' + (r.enabled ? '' : 'off') + '" data-id="' + esc(r.id) + '">' +
         '<div class="top"><span class="title">' + esc(r.title || r.id) + '</span><span class="when">' + esc(r.when || '') + '</span></div>' +
         (r.what && r.what !== r.title ? '<div class="meta">' + esc(r.what) + '</div>' : '') +
         '<div class="act">' + esc(r.action || '') + '</div>' +
-        '<div class="row2">' + pill + on +
+        '<div class="row2">' + runPill + scopePill + pill + on +
           '<span class="meta">' + esc(r.owner || '') + (r.fix ? ' · repair: ' + esc(r.fix) : '') + '</span>' +
           '<button data-run="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + (r.enabled ? 'Run now' : 'Run anyway') + '</button>' +
         '</div>' +

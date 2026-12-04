@@ -1085,10 +1085,10 @@ main > .section:last-of-type { margin-bottom: 0; }
   <main>
     <header class="hero">
       <svg class="sigil" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="ring" cx="60" cy="60" r="54" style="opacity:.18;--len:340"/><path class="arc" style="--len:142" d="M67.5 113.5 A54 54 0 0 1 27.5 16.9"/><path class="arc" style="--len:54" d="M45.7 97.3 A40 40 0 0 1 20.5 53.7"/><path class="arc" style="--len:39" d="M47.7 35.9 A27 27 0 0 1 82.4 44.9"/><circle class="dot" cx="67.5" cy="113.5" r="1.9"/><circle class="dot" cx="17.4" cy="93.2" r="1.9"/><circle class="dot" cx="9.9" cy="39.8" r="1.9"/><circle class="dot" cx="52.5" cy="6.5" r="1.9"/><circle class="dot" cx="102.6" cy="26.8" r="1.9"/><circle class="inner" cx="60" cy="60" r="14"/><text class="glyph" x="60" y="66">PH</text></svg>
-      <p class="kicker">the upkeep registry · door on :8146</p>
+      <p class="kicker">the upkeep registry · node :8146 · lan :8149</p>
       <h1>Phoenix</h1>
       
-      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8146</dd></div><div><dt>needs</dt><dd>2</dd></div><div><dt>gives</dt><dd>5</dd></div></dl>
+      <dl class="facts"><div><dt>kind</dt><dd>door</dd></div><div><dt>port</dt><dd class="accent">8146 · 8149</dd></div><div><dt>scope</dt><dd>node · lan</dd></div><div><dt>needs</dt><dd>2</dd></div><div><dt>gives</dt><dd>5</dd></div></dl>
     </header>
 
     <section id="summary" class="section"><h2><span class="n">01</span>Summary<span class="aside">what it is for</span></h2><p class="lede">Phoenix does not know what maintenance is. It is a registry that runs entries their owners register, the same way
@@ -1104,6 +1104,21 @@ registered has nothing to do, and says so instead of inventing work.</p></sectio
 <p>Each entry carries both surfaces on purpose: the beat is its trigger, and the same door answers for it over HTTP. A
 thread-only entry would be an invisible background process (forbidden here) and a port-only entry needs a caller to
 remember it, which is the thing this module removes.</p>
+<h2>Which cycle is this — NODE LEVEL or LAN LEVEL</h2>
+<p>The same code runs twice on this box, and the book it was launched with is the only thing that makes it a different
+cycle. Both pages used to say just "Phoenix Cycle", so "which cycle ran this" was a guess; now the scope is named in
+the header, on every row and on every receipt.</p>
+<table>
+<tr><th>instance</th><th>book</th><th>scope</th><th>publishes</th></tr>
+<tr><td><code>:8146</code>, the door the shell starts</td><td><code>data/registry.json</code></td><td><code>node</code> — <b>NODE LEVEL</b></td><td><code>node.&lt;ref&gt;.upkeep</code>, one <code>node.&lt;ref&gt;.entry.&lt;id&gt;</code> per check</td></tr>
+<tr><td><code>:8149</code>, launched with <code>--state …</code> and <code>PHOENIX_DATA=data-lan</code></td><td><code>data-lan/registry.json</code></td><td><code>lan</code> — <b>LAN LEVEL</b></td><td><code>lan.cycle</code>, one <code>lan.entry.&lt;id&gt;</code> per check</td></tr>
+</table>
+<p>Scope is derived from the launch line — a set <code>--state</code> <em>is</em> the LAN tier — and may be declared
+outright with <code>--scope node|lan</code> (or <code>PHOENIX_SCOPE</code>). It travels on <code>/health</code>
+(<code>scope</code>, <code>scopeLabel</code>, <code>book</code>), on every <code>/api/entries</code> row and on every
+receipt, so a receipt read next week does not need the port it was fetched from. The LAN cycle is the master clock: one
+LAN beat carries one <code>beatId</code>, calls each node's <code>/api/tick</code>, and a governed child stands its own
+timer down. Scope says which tier a row belongs to; it never changes what the entry does.</p>
 <h2>What an entry is</h2>
 <table>
 <tr><th>field</th><th>meaning</th></tr>
@@ -1115,6 +1130,17 @@ remember it, which is the thing this module removes.</p>
 <tr><td><code>lease_s</code></td><td>5–3600 seconds, default 120. An overrun is aborted and recorded as <code>cancelled</code>, never left hanging.</td></tr>
 <tr><td><code>enabled</code></td><td><code>false</code> keeps the declaration and stops the work — how an entry is parked without being lost</td></tr>
 </table>
+<h2>BOOT or TIC — the only two kinds of entry</h2>
+<p>Every row on the page carries one of these two words, derived from its trigger, and the summary line counts them:</p>
+<table>
+<tr><th>word</th><th>declared as</th><th>when it runs</th></tr>
+<tr><td><b>BOOT</b></td><td><code>trigger: {boot: true}</code> plus an <code>order</code></td><td>once, when the door starts, in ascending order, before the first beat — the start sequence as a list you can read</td></tr>
+<tr><td><b>TIC</b></td><td><code>trigger: {every: "10m"}</code> or <code>{on: "event"}</code></td><td>on the beat, when the interval or the event arrives</td></tr>
+</table>
+<p>A row with neither trigger reads <b>no trigger</b> rather than a blank, because a declaration nobody can act on is a
+decision to surface, not to hide. A TIC entry that should run <em>only if a condition holds</em> is not implemented in
+this build: today the beat decides <b>when</b>, never <b>whether</b>. That gap is filed as train <code>bfcc8f9f</code>
+("The boot sequence is data"), which also carries the rule that a TIC entry must declare the condition its beat tests.</p>
 <h2>Receipts, not silence</h2>
 <p>Every run appends one line to <code>data/receipts/&lt;id&gt;.jsonl</code>: start, end, ms, outcome
 (<code>ok</code> · <code>failed</code> · <code>cancelled</code> · <code>skipped</code> · <code>refused</code>), detail and
@@ -1132,8 +1158,8 @@ receipt too — a bad trigger does not disappear at 3am, it shows up as the reas
 <table>
 <tr><th>gives</th><th>to</th><th>shape</th></tr>
 <tr><td><code>GET /</code></td><td>the operator's window</td><td>the upkeep book as rows: what each entry does, when it runs, its last outcome, and a Run button per row</td></tr>
-<tr><td><code>GET /health</code></td><td>the LAN, Echidna's board</td><td>interval, entries, beats, <code>nextBeatInMs</code>, last beat, last manual run</td></tr>
-<tr><td><code>GET /api/entries</code></td><td>a display</td><td>every entry with its title, what it does, when it runs, its action, and its last receipt</td></tr>
+<tr><td><code>GET /health</code></td><td>the LAN, Echidna's board</td><td><code>scope</code> + <code>scopeLabel</code> + <code>book</code>, interval, entries, beats, <code>nextBeatInMs</code>, last beat, last manual run</td></tr>
+<tr><td><code>GET /api/entries</code></td><td>a display</td><td>every entry with its title, what it does, <code>runs</code> (<code>boot</code>/<code>tic</code>), <code>scope</code>, when it runs, its action, and its last receipt</td></tr>
 <tr><td><code>POST /api/register</code></td><td>an owning module</td><td>validated entry; unknown triggers refused with a reason</td></tr>
 <tr><td><code>POST /api/run/:id</code></td><td>an operator</td><td>runs THAT ONE entry under its own lease and returns the receipt inline — never a whole beat; a second run while one is in flight answers <code>409</code></td></tr>
 <tr><td><code>POST /api/tick</code></td><td>an operator</td><td>fires the due list now, without waiting for the beat</td></tr>

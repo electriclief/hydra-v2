@@ -56,6 +56,19 @@ const TELLMOM = (argOf('tellmom', process.env.PHOENIX_TELLMOM ?? 'http://127.0.0
 // Where this cycle publishes itself, if anywhere. Empty means a plain node cycle; set it and the same code is the
 // LAN-tier cycle: lan.cycle plus one lan.entry.<id> per check, so the fleet's heartbeat is a state path, not a page.
 const STATE_URL = (argOf('state', process.env.PHOENIX_STATE ?? '')).replace(/\/$/, '');
+// SCOPE, NAMED ON EVERY ROW AND EVERY RECEIPT. The same code runs twice on this box - the node book (data/, :8146) and
+// the LAN book (data-lan, :8149 with --state) - and both pages used to say only "Phoenix Cycle", so "which cycle ran
+// this" was a guess. Scope is a property of the INSTANCE, derived from how it was launched (a set --state is the LAN
+// tier), never a per-entry invention; --scope / PHOENIX_SCOPE exists only to make a tier instance say what it is when
+// the launch line alone is not enough. The operator's words: "should be noted this is NODE LEVEL ... there sould also
+// be a lan level Phoenix cycle".
+const SCOPE = (() => {
+  const declared = String(argOf('scope', process.env.PHOENIX_SCOPE ?? '')).trim().toLowerCase();
+  if (declared === 'lan' || declared === 'node') return declared;
+  if (declared) throw new Error(`scope must be 'node' or 'lan', not '${declared}'`);
+  return STATE_URL ? 'lan' : 'node';
+})();
+const SCOPE_LABEL = SCOPE === 'lan' ? 'LAN LEVEL' : 'NODE LEVEL';
 // DECLARED GOVERNOR. A node that is launched under a parent's clock says so at launch instead of waiting to be observed:
 // it withholds its own startup beat and its timer, and beats only when the parent calls /api/tick. Observed governing
 // (the last tick's arrival) still works without the flag - the flag is for the node that should never start its own.
@@ -493,6 +506,9 @@ async function runEntry(entry) {
     id: entry.id,
     owner: entry.owner,
     kind: entry.kind,
+    // which cycle ran this: a receipt read next week must not need the port it was fetched from
+    scope: SCOPE,
+    runs: runsOf(entry),
     started,
     ended: nowIso(),
     ms: Date.now() - t0,
@@ -780,6 +796,21 @@ function readBody(req) {
   });
 }
 
+/**
+ * BOOT or TIC — the operator's two words, and the only two kinds of entry there are.
+ *   BOOT  runs ONCE, when the door starts, in `order`. It is a labelled step of the start sequence.
+ *   TIC   runs on the beat: when its `every` interval (or `on` event) arrives.
+ * The distinction is derived from the trigger, never stored twice, so an entry cannot be a boot chunk and a ticker at
+ * the same time. 'never' is its own answer: a declaration with no trigger is a decision nobody can act on, and the page
+ * must say that rather than leave a blank column.
+ */
+function runsOf(entry) {
+  const t = entry.trigger || {};
+  if (t.boot === true) return 'boot';
+  if (t.every || t.on) return 'tic';
+  return 'never';
+}
+
 /** One line of plain English for WHEN an entry runs — the operator reads this, not the trigger object. */
 function humanWhen(entry) {
   const t = entry.trigger || {};
@@ -821,6 +852,10 @@ const server = http.createServer(async (req, res) => {
       const nextIn = lastBeatAt ? Math.max(0, EVERY_MIN * 60000 - (Date.now() - lastBeatAt)) : 0;
       sendJson(res, 200, {
         ok: true,
+        // WHICH CYCLE THIS IS. Both tiers answer /health on this box, so an unlabelled answer is a guess.
+        scope: SCOPE,
+        scopeLabel: SCOPE_LABEL,
+        book: path.relative(MODULE, DATA).replace(/\\/g, '/'),
         everyMin: EVERY_MIN,
         entries: entries.length,
         enabled: entries.filter((e) => e.enabled !== false).length,
@@ -868,6 +903,9 @@ const server = http.createServer(async (req, res) => {
         title: entry.title || entry.id,
         what: entry.what || entry.title || entry.id,
         kind: entry.kind,
+        // BOOT (once, at door start) or TIC (on the beat) — and the tier this row belongs to, on the row itself
+        runs: runsOf(entry),
+        scope: SCOPE,
         when: humanWhen(entry),
         trigger: entry.trigger,
         action: actionSummary(entry),
@@ -876,7 +914,10 @@ const server = http.createServer(async (req, res) => {
         enabled: entry.enabled !== false,
         last: lastReceipt(entry.id),
       }));
-      sendJson(res, 200, { ok: true, count: rows.length, enabled: rows.filter((r) => r.enabled).length, running: manualRun, rows });
+      sendJson(res, 200, {
+        ok: true, scope: SCOPE, scopeLabel: SCOPE_LABEL, book: path.relative(MODULE, DATA).replace(/\\/g, '/'),
+        count: rows.length, enabled: rows.filter((r) => r.enabled).length, running: manualRun, rows,
+      });
       return;
     }
 
