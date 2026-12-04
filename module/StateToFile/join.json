@@ -1,11 +1,12 @@
 {
   "name": "StateToFile",
   "kind": "door",
-  "port": 8151,
+  "port": 8169,
   "start": "\"%LOCALAPPDATA%\\hermes\\node\\node.exe\" src/main.js",
-  "wiredAtBoot": false,
+  "wiredAtBoot": true,
   "deps": [
     "State"
   ],
-  "what": "Writes what the registry holds into ONE atomic snapshot file, so a node that boots into an empty room can be handed its pointer table back. The file is never the truth: the registry is."
+  "what": "Writes what the registry holds into ONE atomic snapshot file, so a node that boots into an empty room can be handed its pointer table back. The file is never the truth: the registry is.",
+  "note": "port moved 8151 -> 8169 (2026-12-03). Two collisions on the way, both the same shape: 8151 has been HermesService's port since 2026-11-28, and 8168 is AppPlug's declared port in its own join.json - a door that binds another module's declared port means that module can never bind again while every /health on it still answers 200. Both tables carry statetofile-8169, writing <shelf>/data/state-snapshot.json, the same path the StateFromFile row passes."
 }

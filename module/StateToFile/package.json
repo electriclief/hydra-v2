@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Snapshot writer",
   "scripts": {
-    "start": "node src/main.js --port 8151",
+    "start": "node src/main.js --port 8169",
     "selftest": "node selftest.mjs",
     "test": "node selftest.mjs"
   }

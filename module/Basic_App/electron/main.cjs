@@ -54,6 +54,9 @@ const loadShelf = (rel) => import(pathToFileURL(path.join(SHELF, rel)).href);
 // instead of a loose black window on the desktop. This is not a launcher script's
 // job any more: start-hydra.cmd is for headless debugging only.
 const NODE = process.env.HYDRA_NODE || 'node';
+// ONE path for the persistence pair: their own defaults name different files, and a reader pointed at a file nobody
+// writes reports "nothing to replay" while the writer's snapshot sits one folder over.
+const SNAPSHOT = path.join(SHELF, '..', 'data', 'state-snapshot.json');
 const DOOR_TABLE = [
   { key: 'state',     dir: 'State',           port: 8127 },
   // THE LAN RUNG IS A DOOR OF THE SAME CODE, ONE LEVEL UP. It holds no facts of its own: Mirror republishes into it,
@@ -75,6 +78,13 @@ const DOOR_TABLE = [
   // The root claim is OPT-IN and we opt in: with it off the resolver answers /health while publishing nothing, and the
   // node's own branch is whatever the board replayed last time — a frozen cycle that reads as a healthy door.
   { key: 'resolver', dir: 'StateResolver', port: 8136, script: 'src/main.js', args: ['--root-claim'] },
+  // THE PERSISTENCE PAIR. The reader replays yesterday's snapshot into a registry that may have come up empty; the
+  // writer then snapshots the reconciled board. Neither had a row in either table, and the writer's declared port was
+  // HermesService's (:8151) — so on this boot path too the pair was a documented door that is absent at the port.
+  // The wave launches both at once, which is safe because the writer refuses an empty registry (it would otherwise
+  // stamp a near-empty board over the phone book the reader is about to read).
+  { key: 'statefromfile', dir: 'StateFromFile', port: 8167, script: 'src/main.js', args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--auto'] },
+  { key: 'statetofile', dir: 'StateToFile', port: 8169, script: 'src/main.js', args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--every', '60'] },
   { key: 'mirror', dir: 'Mirror', port: 8137, script: 'src/main.js' },
   // Echidna is the agent's FACE, not the Menu's child: it is its own door so the Menu (or any node) can display
   // it, and so the talk thread keeps existing when the Menu is closed.

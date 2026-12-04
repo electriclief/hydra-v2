@@ -59,6 +59,9 @@ module/Echidna/data/monitor.json
 data/snapshots/
 module/StateToFile/data/
 module/StateFromFile/data/
+# the one file the pair shares at the shelf root, now that both launch rows name this path instead of their own folders
+data/state-snapshot.json
+data/state-snapshot.json.*.tmp
 
 # runtime state that belongs to a box, not to the source tree
 module/Access/data/runs.jsonl

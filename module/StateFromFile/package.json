@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Snapshot reader",
   "scripts": {
-    "start": "node src/main.js --port 8152",
+    "start": "node src/main.js --port 8167",
     "selftest": "node selftest.mjs",
     "test": "node selftest.mjs"
   }

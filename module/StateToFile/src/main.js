@@ -101,6 +101,18 @@ export async function writeSnapshot(reason = 'timer') {
     stats.lastError = `${got.why} ${got.detail}`;
     return { ok: false, ...got };
   }
+  // AN EMPTY REGISTRY MUST NOT EAT A GOOD FILE. A registry answers with zero entries for the first second of a cold
+  // boot, and the writer taking its 'boot' snapshot in that window would replace a full phone book with an empty one —
+  // after which the reader has nothing to replay, which is the exact failure this pair exists to prevent. Keep the last
+  // good file and say so; a zero-entry write is allowed only when there is nothing to lose.
+  if (got.entries.length === 0) {
+    let had = 0;
+    try { had = Number(JSON.parse(fs.readFileSync(FILE, 'utf8'))?.count) || 0; } catch { /* no file yet, or a torn one */ }
+    if (had > 0) {
+      stats.lastError = `refused: registry is empty but ${FILE} holds ${had} entries`;
+      return { ok: false, why: 'empty_registry', detail: FILE, kept: had };
+    }
+  }
   const doc = {
     version: 1,
     kind: 'state-snapshot',

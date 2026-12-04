@@ -44,7 +44,7 @@ function fakeState(entries) {
     return json(404, { ok: false });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
-    resolve({ base: `http://127.0.0.1:${server.address().port}`, set: (n, v) => store.set(n, v), close: () => new Promise((r) => server.close(r)) });
+    resolve({ base: `http://127.0.0.1:${server.address().port}`, set: (n, v) => store.set(n, v), clear: () => store.clear(), close: () => new Promise((r) => server.close(r)) });
   }));
 }
 
@@ -76,6 +76,12 @@ async function main() {
   const second = await mod.writeSnapshot('again');
   const doc2 = JSON.parse(fs.readFileSync(tmpFile, 'utf8'));
   ok('a second write replaces the file rather than appending', second.ok === true && doc2.count === 4 && doc2.reason === 'again', JSON.stringify({ n: doc2.count, reason: doc2.reason }));
+
+  // The cold-boot window: a registry that answers with nothing must not cost the phone book it is there to keep.
+  reg.clear();
+  const eaten = await mod.writeSnapshot('empty');
+  ok('an empty registry is refused, not written', eaten.ok === false && eaten.why === 'empty_registry' && eaten.kept === 4, JSON.stringify(eaten));
+  ok('  …and the good snapshot survives it', JSON.parse(fs.readFileSync(tmpFile, 'utf8')).count === 4);
 
   await reg.close();
   const dead = await mod.writeSnapshot('dead');

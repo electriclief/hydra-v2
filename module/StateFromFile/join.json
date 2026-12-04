@@ -3,10 +3,10 @@
  "kind": "door",
  "port": 8167,
  "start": "\"%LOCALAPPDATA%\\hermes\\node\\node.exe\" src/main.js",
- "wiredAtBoot": false,
+ "wiredAtBoot": true,
  "deps": [
   "State"
  ],
  "what": "Replays a snapshot into a registry as registrations. Skips what a live owner already publishes, never restores a role, and answers a torn file with the path instead of an empty LAN.",
- "note": "port moved 8152 -> 8167: the LAN tier instance owns 8152 at runtime (lansched-8152 / lanphoenix-8156)"
+ "note": "port moved 8152 -> 8167: the LAN tier instance owns 8152 at runtime (lansched-8152 / lanphoenix-8156). Reads <shelf>/data/state-snapshot.json - the exact path the writer row passes - because the two defaults pointed at different files, which reads as 'nothing to replay' while the writer's snapshot sits beside it."
 }

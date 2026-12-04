@@ -31,6 +31,11 @@ const DOORS = {
   stateUrl: process.env.BASIC_STATE_URL || 'http://127.0.0.1:8127',
 };
 
+// The persistence pair writes and reads ONE file, and their own defaults name different ones (StateToFile names it per
+// writer, StateFromFile calls it state-snapshot.json) — two paths read as "the reader has nothing to replay" while the
+// writer's snapshot sits in the next folder. Both rows name the same absolute path.
+const SNAPSHOT = path.join(path.dirname(MODULE), 'data', 'state-snapshot.json');
+
 // Echidna's two doors are deliberately absent: one Echidna per LAN, and this node is a service node.
 const DOOR_TABLE = [
   // The node publishes its own root at boot and keeps one board file per writer, replayed before the port opens: a
@@ -40,6 +45,13 @@ const DOOR_TABLE = [
   { key: 'rm', dir: 'ResourceManager', port: 8129 },
   { key: 'join', dir: 'Join', port: 8131 },
   { key: 'resolver', dir: 'StateResolver', port: 8136, args: ['--root-claim'] },
+  // THE PERSISTENCE PAIR, in the wave at last. The reader comes first: it replays yesterday's snapshot into a registry
+  // that may have come up empty, and only then does the writer snapshot the reconciled board — writer-first would
+  // replace the phone book with the near-empty board it is about to hand back. Neither door was on any launch table,
+  // and the writer's declared port was HermesService's (:8151), so the pair could not have bound at boot even then:
+  // a documented door that is absent at the port, which at a port is indistinguishable from a crash.
+  { key: 'statefromfile', dir: 'StateFromFile', port: 8167, args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--auto'] },
+  { key: 'statetofile', dir: 'StateToFile', port: 8169, args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--every', '60'] },
   // The LAN rung: the same State door one level up, memory-only (Mirror republishes into it every tick), plus the LAN
   // beat that runs the data-lan book. Both were built in November and neither was on any boot list.
   { key: 'lanstate', dir: 'State', port: 8148 },
