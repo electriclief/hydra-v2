@@ -7,6 +7,7 @@
  */
 
 import type { ThoughtNode } from './types.js';
+import { toMs } from './time.js';
 
 export const REF_RE = /^[0-9a-f]{8}$/;
 
@@ -68,7 +69,7 @@ export function isReady(nodes: ThoughtNode[], node: ThoughtNode, now: number): b
 export function frontier(nodes: ThoughtNode[], now: number): ThoughtNode[] {
   return nodes
     .filter((node) => isReady(nodes, node, now))
-    .sort((a, b) => a.touched - b.touched);
+    .sort((a, b) => toMs(a.touched) - toMs(b.touched));
 }
 
 /**

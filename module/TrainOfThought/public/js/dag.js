@@ -1,3 +1,4 @@
+import { toMs } from "./time.js";
 const REF_RE = /^[0-9a-f]{8}$/;
 function byRef(nodes) {
   const map = /* @__PURE__ */ new Map();
@@ -41,7 +42,7 @@ function isReady(nodes, node, now) {
   return depsSettled(nodes, node).ok;
 }
 function frontier(nodes, now) {
-  return nodes.filter((node) => isReady(nodes, node, now)).sort((a, b) => a.touched - b.touched);
+  return nodes.filter((node) => isReady(nodes, node, now)).sort((a, b) => toMs(a.touched) - toMs(b.touched));
 }
 function whyStuck(nodes, now) {
   const out = { claimed: 0, notActive: 0, noAction: 0, waitingOnDeps: 0, ready: 0 };

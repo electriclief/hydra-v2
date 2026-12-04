@@ -142,6 +142,37 @@ store.reopen(a.ref, 'hermes', 'the roster needs .139 re-probed');
 eq('reopening clears the archive marker', [store.find(a.ref)?.state, store.find(a.ref)?.closed], ['active', undefined]);
 eq('reopening puts the node back before its dependants', store.ready().map((node) => node.ref), [a.ref]);
 
+// ---------------------------------------------------------------- one time shape
+// Older sessions filed ISO strings; newer ones file epoch ms. A comparator handed both returns NaN and does not sort,
+// which left the brief's head on whichever node the file happened to list first (measured 2026-12-04).
+console.log('\none time shape');
+
+const mixedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tot-mixed-'));
+const mixedFile = path.join(mixedDir, 'thoughts.json');
+fs.writeFileSync(
+  mixedFile,
+  JSON.stringify({
+    version: 1,
+    nodes: [
+      {
+        ref: 'aaaabbbb', title: 'older, ISO touched', intent: '', state: 'active', deps: [], next: ['x'], tags: [],
+        trail: [{ at: '2026-12-03T20:38:01.000Z', kind: 'note', text: 'old', by: 'hermes' }],
+        created: '2026-12-03T20:38:01.000Z', touched: '2026-12-03T20:38:01.000Z',
+      },
+      {
+        ref: 'ccccdddd', title: 'newer, epoch touched', intent: '', state: 'active', deps: [], next: ['y'], tags: [],
+        trail: [{ at: 1796354522608, kind: 'note', text: 'new', by: 'hermes' }],
+        created: 1796354522608, touched: 1796354522608,
+      },
+    ],
+  }),
+);
+const mixed = new ThoughtStore({ file: mixedFile, now: () => clock });
+ok('times: an ISO string and an epoch number both load as numbers', mixed.nodes.every((n) => typeof n.touched === 'number' && n.touched > 0), JSON.stringify(mixed.nodes.map((n) => n.touched)));
+ok('times: the old trail row is normalised, not dropped', mixed.find('aaaabbbb')?.trail.length === 1 && mixed.find('aaaabbbb')?.trail[0].at === Date.parse('2026-12-03T20:38:01.000Z'));
+const byNewest = mixed.nodes.slice().sort((x, y) => y.touched - x.touched);
+ok('times: newest-first ordering survives the mixed shapes', byNewest[0].ref === 'ccccdddd', byNewest.map((n) => n.ref).join(','));
+
 // ---------------------------------------------------------------- Phoenix Cycle seam
 
 console.log('\nphoenix cycle seam');

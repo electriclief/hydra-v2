@@ -13,6 +13,16 @@ class ThoughtError extends Error {
 }
 const STATES = ["active", "parked", "blocked", "done"];
 const KINDS = ["session", "note", "decision", "event", "claim", "state"];
+import { toMs } from "./time.js";
+function normalizeNode(raw) {
+  const node = { ...raw, created: toMs(raw.created), touched: toMs(raw.touched) };
+  node.trail = Array.isArray(raw.trail) ? raw.trail.map(
+    (entry) => typeof entry === "string" ? { at: 0, kind: "note", text: entry, by: "unknown" } : { ...entry, at: toMs(entry.at) }
+  ) : [];
+  if (node.claimed) node.claimed = { ...node.claimed, at: toMs(node.claimed.at), expiresAt: toMs(node.claimed.expiresAt) };
+  if (node.closed) node.closed = { ...node.closed, at: toMs(node.closed.at) };
+  return node;
+}
 function newRef() {
   return randomBytes(4).toString("hex");
 }
@@ -35,7 +45,7 @@ class ThoughtStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, "utf8"));
       if (!raw || !Array.isArray(raw.nodes)) return { version: 1, nodes: [] };
-      return { version: 1, nodes: raw.nodes };
+      return { version: 1, nodes: raw.nodes.map(normalizeNode) };
     } catch {
       return { version: 1, nodes: [] };
     }
@@ -291,6 +301,7 @@ function unique(list) {
 export {
   ThoughtError,
   ThoughtStore,
-  newRef
+  newRef,
+  toMs
 };
 //# sourceMappingURL=store.js.map

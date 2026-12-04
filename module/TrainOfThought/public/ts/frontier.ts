@@ -18,6 +18,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ThoughtNode } from './types.js';
 import { claimLive, depsSettled, frontier, isReady, whyStuck } from './dag.js';
+import { toMs } from './time.js';
 
 export interface FrontierRowOut {
   ref: string;
@@ -67,7 +68,11 @@ function row(nodes: ThoughtNode[], node: ThoughtNode): FrontierRowOut {
 /** The snapshot a new session should see: what it can take up now, and what is stuck and why. */
 export function snapshot(nodes: ThoughtNode[], storeLabel = 'thoughts.json'): FrontierSnapshot {
   const now = Date.now();
-  const ready = frontier(nodes, now);
+  // THE BRIEF'S HEAD IS THE TRAIN A SESSION LAST MOVED. /api/next hands out the frontier oldest-first (fairness for
+  // work that has waited), but the brief is what a session reads to answer "what was I serving", so its takeUp list is
+  // newest-touched first — the same rule /api/brief uses. Before this the file was in raw store order, so a node filed
+  // hours ago could sit above the one being worked.
+  const ready = frontier(nodes, now).slice().sort((a, b) => toMs(b.touched) - toMs(a.touched));
   const stuckRows: FrontierStuckRow[] = [];
   for (const node of nodes) {
     if (node.state === 'done') continue;

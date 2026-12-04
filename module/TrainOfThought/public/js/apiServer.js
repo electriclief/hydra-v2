@@ -2,7 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { ThoughtError } from "./store.js";
+import { ThoughtError, toMs } from "./store.js";
 import { depsSettled, frontier, isReady, layers, whyStuck } from "./dag.js";
 import { markdown as frontierMarkdown, snapshot as frontierSnapshot } from "./frontier.js";
 import { handoffPacket, recordTick } from "./cycle.js";
@@ -380,7 +380,7 @@ function createServer(options) {
             if (state === "all") return true;
             if (state) return node.state === state;
             return node.state !== "done";
-          }).filter((node) => tag ? node.tags.includes(tag) : true).filter((node) => q ? `${node.title} ${node.intent} ${node.next.join(" ")}`.toLowerCase().includes(q) : true).sort((a, b) => b.touched - a.touched).map((node) => present(store, node));
+          }).filter((node) => tag ? node.tags.includes(tag) : true).filter((node) => q ? `${node.title} ${node.intent} ${node.next.join(" ")}`.toLowerCase().includes(q) : true).sort((a, b) => toMs(b.touched) - toMs(a.touched)).map((node) => present(store, node));
           send(res, 200, { ok: true, count: rows.length, rows });
           return;
         }
@@ -388,7 +388,7 @@ function createServer(options) {
           const wanted = (url.searchParams.get("states") ?? "blocked,active,open").split(",").map((s) => s.trim()).filter(Boolean);
           const order = ["blocked", "active", "open", "done"];
           const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 60) || 60));
-          const rows = store.nodes.filter((node) => wanted.includes(node.state)).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || b.touched - a.touched).slice(0, limit);
+          const rows = store.nodes.filter((node) => wanted.includes(node.state)).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || toMs(b.touched) - toMs(a.touched)).slice(0, limit);
           const bullets = rows.map((node) => ({ ref: node.ref, state: node.state, title: node.title }));
           const text = bullets.map((b) => `${b.ref}  ${b.state.padEnd(7)}  ${b.title}`).join("\n");
           send(res, 200, { ok: true, count: bullets.length, chars: text.length, bullets, text });

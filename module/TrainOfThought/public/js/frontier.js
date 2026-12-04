@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { claimLive, depsSettled, frontier, isReady, whyStuck } from "./dag.js";
+import { toMs } from "./time.js";
 function row(nodes, node) {
   const deps = depsSettled(nodes, node);
   const claim = node.claim;
@@ -19,7 +20,7 @@ function row(nodes, node) {
 }
 function snapshot(nodes, storeLabel = "thoughts.json") {
   const now = Date.now();
-  const ready = frontier(nodes, now);
+  const ready = frontier(nodes, now).slice().sort((a, b) => toMs(b.touched) - toMs(a.touched));
   const stuckRows = [];
   for (const node of nodes) {
     if (node.state === "done") continue;

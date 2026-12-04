@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../ts/time.ts"],
+  "sourcesContent": ["/**\n * One time shape for the whole store.\n *\n * Nodes filed by older sessions carry `touched`/`created`/`trail[].at` as ISO STRINGS; everything since carries\n * epoch ms. `b.touched - a.touched` across the two shapes is NaN, and a comparator that returns NaN does not sort \u2014\n * it silently leaves the file order in place. Measured 2026-12-04: the brief's head was a node last touched at 20:38\n * while the node being served (touched 22:22) sat at position 35, so \"proceed with the next entry\" opened the wrong\n * train and the ordering looked fine to every reader.\n *\n * This lives in its own module because both the store and the DAG need it, and the store already imports the DAG.\n */\n\n/** Any of the shapes a timestamp has been stored in, as epoch milliseconds (0 when it cannot be read). */\nexport function toMs(value: unknown): number {\n  if (typeof value === 'number' && Number.isFinite(value)) return value;\n  if (typeof value === 'string' && value.trim()) {\n    const ms = Date.parse(value);\n    return Number.isFinite(ms) ? ms : 0;\n  }\n  return 0;\n}\n"],
+  "mappings": "AAaO,SAAS,KAAK,OAAwB;AAC3C,MAAI,OAAO,UAAU,YAAY,OAAO,SAAS,KAAK,EAAG,QAAO;AAChE,MAAI,OAAO,UAAU,YAAY,MAAM,KAAK,GAAG;AAC7C,UAAM,KAAK,KAAK,MAAM,KAAK;AAC3B,WAAO,OAAO,SAAS,EAAE,IAAI,KAAK;AAAA,EACpC;AACA,SAAO;AACT;",
+  "names": []
+}

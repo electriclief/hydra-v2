@@ -27,7 +27,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 import type { ThoughtStore } from './store.js';
-import { ThoughtError } from './store.js';
+import { ThoughtError, toMs } from './store.js';
 import { depsSettled, frontier, isReady, layers, whyStuck } from './dag.js';
 import { markdown as frontierMarkdown, snapshot as frontierSnapshot } from './frontier.js';
 import { handoffPacket, recordTick } from './cycle.js';
@@ -480,7 +480,7 @@ export function createServer(options: ApiOptions): http.Server {
             })
             .filter((node) => (tag ? node.tags.includes(tag) : true))
             .filter((node) => (q ? `${node.title} ${node.intent} ${node.next.join(' ')}`.toLowerCase().includes(q) : true))
-            .sort((a, b) => b.touched - a.touched)
+            .sort((a, b) => toMs(b.touched) - toMs(a.touched))
             .map((node) => present(store, node));
           send(res, 200, { ok: true, count: rows.length, rows });
           return;
@@ -498,7 +498,7 @@ export function createServer(options: ApiOptions): http.Server {
           const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? 60) || 60));
           const rows = store.nodes
             .filter((node) => wanted.includes(node.state))
-            .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || b.touched - a.touched)
+            .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || toMs(b.touched) - toMs(a.touched))
             .slice(0, limit);
           const bullets = rows.map((node) => ({ ref: node.ref, state: node.state, title: node.title }));
           const text = bullets.map((b) => `${b.ref}  ${b.state.padEnd(7)}  ${b.title}`).join('\n');

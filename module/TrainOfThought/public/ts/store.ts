@@ -26,6 +26,27 @@ export class ThoughtError extends Error {
 const STATES: ThoughtState[] = ['active', 'parked', 'blocked', 'done'];
 const KINDS: TrailKind[] = ['session', 'note', 'decision', 'event', 'claim', 'state'];
 
+/**
+ * ONE TIME SHAPE — see time.ts. Re-exported so callers that already import the store keep working.
+ * Everything is normalised to epoch ms on load; save() then writes the one shape back.
+ */
+import { toMs } from './time.js';
+export { toMs };
+
+function normalizeNode(raw: ThoughtNode): ThoughtNode {
+  const node: ThoughtNode = { ...raw, created: toMs(raw.created), touched: toMs(raw.touched) };
+  node.trail = Array.isArray(raw.trail)
+    ? raw.trail.map((entry) =>
+        typeof entry === 'string'
+          ? { at: 0, kind: 'note' as TrailKind, text: entry, by: 'unknown' }
+          : { ...entry, at: toMs(entry.at) },
+      )
+    : [];
+  if (node.claimed) node.claimed = { ...node.claimed, at: toMs(node.claimed.at), expiresAt: toMs(node.claimed.expiresAt) };
+  if (node.closed) node.closed = { ...node.closed, at: toMs(node.closed.at) };
+  return node;
+}
+
 export function newRef(): string {
   return randomBytes(4).toString('hex');
 }
@@ -65,7 +86,8 @@ export class ThoughtStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<StoreShape>;
       if (!raw || !Array.isArray(raw.nodes)) return { version: 1, nodes: [] };
-      return { version: 1, nodes: raw.nodes as ThoughtNode[] };
+      // one time shape on the way in, or every sort downstream is comparing an ISO string with an epoch number
+      return { version: 1, nodes: (raw.nodes as ThoughtNode[]).map(normalizeNode) };
     } catch {
       return { version: 1, nodes: [] };
     }
