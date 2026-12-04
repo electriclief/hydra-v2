@@ -196,9 +196,20 @@ function treePage(): string {
   button:hover { border-color:var(--accent); }
   .empty { color:var(--dim); font-size:13px; }
   .ref { color:var(--dim); font-family:ui-monospace, monospace; font-size:11px; }
+  /* the tab is 448 px wide, so the page carries its own summary and caps every list: a 107-node tree
+     as one 23,000 px scroll is a wall, not a view. Sticky bar = counts always in front of him. */
+  header.bar { position:sticky; top:0; z-index:2; display:flex; gap:6px 12px; align-items:baseline; flex-wrap:wrap;
+    padding:8px 4px 10px; margin:-8px 0 12px; background:linear-gradient(var(--bg), rgba(15,17,21,.94));
+    border-bottom:1px solid var(--line); }
+  header.bar .title { font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); }
+  header.bar .counts { margin-left:auto; color:var(--dim); font-size:12px; }
+  header.bar a { font-size:11px; letter-spacing:.06em; }
+  .sub .name { padding-left:14px; color:var(--dim); }
+  .more-li { border-top:none; padding-top:0; }
+  button.more { width:100%; padding:6px 9px; }
 </style></head><body>
-<h1><span>Train of Thought — the tree</span> <a href="/trains" style="font-size:11px;letter-spacing:.06em;text-transform:none">trains index →</a></h1>
-<div id="root" class="empty">loading…</div>
+<header class="bar"><span class="title">Thoughts</span> <a href="/trains">trains index →</a><span class="counts" id="counts">…</span></header>
+<main id="root" class="empty">loading…</main>
 <script>
 function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function hb(n){ if(!n) return '0 B'; var u=['B','KB','MB','GB'],i=0; while(n>=1024&&i<u.length-1){n/=1024;i++;} return (i?n.toFixed(1):n)+' '+u[i]; }
@@ -209,35 +220,57 @@ function openPath(p){
     .then(function(d){ if(!d.ok) alert(d.error||'refused'); })
     .catch(function(e){ alert('open failed: '+e); });
 }
+var LIMIT = 8;
+function section(title, note, rows, empty){
+  var n = rows.length;
+  var out = '<section><h2>' + esc(title) + ' <span class="n">' + esc(note) + '</span></h2><ul>';
+  if (!n) out += '<li class="empty">' + esc(empty) + '</li>';
+  else out += rows.slice(0, LIMIT).join('');
+  if (n > LIMIT) out += '<li class="more-li"><button class="more" data-more="1">show all ' + n + '</button></li>';
+  out += '</ul>';
+  if (n > LIMIT) out += '<template>' + rows.slice(LIMIT).join('') + '</template>';
+  return out + '</section>';
+}
 function render(t){
-  var out = '<section><h2>Service outputs <span class="n">what this shelf has actually produced</span></h2><ul>';
-  out += (t.outputs||[]).map(function(o){
-    return '<li><span class="name">'+esc(o.label)+' <span class="ref">'+esc(o.rel)+'</span></span>'
+  var total = (t.wanted||[]).length, all = (t.wantedTotal||total);
+  document.getElementById('counts').textContent =
+    'outputs ' + ((t.outputs||[]).length) + ' · design ' + ((t.design||[]).length) + ' · wanted ' + total + ' of ' + all;
+  var outputs = (t.outputs||[]).map(function(o){
+    return '<li><span class="name">'+esc(o.label)+'</span>'
+      + '<span class="meta ref">'+esc(o.rel)+'</span>'
       + '<span class="meta">'+(o.exists? o.files+' files · '+hb(o.bytes)+' · '+ago(o.latestAt) : 'not present')+'</span>'
-      + (o.exists? '<button data-open="' + esc(o.rel) + '">open folder</button>' : '')
+      + (o.exists? '<button data-open="' + esc(o.rel) + '">open</button>' : '')
       + '</li>';
-  }).join('') || '<li class="empty">nothing scanned</li>';
-  out += '</ul></section>';
-
-  out += '<section><h2>Hydra V2 design <span class="n">state, progress, open questions</span></h2><ul>';
-  out += (t.design||[]).map(function(d){
-    var lines = (d.next||[]).map(function(x){ return '<li><span class="name" style="padding-left:14px;color:var(--dim)">'+esc(x)+'</span></li>'; }).join('');
-    return '<li><span class="name"><a href="/node/'+esc(d.ref)+'">'+esc(d.title)+'</a> <span class="ref">'+esc(d.ref)+' · '+esc(d.state)+'</span></span></li>'+lines;
-  }).join('') || '<li class="empty">no design train yet — tag a node with "design"</li>';
-  out += '</ul></section>';
-
-  out += '<section><h2>Wanted, not built yet <span class="n">'+((t.wanted||[]).length)+' of '+((t.wantedTotal||(t.wanted||[]).length))+' asks, newest train first</span></h2><ul>';
-  out += (t.wanted||[]).map(function(w){
-    return '<li><span class="name">'+esc(w.line)+'</span><span class="meta"><a href="/node/'+esc(w.ref)+'">'+esc(w.title)+'</a></span></li>';
-  }).join('') || '<li class="empty">nothing waiting — every ask has a node</li>';
-  out += '</ul></section>';
-  document.getElementById('root').innerHTML = out;
-  document.getElementById('root').className = '';
+  });
+  var design = [];
+  (t.design||[]).forEach(function(d){
+    design.push('<li><span class="name"><a href="/node/'+esc(d.ref)+'">'+esc(d.title)+'</a></span>'
+      + '<span class="meta ref">'+esc(d.ref)+' · '+esc(d.state)+'</span></li>');
+    (d.next||[]).forEach(function(x){ design.push('<li class="sub"><span class="name">'+esc(x)+'</span></li>'); });
+  });
+  var wanted = (t.wanted||[]).map(function(w){
+    return '<li><span class="name">'+esc(w.line)+'</span>'
+      + '<span class="meta"><a href="/node/'+esc(w.ref)+'">'+esc(w.title)+'</a></span></li>';
+  });
+  var root = document.getElementById('root');
+  root.className = '';
+  root.innerHTML =
+      section('Service outputs', 'what this shelf has actually produced', outputs, 'nothing scanned')
+    + section('Hydra V2 design', 'state, progress, open questions', design, 'no design train yet — tag a node with "design"')
+    + section('Wanted, not built yet', 'newest train first', wanted, 'nothing waiting — every ask has a node');
   // one delegated listener instead of inline handlers: the inline form needs quote escaping inside a template
   // literal, and the first attempt shipped a broken page because of exactly that.
-  var root = document.getElementById('root');
-  root.querySelectorAll('[data-open]').forEach(function (b) {
-    b.addEventListener('click', function () { openPath(b.getAttribute('data-open')); });
+  root.addEventListener('click', function(ev){
+    var b = ev.target.closest ? ev.target.closest('[data-open]') : null;
+    if (b) { openPath(b.getAttribute('data-open')); return; }
+    var m = ev.target.closest ? ev.target.closest('[data-more]') : null;
+    if (!m) return;
+    var sec = m.closest('section');
+    var tpl = sec && sec.querySelector('template');
+    if (!tpl) return;
+    sec.querySelector('ul').insertAdjacentHTML('beforeend', tpl.innerHTML);
+    m.closest('li').remove();
+    tpl.remove();
   });
 }
 fetch('/api/tree',{cache:'no-store'}).then(function(r){return r.json();}).then(render)
@@ -254,6 +287,12 @@ export function createServer(options: ApiOptions): http.Server {
       const method = req.method ?? 'GET';
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const pathName = url.pathname.replace(/\/+$/, '') || '/';
+
+      // A page load is the only proof the window actually raised the tab, so it is written down with the
+      // actor's user-agent: a door polling /api/* never asks for '/', a browser (an iframe) always does.
+      if (method === 'GET' && (pathName === '/' || pathName === '/tree' || pathName === '/trains' || pathName === '/archive')) {
+        console.log(`[page] ${pathName} ua=${String(req.headers['user-agent'] ?? '').slice(0, 70)}`);
+      }
 
       if (method === 'OPTIONS') {
         res.writeHead(204, CORS);
