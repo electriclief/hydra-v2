@@ -162,6 +162,23 @@ function view(node, verdict, at, cycle, extra = {}) {
     cycle: typeof node?.cycle?.cycle === 'number' ? node.cycle.cycle : cycle ?? null,
     uptimeSec: typeof node?.cycle?.uptimeSec === 'number' ? node.cycle.uptimeSec : null,
     gpu: node?.id?.gpu || null,
+    // WHAT THE REGISTER MEASURED, per device. The two-card box is the reason this exists: four dies of one
+    // Tesla M10 are four GPUs and 32 GB beside the Radeon, and a name-keyed field can only ever say "Tesla M10".
+    // count/totalMb come from the register, which holds the value; `declared` is node.json's claim, carried
+    // beside the measurement so the two can disagree in the open.
+    gpus: node?.gpus && typeof node.gpus === 'object' && typeof node.gpus.count === 'number'
+      ? {
+          count: node.gpus.count,
+          totalMb: Number.isFinite(node.gpus.totalMb) ? node.gpus.totalMb : null,
+          known: Number.isFinite(node.gpus.known) ? node.gpus.known : null,
+          declared: typeof node.gpus.declared === 'string' ? node.gpus.declared : null,
+          at: typeof node.gpus.at === 'string' ? node.gpus.at : null,
+          ageS: (() => {
+            const ms = typeof node.gpus.at === 'string' ? Date.parse(node.gpus.at) : NaN;
+            return Number.isFinite(ms) ? Math.max(0, Math.round((at - ms) / 1000)) : null;
+          })(),
+        }
+      : null,
     doors: node?.doors ? { count: node.doors.count ?? null, up: node.doors.up ?? null } : null,
     services,
     booked: bookedRows(node),

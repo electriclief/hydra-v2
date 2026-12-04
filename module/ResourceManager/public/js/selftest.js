@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-const DEFAULT_MODULES = ["resourceSchema", "resourceRead", "bookingStore", "mcpTools", "mcpServer", "staticFiles", "apiServer", "client", "browser/gui", "main"];
+const DEFAULT_MODULES = ["resourceSchema", "resourceRead", "gpuPublisher", "bookingStore", "mcpTools", "mcpServer", "staticFiles", "apiServer", "client", "browser/gui", "main"];
 async function runGate(modules = DEFAULT_MODULES, log = console.log) {
   const results = [];
   const originalAssert = console.assert.bind(console);

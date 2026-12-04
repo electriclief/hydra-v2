@@ -31,6 +31,17 @@ const entries = [
   { path: 'node.123.id', content: { ref: '123', name: '123 — this box', gpu: 'RX 6800' } },
   { path: 'node.123.doors', content: { count: 12, up: 9, doors: [] } },
   { path: 'node.123.cycle', content: { cycle: 41, uptimeSec: 205 } },
+  // the register's per-device measurement: four dies of one M10 beside a Radeon = 5 devices, 48 GB
+  { path: 'node.123.gpus', content: {
+      at: '1970-01-01T00:00:01.000Z', source: 'resource-manager', ref: '123',
+      declared: 'Radeon RX 6800, 16 GB', count: 5, totalMb: 49152, known: 5,
+      dies: [
+        { id: '00000000:03:00.0', index: 0, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+        { id: '00000000:04:00.0', index: 1, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+        { id: '00000000:05:00.0', index: 2, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+        { id: '00000000:06:00.0', index: 3, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+        { id: 'wmi:1', index: 1, name: 'AMD Radeon RX 6800', vramMb: 16384, vramSource: 'registry', memUsedMb: null },
+      ] } },
   { path: 'node.123.services.llama-chat', content: { name: 'llama-chat', provider: 'llama.cpp', karma: 5, ready: true, modes: ['gpu-full'] } },
   { path: 'node.123.services.piper-tts', content: { name: 'piper-tts', provider: 'piper', karma: 1, ready: false } },
   { path: 'node.jims.id', content: { ref: 'jims', name: 'Jims Laptop' } },
@@ -42,6 +53,11 @@ console.log('assembly');
 const self = assemble(entries, '123');
 ok('ref is read from the path', self.ref === '123');
 ok('id lands', self.id.gpu === 'RX 6800');
+// node.<ref>.gpus is the register's MEASUREMENT; node.<ref>.id.gpu is node.json's declaration. Both must survive
+// assembly as separate facts, or the tree shows "Tesla M10" (one die, 8 GB) where the box has 48 GB.
+ok('the register measurement lands beside the declaration', self.gpus && self.gpus.count === 5 && self.gpus.totalMb === 49152 && self.id.gpu === 'RX 6800');
+ok('the branch keeps the declared string as its own field', self.gpus.declared === 'Radeon RX 6800, 16 GB');
+ok('a node that publishes no gpus branch reads null, not zero', assemble(entries.filter((e) => !e.path.endsWith('.gpus')), '123').gpus === null);
 ok('cycle lands', self.cycle.cycle === 41);
 ok('services nest by slug', Object.keys(self.services).sort().join(',') === 'llama-chat,piper-tts');
 ok('display name prefers what the node calls itself', displayName(self).startsWith('123'));
@@ -68,6 +84,10 @@ ok('schema is versioned', lan.schemaVersion === SCHEMA_VERSION);
 ok('self is counted among the nodes', lan.counts.nodes === 2);
 ok('ready count adds up', lan.counts.ready === 2);
 ok('self is marked as self', lan.nodes[0].role === 'self');
+// the row a fleet tree draws: 5 devices / 48 GB, with node.json's claim beside it — and null, never 0, for a
+// peer that publishes no such branch (0 GPUs is a measurement; silence is not).
+ok('the LAN row carries the measured devices', lan.nodes[0].gpus?.count === 5 && lan.nodes[0].gpus?.totalMb === 49152 && lan.nodes[0].gpus?.declared === 'Radeon RX 6800, 16 GB');
+ok('a peer without the branch reads null', lan.nodes[1].gpus === null);
 const goneLan = lanJson({ self, peers: [{ node: null, verdict: 'gone', cycle: null, misses: 14, reason: 'no answer', ref: 'jims' }], at: 1000 });
 ok('a vanished peer still renders', goneLan.nodes.length === 2 && goneLan.nodes[1].verdict === 'gone');
 ok('a vanished peer keeps its ref', goneLan.nodes[1].ref === 'jims');

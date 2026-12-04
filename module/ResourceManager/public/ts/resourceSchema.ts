@@ -22,6 +22,12 @@ export interface GpuRead {
   vramMb: number | null;
   vramSource: 'nvidia-smi' | 'registry' | 'adapterram' | 'unknown';
   memUsedMb: number | null;
+  /** Identity of THIS DEVICE, not of this name: a Tesla M10 is four dies with one name, and a
+   *  booking or a device pick that keys on the name can only ever reach the first one.
+   *  nvidia-smi's PCI bus id when the card answers, else `wmi:<position>`. */
+  id?: string;
+  /** nvidia-smi index, or the adapter's position in the WMI list. */
+  index?: number | null;
 }
 
 /** A process this node can SEE on the gpu side that nobody booked — information only,
@@ -56,6 +62,10 @@ export interface ResourceReads {
   cpu: { model: string; cores: number; loadPct: number | null };
   ram: { totalMb: number; freeMb: number };
   gpus: GpuRead[];
+  /** What the box adds up to, counting DUPLICATE NAMES as separate devices (4 x Tesla M10 8 GB =
+   *  4 gpus / 32768 MB). `known` is how many of them reported a VRAM figure — a sum over a
+   *  partial read must be readable as partial, not as the total. */
+  gpuTotal?: { count: number; totalMb: number; known: number };
   gpusObserved: GpuObserved[];
   disks: DiskRead[];
   shares: ShareRead[];

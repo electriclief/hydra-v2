@@ -18,7 +18,7 @@
  */
 
 /** The entries a reader needs by name. A name that is never requested is a fact that can never reach the Menu. */
-export const READER_NAMES = ['id', 'doors', 'cycle', 'upkeep', 'services', 'scheduler', 'standby', 'echidna', 'miner', 'unusual', 'personality'];
+export const READER_NAMES = ['id', 'doors', 'cycle', 'upkeep', 'services', 'scheduler', 'standby', 'echidna', 'miner', 'unusual', 'personality', 'gpus'];
 
 /**
  * Apply one delta shape onto the previous content. Elements the source serves as deltas arrive as the part past our

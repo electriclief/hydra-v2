@@ -93,17 +93,32 @@ function markdown(snap) {
   out.push("");
   return out.join("\n");
 }
+function publish(target, bytes) {
+  const tmp = target + ".tmp";
+  try {
+    fs.writeFileSync(tmp, bytes, "utf8");
+    fs.renameSync(tmp, target);
+    return true;
+  } catch {
+    try {
+      fs.writeFileSync(target, bytes, "utf8");
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
 function writeFiles(dataDir, nodes, storeLabel = "thoughts.json") {
   try {
     const snap = snapshot(nodes, storeLabel);
     fs.mkdirSync(dataDir, { recursive: true });
-    const tmpMd = path.join(dataDir, "frontier.md.tmp");
-    const tmpJson = path.join(dataDir, "frontier.json.tmp");
-    fs.writeFileSync(tmpMd, markdown(snap), "utf8");
-    fs.writeFileSync(tmpJson, JSON.stringify(snap, null, 2), "utf8");
-    fs.renameSync(tmpMd, path.join(dataDir, "frontier.md"));
-    fs.renameSync(tmpJson, path.join(dataDir, "frontier.json"));
-    return snap;
+    const wroteMd = publish(path.join(dataDir, "frontier.md"), markdown(snap));
+    const wroteJson = publish(path.join(dataDir, "frontier.json"), JSON.stringify(snap, null, 2));
+    return wroteMd && wroteJson ? snap : null;
   } catch {
     return null;
   }

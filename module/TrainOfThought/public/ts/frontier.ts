@@ -159,18 +159,46 @@ export function markdown(snap: FrontierSnapshot): string {
   return out.join('\n');
 }
 
+/**
+ * Publish one file: tee to a temp name and rename it over the target (the atomic route), and when the rename is
+ * refused fall back to an in-place write.
+ *
+ * WHY THE FALLBACK EXISTS, measured 2026-12-04: on Windows `renameSync` over an EXISTING file answers
+ * `EPERM: operation not permitted` while another process holds that file open. frontier.md was held, so every
+ * store save since 21:43 was silently discarded by the try/catch below and the brief sessions read stayed
+ * frozen (frontier.json, not held, renamed fine — the two files disagreed). A stale brief is worse than a torn
+ * one: an agent then reads work that has already moved. The reader opens with a share flag that permits
+ * replacement on most paths, so the atomic route is still tried FIRST and remains the normal case.
+ */
+function publish(target: string, bytes: string): boolean {
+  const tmp = target + '.tmp';
+  try {
+    fs.writeFileSync(tmp, bytes, 'utf8');
+    fs.renameSync(tmp, target);
+    return true;
+  } catch {
+    try {
+      fs.writeFileSync(target, bytes, 'utf8');
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* the temp is not ours to remove — harmless */
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 /** Write both briefs next to the store. Never throws: a broken brief must not cost a store write. */
 export function writeFiles(dataDir: string, nodes: ThoughtNode[], storeLabel = 'thoughts.json'): FrontierSnapshot | null {
   try {
     const snap = snapshot(nodes, storeLabel);
     fs.mkdirSync(dataDir, { recursive: true });
-    const tmpMd = path.join(dataDir, 'frontier.md.tmp');
-    const tmpJson = path.join(dataDir, 'frontier.json.tmp');
-    fs.writeFileSync(tmpMd, markdown(snap), 'utf8');
-    fs.writeFileSync(tmpJson, JSON.stringify(snap, null, 2), 'utf8');
-    fs.renameSync(tmpMd, path.join(dataDir, 'frontier.md'));
-    fs.renameSync(tmpJson, path.join(dataDir, 'frontier.json'));
-    return snap;
+    const wroteMd = publish(path.join(dataDir, 'frontier.md'), markdown(snap));
+    const wroteJson = publish(path.join(dataDir, 'frontier.json'), JSON.stringify(snap, null, 2));
+    return wroteMd && wroteJson ? snap : null;
   } catch {
     return null;
   }

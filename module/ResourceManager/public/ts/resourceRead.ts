@@ -91,14 +91,42 @@ function gpuNameMatches(a: string, b: string): boolean {
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
+/** One row per DEVICE as nvidia-smi enumerates it. A Tesla M10 is four of these with ONE name. */
+export interface SmiRow {
+  index: number | null;
+  busId: string | null;
+  name: string;
+  totalMb: number | null;
+  usedMb: number | null;
+}
+
+/**
+ * Parse `nvidia-smi --query-gpu=index,pci.bus_id,name,memory.total,memory.used`.
+ * The name alone cannot tell two dies of one board apart, which is the whole reason the query asks
+ * for index and bus id. The older three-column shape (`name,memory.total,memory.used`) is still
+ * accepted so a foreign smi injected through the test seam keeps reading.
+ */
+export function parseSmi(stdout: string): SmiRow[] {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const parts = line.split(',').map((piece) => piece.trim());
+      if (parts.length >= 5) {
+        return { index: num(parts[0]), busId: parts[1] || null, name: parts[2] ?? '', totalMb: num(parts[3]), usedMb: num(parts[4]) };
+      }
+      return { index: null, busId: null, name: parts[0] ?? '', totalMb: num(parts[1]), usedMb: num(parts[2]) };
+    })
+    .filter((row) => row.name.length > 0);
+}
+
+/** VRAM for an adapter nvidia-smi does not speak for: driver registry > AdapterRAM > unknown. */
 function resolveVram(
   name: string,
   adapterRamMb: number | null,
   registry: Array<{ name: string; vramMb: number }>,
-  smi: Array<{ name: string; totalMb: number; usedMb: number | null }>,
 ): { vramMb: number | null; source: GpuRead['vramSource']; memUsedMb: number | null } {
-  const fromSmi = smi.find((entry) => gpuNameMatches(entry.name, name));
-  if (fromSmi && fromSmi.totalMb > 0) return { vramMb: fromSmi.totalMb, source: 'nvidia-smi', memUsedMb: fromSmi.usedMb };
   const fromReg = registry.find((entry) => gpuNameMatches(entry.name, name));
   if (fromReg && fromReg.vramMb > 0) return { vramMb: fromReg.vramMb, source: 'registry', memUsedMb: null };
   if (adapterRamMb && adapterRamMb > 0) return { vramMb: adapterRamMb, source: 'adapterram', memUsedMb: null };
@@ -210,35 +238,32 @@ export async function collectReads(options: CollectOptions = {}): Promise<Resour
           .filter((entry): entry is { name: string; pid: number; cmd: string | null } => entry !== null);
 
         // --- nvidia-smi (when this node has nvidia at all) ---
-        let smi: Array<{ name: string; totalMb: number; usedMb: number | null }> = [];
+        let smi: SmiRow[] = [];
         const nvidiaRunner = options.nvidiaRunner ?? defaultRunner;
         try {
-          const smiOut = await nvidiaRunner('nvidia-smi', ['--query-gpu=name,memory.total,memory.used', '--format=csv,noheader,nounits']);
-          smi = smiOut
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => {
-              const parts = line.split(',').map((piece) => piece.trim());
-              const totalMb = num(parts[1]);
-              const usedMb = num(parts[2]);
-              return parts[0] && totalMb !== null ? { name: parts[0], totalMb, usedMb } : null;
-            })
-            .filter((entry): entry is { name: string; totalMb: number; usedMb: number | null } => entry !== null);
+          const smiOut = await nvidiaRunner('nvidia-smi', ['--query-gpu=index,pci.bus_id,name,memory.total,memory.used', '--format=csv,noheader,nounits']);
+          smi = parseSmi(smiOut);
         } catch {
           smi = [];
         }
 
-        gpus = rawGpus.map((gpu) => {
-          const resolved = resolveVram(gpu.name, gpu.adapterRamMb, registry, smi);
-          return { name: gpu.name, vramMb: resolved.vramMb, vramSource: resolved.source, memUsedMb: resolved.memUsedMb };
+        // nvidia-smi is the authority on NVIDIA devices and enumerates them PER DIE. WMI collapses a
+        // four-die M10 back into one entry by name, which is how 32 GB used to publish as 8: every die
+        // matched "Tesla M10" and all four merged into the first row.
+        gpus = smi.map((entry, position) => ({
+          id: entry.busId ? entry.busId.toLowerCase() : `nvidia:${entry.index ?? position}`,
+          index: entry.index ?? null,
+          name: entry.name,
+          vramMb: entry.totalMb,
+          vramSource: 'nvidia-smi' as const,
+          memUsedMb: entry.usedMb,
+        }));
+        // WMI speaks for the adapters nvidia-smi does not: one row each (AMD, Intel, a display row).
+        rawGpus.forEach((gpu, position) => {
+          if (smi.some((entry) => gpuNameMatches(entry.name, gpu.name))) return;
+          const resolved = resolveVram(gpu.name, gpu.adapterRamMb, registry);
+          gpus.push({ id: `wmi:${position}`, index: position, name: gpu.name, vramMb: resolved.vramMb, vramSource: resolved.source, memUsedMb: resolved.memUsedMb });
         });
-        // a card nvidia-smi sees but WMI missed still belongs in the read
-        for (const entry of smi) {
-          if (!gpus.some((gpu) => gpuNameMatches(gpu.name, entry.name))) {
-            gpus.push({ name: entry.name, vramMb: entry.totalMb, vramSource: 'nvidia-smi', memUsedMb: entry.usedMb });
-          }
-        }
         observed = classifyObserved(procs);
       }
     } catch {
@@ -267,6 +292,11 @@ export async function collectReads(options: CollectOptions = {}): Promise<Resour
   const totalMb = Math.round(os.totalmem() / (1024 * 1024));
   const freeMb = Math.round(os.freemem() / (1024 * 1024));
 
+  // The sum a person reads as "48 GB". Dies count separately (4 x M10 = 4), and `known` says how many
+  // of them actually reported a figure — a partial read must not present itself as the total.
+  const knownGpus = gpus.filter((gpu) => typeof gpu.vramMb === 'number' && (gpu.vramMb ?? 0) > 0);
+  const gpuTotal = { count: gpus.length, totalMb: knownGpus.reduce((sum, gpu) => sum + (gpu.vramMb ?? 0), 0), known: knownGpus.length };
+
   const value: ResourceReads = {
     collectedAt: new Date().toISOString(),
     node: os.hostname(),
@@ -274,6 +304,7 @@ export async function collectReads(options: CollectOptions = {}): Promise<Resour
     cpu: { model: cpuName, cores: cpus.length, loadPct },
     ram: { totalMb, freeMb },
     gpus,
+    gpuTotal,
     gpusObserved: observed,
     disks,
     shares,
@@ -350,6 +381,37 @@ export async function runTests(): Promise<void> {
   ok('reads: force re-reads (never claims an older moment)', forced.collectedAt >= first.collectedAt);
 
   ok('shares: a missing file is simply none', loadShareList('C:/definitely/not/here/shares.json').length === 0);
+
+  // --- a four-die M10 beside a Radeon: the read counts DEVICES, not names (the Salvage main case) ---
+  const m10Ps = JSON.stringify({
+    cpu: 'Fake Xeon',
+    disks: [{ device: 'C:', freeMb: 1000, totalMb: 2000 }],
+    gpus: [
+      { name: 'AMD Radeon RX 6800', adapterRamMb: 4095 },
+      { name: 'Tesla M10', adapterRamMb: 4095 },
+    ],
+    reg: [
+      { name: 'AMD Radeon RX 6800', vramMb: 16384 },
+      { name: 'Tesla M10', vramMb: 8192 },
+    ],
+    procs: [],
+  });
+  const m10Smi: Runner = async () =>
+    [
+      '0, 00000000:03:00.0, Tesla M10, 8192, 0',
+      '1, 00000000:04:00.0, Tesla M10, 8192, 0',
+      '2, 00000000:05:00.0, Tesla M10, 8192, 12',
+      '3, 00000000:06:00.0, Tesla M10, 8192, 0',
+    ].join('\n');
+  const mixed = await collectReads({ runner: async () => m10Ps, nvidiaRunner: m10Smi });
+  ok('reads: a four-die M10 is four devices, not one', mixed.gpus.filter((g) => g.name === 'Tesla M10').length === 4, JSON.stringify(mixed.gpus));
+  ok('reads: every die carries its own bus id', new Set(mixed.gpus.map((g) => g.id)).size === mixed.gpus.length && mixed.gpus[0].id === '00000000:03:00.0');
+  ok('reads: the Radeon still rides the registry beside them', mixed.gpus.some((g) => g.name === 'AMD Radeon RX 6800' && g.vramMb === 16384 && g.vramSource === 'registry'), JSON.stringify(mixed.gpus));
+  ok('reads: the box totals 48 GB across 5 devices', mixed.gpuTotal?.count === 5 && mixed.gpuTotal?.totalMb === 49152 && mixed.gpuTotal?.known === 5, JSON.stringify(mixed.gpuTotal));
+  ok('reads: used VRAM comes per die from smi', mixed.gpus.some((g) => g.index === 2 && g.memUsedMb === 12));
+
+  const legacy = parseSmi('Tesla M10, 8192, 7\n');
+  ok('reads: the three-column smi shape still parses', legacy.length === 1 && legacy[0].name === 'Tesla M10' && legacy[0].totalMb === 8192 && legacy[0].usedMb === 7);
 
   if (process.platform === 'win32') {
     ok('reads: the real machine answers (not a mock)', first.node.length > 0 && first.cpu.cores >= 1 && first.ram.totalMb > 0);

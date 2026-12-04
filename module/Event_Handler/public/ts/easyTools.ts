@@ -189,11 +189,17 @@ export function buildEasyTools(): McpTool[] {
             } else if (n.services?.length) {
               doing = `${n.services.length} service(s)`;
             }
+            // The register MEASURES the devices (node.<ref>.gpus); node.json's `gpu` is the operator's
+            // declaration. Prefer the measurement — "5 GPUs · 48 GB" is the whole point of the two-card box —
+            // and fall back to the claim when the register has not spoken.
+            const measured = n.gpus && typeof n.gpus.count === 'number'
+              ? `${n.gpus.count} GPU${n.gpus.count === 1 ? '' : 's'} · ${Math.round((n.gpus.totalMb ?? 0) / 1024)} GB${n.gpus.known != null && n.gpus.known < n.gpus.count ? ` (${n.gpus.known} of ${n.gpus.count} measured)` : ''}`
+              : null;
             const bits = [
               (n.ref ?? n.name ?? '?').padEnd(10),
               String(n.verdict ?? '?').padEnd(8),
               `doors ${doors}`.padEnd(11),
-              (n.gpu ? String(n.gpu).slice(0, 22) : '').padEnd(23),
+              (measured ?? (n.gpu ? String(n.gpu) : '')).slice(0, 22).padEnd(23),
               doing,
             ];
             lines.push(`  ${bits.join(' ')}`);

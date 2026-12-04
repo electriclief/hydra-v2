@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="./index.css">
 </head>
 <body>
-<header><h1>Resource Manager</h1><p class="dim">generated 2026-09-24T22:24:01.916Z — re-run <code>npm run docs</code> after any change; never hand-edit</p></header>
+<header><h1>Resource Manager</h1><p class="dim">generated 2026-12-04T03:04:20.738Z — re-run <code>npm run docs</code> after any change; never hand-edit</p></header>
 <main>
 <section class="purpose"><h2>Purpose</h2><p>Resource Manager — the register. Reads this node's resources (cpu cores · gpus with vram truth · ram · disks · Hydra shared folders · observed gpu-side processes) and keeps BOOKINGS: what a run holds (amounts for cores/ram/disk, a gpu whole+pinned, paths by subtree). No internal logic — poll is a pure read, book the one write, pop/clear the exits; the only rule is it won't allow double booking (1 app per gpu). Not enforcement — voluntary all the way.</p></section>
 <section class="entry"><h2>ResourceManager_module.js <span class="dim">— the embed entry</span></h2><p class="dim">Declared surface: <code>// the client + the page
@@ -288,6 +288,12 @@ export interface BookingStore {
     save(): void;
     readonly dataFile: string;
 }
+/**
+ * Resolve a booking key against the devices this node reports: an exact id names ONE device, a name can name
+ * several. An id wins over a name even when the name would have matched something, because the id is the only
+ * thing a four-die board makes unique.
+ */
+export declare function matchGpu(gpus: ResourceReads['gpus'], key: string): ResourceReads['gpus'];
 export declare function createBookingStore(options?: BookingStoreOptions): BookingStore;
 export declare function runTests(): Promise&lt;void&gt;;
 </pre></section>
@@ -392,6 +398,88 @@ export declare class RmError extends Error {
 export declare function createRmClient(options?: RmClientOptions): RmClient;
 export declare function runTests(): Promise&lt;void&gt;;
 </pre></section>
+<section class="source"><h2>public/ts/gpuPublisher.ts</h2><pre class="header">/**
+ * @module gpuPublisher
+ * @description WHAT THIS BOX HAS, published per DEVICE: `node.&lt;ref&gt;.gpus` on State — the count, the
+ *              summed VRAM, how many of them reported a figure, and one row per die with its own id.
+ *              This is the branch a fleet tree reads as "5 GPUs · 48 GB", and the one a device pick
+ *              needs when four dies share a single name (Tesla M10).
+ * @intent Operator's rule for the Salvage main build: "publish node.main.gpu per die (4 x M10 8 GB +
+ *         RX 6800 16 GB) so the fleet tree shows 48 GB and llama.cpp can pick a device per die instead
+ *         of one card". The register has the value in hand, so the register publishes it — node.json's
+ *         `gpu` string is the DECLARATION and stays beside it as `declared`.
+ *
+ * The branch needs a heartbeat (State boots empty): republishing every minute is what keeps it there,
+ * and `at` is how a reader tells a live row from a dead one. A State that does not answer is logged
+ * once and never retried in a loop — the door keeps serving reads regardless.
+ */</pre><pre class="contract">/**
+ * @module gpuPublisher
+ * @description WHAT THIS BOX HAS, published per DEVICE: `node.&lt;ref&gt;.gpus` on State — the count, the
+ *              summed VRAM, how many of them reported a figure, and one row per die with its own id.
+ *              This is the branch a fleet tree reads as "5 GPUs · 48 GB", and the one a device pick
+ *              needs when four dies share a single name (Tesla M10).
+ * @intent Operator's rule for the Salvage main build: "publish node.main.gpu per die (4 x M10 8 GB +
+ *         RX 6800 16 GB) so the fleet tree shows 48 GB and llama.cpp can pick a device per die instead
+ *         of one card". The register has the value in hand, so the register publishes it — node.json's
+ *         `gpu` string is the DECLARATION and stays beside it as `declared`.
+ *
+ * The branch needs a heartbeat (State boots empty): republishing every minute is what keeps it there,
+ * and `at` is how a reader tells a live row from a dead one. A State that does not answer is logged
+ * once and never retried in a loop — the door keeps serving reads regardless.
+ */
+import type { GpuRead, ResourceReads } from './resourceSchema.js';
+export interface GpuDie {
+    id: string | null;
+    index: number | null;
+    name: string;
+    vramMb: number | null;
+    vramSource: GpuRead['vramSource'];
+    memUsedMb: number | null;
+}
+export interface GpuPublishContent {
+    at: string;
+    source: 'resource-manager';
+    ref: string;
+    /** The node.json `gpu` string — a claim, kept beside the measurement so the two can disagree out loud. */
+    declared: string | null;
+    count: number;
+    totalMb: number;
+    known: number;
+    dies: GpuDie[];
+}
+export interface GpuPublisherOptions {
+    /** State's base URL, e.g. http://127.0.0.1:8127. Empty = publish nothing (the door still reads). */
+    stateUrl: string;
+    /** This node's ref, as State names it. */
+    ref: string;
+    /** The register's read — already force-fresh or cached, the publisher does not care. */
+    reads: () =&gt; Promise&lt;ResourceReads&gt;;
+    /** Heartbeat interval (default 60_000 ms). */
+    everyMs?: number;
+    /** Owner string so another writer cannot silently take the branch (default 'resource-manager'). */
+    owner?: string;
+    /** node.json's declared gpu string, carried as a claim beside the measurement. */
+    declared?: string | null;
+    /** Test seam: how to post a registration. Default: POST &lt;stateUrl&gt;/api/state/register. */
+    send?: (url: string, body: unknown) =&gt; Promise&lt;void&gt;;
+    log?: (line: string) =&gt; void;
+}
+export interface GpuPublisher {
+    name: string;
+    /** One publication; resolves false when no State URL is configured. Throws on a failed post. */
+    publishOnce(): Promise&lt;boolean&gt;;
+    start(): void;
+    stop(): void;
+    /** True after the last successful publication. */
+    healthy(): boolean;
+}
+/** State's own ref rule: lowercase, `[a-z0-9._-]`, no leading/trailing separators. */
+export declare function refOf(raw: unknown, fallback?: string): string;
+/** The branch content: a measurement with its declaration beside it, never merged into it. */
+export declare function gpuContent(reads: ResourceReads, ref: string, declared?: string | null, at?: number): GpuPublishContent;
+export declare function createGpuPublisher(options: GpuPublisherOptions): GpuPublisher;
+export declare function runTests(): Promise&lt;void&gt;;
+</pre></section>
 <section class="source"><h2>public/ts/main.ts</h2><pre class="header">/**
  * @module main
  * @description Boot: the register's door on 8129 — the booking store (data/bookings.json),
@@ -411,6 +499,7 @@ export declare function runTests(): Promise&lt;void&gt;;
  */
 import { type BookingStore } from './bookingStore.js';
 import { startApiServer } from './apiServer.js';
+import { type GpuPublisher } from './gpuPublisher.js';
 export interface MainOptions {
     port: number;
     host: string;
@@ -419,12 +508,18 @@ export interface MainOptions {
     dataDir: string;
     /** The declared shared folders file (default &lt;dataDir&gt;/shares.json; '' = follow dataDir). */
     sharesFile: string;
+    /** State's base URL — the register publishes node.&lt;ref&gt;.gpus there ('' = read only, publish nothing). */
+    stateUrl: string;
+    /** The instance layer this box's ref and declared gpu come from (default ../Menu/data/node.json). */
+    nodeFile: string;
     quiet: boolean;
 }
 export interface RunningResourceManager {
     store: BookingStore;
     api: Awaited&lt;ReturnType&lt;typeof startApiServer&gt;&gt;;
     options: MainOptions;
+    /** The node.&lt;ref&gt;.gpus publication — present even when no State URL is configured (it then does nothing). */
+    publisher: GpuPublisher;
     stop(): Promise&lt;void&gt;;
 }
 export declare const DEFAULTS: MainOptions;
@@ -433,6 +528,15 @@ export declare function parseArgs(argv: string[], env?: NodeJS.ProcessEnv): {
     help: boolean;
 };
 export declare function printHelp(): void;
+/**
+ * The instance layer, read tolerantly: `ref` names this box and `gpu` is what the operator DECLARED.
+ * A missing file is not an error — the box still reads, it just publishes under its hostname and
+ * carries no declaration.
+ */
+export declare function loadInstance(file: string): {
+    ref: string;
+    declared: string | null;
+};
 export declare function startResourceManager(overrides?: Partial&lt;MainOptions&gt;): Promise&lt;RunningResourceManager&gt;;
 export declare function runTests(): Promise&lt;void&gt;;
 </pre></section>
@@ -588,6 +692,21 @@ export interface ShareDeclaration {
 export declare function buildPowerShellScript(): string;
 /** Parse the PowerShell JSON defensively (warnings may precede it). */
 export declare function parsePowerShellJson(stdout: string): Record&lt;string, unknown&gt; | null;
+/** One row per DEVICE as nvidia-smi enumerates it. A Tesla M10 is four of these with ONE name. */
+export interface SmiRow {
+    index: number | null;
+    busId: string | null;
+    name: string;
+    totalMb: number | null;
+    usedMb: number | null;
+}
+/**
+ * Parse `nvidia-smi --query-gpu=index,pci.bus_id,name,memory.total,memory.used`.
+ * The name alone cannot tell two dies of one board apart, which is the whole reason the query asks
+ * for index and bus id. The older three-column shape (`name,memory.total,memory.used`) is still
+ * accepted so a foreign smi injected through the test seam keeps reading.
+ */
+export declare function parseSmi(stdout: string): SmiRow[];
 /** Keep the honest observed row: gpu-side processes nobody booked. Information only. */
 export declare function classifyObserved(procs: Array&lt;{
     name: string;
@@ -634,6 +753,12 @@ export interface GpuRead {
     vramMb: number | null;
     vramSource: 'nvidia-smi' | 'registry' | 'adapterram' | 'unknown';
     memUsedMb: number | null;
+    /** Identity of THIS DEVICE, not of this name: a Tesla M10 is four dies with one name, and a
+     *  booking or a device pick that keys on the name can only ever reach the first one.
+     *  nvidia-smi's PCI bus id when the card answers, else `wmi:&lt;position&gt;`. */
+    id?: string;
+    /** nvidia-smi index, or the adapter's position in the WMI list. */
+    index?: number | null;
 }
 /** A process this node can SEE on the gpu side that nobody booked — information only,
  *  never a rule (the V1 lesson: llama started outside the runner still counts). */
@@ -671,6 +796,14 @@ export interface ResourceReads {
         freeMb: number;
     };
     gpus: GpuRead[];
+    /** What the box adds up to, counting DUPLICATE NAMES as separate devices (4 x Tesla M10 8 GB =
+     *  4 gpus / 32768 MB). `known` is how many of them reported a VRAM figure — a sum over a
+     *  partial read must be readable as partial, not as the total. */
+    gpuTotal?: {
+        count: number;
+        totalMb: number;
+        known: number;
+    };
     gpusObserved: GpuObserved[];
     disks: DiskRead[];
     shares: ShareRead[];

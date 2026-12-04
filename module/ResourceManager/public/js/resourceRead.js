@@ -43,9 +43,16 @@ function gpuNameMatches(a, b) {
   const nb = b.toLowerCase().replace(/\s+/g, " ").trim();
   return na === nb || na.includes(nb) || nb.includes(na);
 }
-function resolveVram(name, adapterRamMb, registry, smi) {
-  const fromSmi = smi.find((entry) => gpuNameMatches(entry.name, name));
-  if (fromSmi && fromSmi.totalMb > 0) return { vramMb: fromSmi.totalMb, source: "nvidia-smi", memUsedMb: fromSmi.usedMb };
+function parseSmi(stdout) {
+  return stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const parts = line.split(",").map((piece) => piece.trim());
+    if (parts.length >= 5) {
+      return { index: num(parts[0]), busId: parts[1] || null, name: parts[2] ?? "", totalMb: num(parts[3]), usedMb: num(parts[4]) };
+    }
+    return { index: null, busId: null, name: parts[0] ?? "", totalMb: num(parts[1]), usedMb: num(parts[2]) };
+  }).filter((row) => row.name.length > 0);
+}
+function resolveVram(name, adapterRamMb, registry) {
   const fromReg = registry.find((entry) => gpuNameMatches(entry.name, name));
   if (fromReg && fromReg.vramMb > 0) return { vramMb: fromReg.vramMb, source: "registry", memUsedMb: null };
   if (adapterRamMb && adapterRamMb > 0) return { vramMb: adapterRamMb, source: "adapterram", memUsedMb: null };
@@ -131,25 +138,24 @@ async function collectReads(options = {}) {
         let smi = [];
         const nvidiaRunner = options.nvidiaRunner ?? defaultRunner;
         try {
-          const smiOut = await nvidiaRunner("nvidia-smi", ["--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"]);
-          smi = smiOut.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
-            const parts = line.split(",").map((piece) => piece.trim());
-            const totalMb2 = num(parts[1]);
-            const usedMb = num(parts[2]);
-            return parts[0] && totalMb2 !== null ? { name: parts[0], totalMb: totalMb2, usedMb } : null;
-          }).filter((entry) => entry !== null);
+          const smiOut = await nvidiaRunner("nvidia-smi", ["--query-gpu=index,pci.bus_id,name,memory.total,memory.used", "--format=csv,noheader,nounits"]);
+          smi = parseSmi(smiOut);
         } catch {
           smi = [];
         }
-        gpus = rawGpus.map((gpu) => {
-          const resolved = resolveVram(gpu.name, gpu.adapterRamMb, registry, smi);
-          return { name: gpu.name, vramMb: resolved.vramMb, vramSource: resolved.source, memUsedMb: resolved.memUsedMb };
+        gpus = smi.map((entry, position) => ({
+          id: entry.busId ? entry.busId.toLowerCase() : `nvidia:${entry.index ?? position}`,
+          index: entry.index ?? null,
+          name: entry.name,
+          vramMb: entry.totalMb,
+          vramSource: "nvidia-smi",
+          memUsedMb: entry.usedMb
+        }));
+        rawGpus.forEach((gpu, position) => {
+          if (smi.some((entry) => gpuNameMatches(entry.name, gpu.name))) return;
+          const resolved = resolveVram(gpu.name, gpu.adapterRamMb, registry);
+          gpus.push({ id: `wmi:${position}`, index: position, name: gpu.name, vramMb: resolved.vramMb, vramSource: resolved.source, memUsedMb: resolved.memUsedMb });
         });
-        for (const entry of smi) {
-          if (!gpus.some((gpu) => gpuNameMatches(gpu.name, entry.name))) {
-            gpus.push({ name: entry.name, vramMb: entry.totalMb, vramSource: "nvidia-smi", memUsedMb: entry.usedMb });
-          }
-        }
         observed = classifyObserved(procs);
       }
     } catch {
@@ -174,6 +180,8 @@ async function collectReads(options = {}) {
   });
   const totalMb = Math.round(os.totalmem() / (1024 * 1024));
   const freeMb = Math.round(os.freemem() / (1024 * 1024));
+  const knownGpus = gpus.filter((gpu) => typeof gpu.vramMb === "number" && (gpu.vramMb ?? 0) > 0);
+  const gpuTotal = { count: gpus.length, totalMb: knownGpus.reduce((sum, gpu) => sum + (gpu.vramMb ?? 0), 0), known: knownGpus.length };
   const value = {
     collectedAt: (/* @__PURE__ */ new Date()).toISOString(),
     node: os.hostname(),
@@ -181,6 +189,7 @@ async function collectReads(options = {}) {
     cpu: { model: cpuName, cores: cpus.length, loadPct },
     ram: { totalMb, freeMb },
     gpus,
+    gpuTotal,
     gpusObserved: observed,
     disks,
     shares,
@@ -248,6 +257,33 @@ async function runTests() {
   const forced = await collectReads({ force: true });
   ok("reads: force re-reads (never claims an older moment)", forced.collectedAt >= first.collectedAt);
   ok("shares: a missing file is simply none", loadShareList("C:/definitely/not/here/shares.json").length === 0);
+  const m10Ps = JSON.stringify({
+    cpu: "Fake Xeon",
+    disks: [{ device: "C:", freeMb: 1e3, totalMb: 2e3 }],
+    gpus: [
+      { name: "AMD Radeon RX 6800", adapterRamMb: 4095 },
+      { name: "Tesla M10", adapterRamMb: 4095 }
+    ],
+    reg: [
+      { name: "AMD Radeon RX 6800", vramMb: 16384 },
+      { name: "Tesla M10", vramMb: 8192 }
+    ],
+    procs: []
+  });
+  const m10Smi = async () => [
+    "0, 00000000:03:00.0, Tesla M10, 8192, 0",
+    "1, 00000000:04:00.0, Tesla M10, 8192, 0",
+    "2, 00000000:05:00.0, Tesla M10, 8192, 12",
+    "3, 00000000:06:00.0, Tesla M10, 8192, 0"
+  ].join("\n");
+  const mixed = await collectReads({ runner: async () => m10Ps, nvidiaRunner: m10Smi });
+  ok("reads: a four-die M10 is four devices, not one", mixed.gpus.filter((g) => g.name === "Tesla M10").length === 4, JSON.stringify(mixed.gpus));
+  ok("reads: every die carries its own bus id", new Set(mixed.gpus.map((g) => g.id)).size === mixed.gpus.length && mixed.gpus[0].id === "00000000:03:00.0");
+  ok("reads: the Radeon still rides the registry beside them", mixed.gpus.some((g) => g.name === "AMD Radeon RX 6800" && g.vramMb === 16384 && g.vramSource === "registry"), JSON.stringify(mixed.gpus));
+  ok("reads: the box totals 48 GB across 5 devices", mixed.gpuTotal?.count === 5 && mixed.gpuTotal?.totalMb === 49152 && mixed.gpuTotal?.known === 5, JSON.stringify(mixed.gpuTotal));
+  ok("reads: used VRAM comes per die from smi", mixed.gpus.some((g) => g.index === 2 && g.memUsedMb === 12));
+  const legacy = parseSmi("Tesla M10, 8192, 7\n");
+  ok("reads: the three-column smi shape still parses", legacy.length === 1 && legacy[0].name === "Tesla M10" && legacy[0].totalMb === 8192 && legacy[0].usedMb === 7);
   if (process.platform === "win32") {
     ok("reads: the real machine answers (not a mock)", first.node.length > 0 && first.cpu.cores >= 1 && first.ram.totalMb > 0);
     ok("reads: the real machine has at least one disk", first.disks.length >= 1);
@@ -262,6 +298,7 @@ export {
   collectReads,
   loadShareList,
   parsePowerShellJson,
+  parseSmi,
   runTests
 };
 //# sourceMappingURL=resourceRead.js.map

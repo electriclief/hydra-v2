@@ -29,6 +29,8 @@ export function emptyNode(ref) {
     health: {},
     observed: {},
     standby: null,
+    // the register's per-DEVICE measurement (count · totalMb · dies): the two-card box needs it
+    gpus: null,
     miner: null,
     unusual: null,
     personality: null,
@@ -70,6 +72,9 @@ export function assemble(entries = [], refHint = null) {
     else if (rest[0] === 'observed' && rest[1]) node.observed[rest[1]] = content;
     // the Idle Service owns this branch; Mirror only carries it, it never computes it
     else if (rest[0] === 'standby') node.standby = content;
+    // the Register owns this one: what the box has, per device. Carried verbatim - four dies of one
+    // Tesla M10 arrive as count 4 / 32 GB, which a name-keyed field in node.json can never say.
+    else if (rest[0] === 'gpus') node.gpus = content;
     // ResourceManager's learned verdict about this machine, and FirstRun's name for its agent: carried, never computed
     else if (rest[0] === 'unusual') node.unusual = content;
     else if (rest[0] === 'personality') node.personality = content;

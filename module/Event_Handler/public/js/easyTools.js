@@ -151,11 +151,12 @@ ${p.lines.map((l) => `  - ${l}`).join("\n")}`).join("\n\n");
             } else if (n.services?.length) {
               doing = `${n.services.length} service(s)`;
             }
+            const measured = n.gpus && typeof n.gpus.count === "number" ? `${n.gpus.count} GPU${n.gpus.count === 1 ? "" : "s"} \xB7 ${Math.round((n.gpus.totalMb ?? 0) / 1024)} GB${n.gpus.known != null && n.gpus.known < n.gpus.count ? ` (${n.gpus.known} of ${n.gpus.count} measured)` : ""}` : null;
             const bits = [
               (n.ref ?? n.name ?? "?").padEnd(10),
               String(n.verdict ?? "?").padEnd(8),
               `doors ${doors}`.padEnd(11),
-              (n.gpu ? String(n.gpu).slice(0, 22) : "").padEnd(23),
+              (measured ?? (n.gpu ? String(n.gpu) : "")).slice(0, 22).padEnd(23),
               doing
             ];
             lines.push(`  ${bits.join(" ")}`);

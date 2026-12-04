@@ -24,7 +24,7 @@ export interface GateResult {
 // --- Function Definitions ---
 
 /** Every module this gate walks, in order. main last (it binds a real port). */
-export const DEFAULT_MODULES = ['resourceSchema', 'resourceRead', 'bookingStore', 'mcpTools', 'mcpServer', 'staticFiles', 'apiServer', 'client', 'browser/gui', 'main'];
+export const DEFAULT_MODULES = ['resourceSchema', 'resourceRead', 'gpuPublisher', 'bookingStore', 'mcpTools', 'mcpServer', 'staticFiles', 'apiServer', 'client', 'browser/gui', 'main'];
 
 /** Run one module's own tests with assertion counting. Never throws. */
 export async function runGate(modules: string[] = DEFAULT_MODULES, log: (line: string) => void = console.log): Promise<{ ok: boolean; results: GateResult[] }> {

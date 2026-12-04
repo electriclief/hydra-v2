@@ -39,6 +39,35 @@ export interface ApiServerOptions {
   publicDir?: string;
   /** Serve the MCP endpoint at /mcp (default true). */
   enableMcp?: boolean;
+  /** The last inventory pass, or null before the first one finished (inventory.js owns collection). */
+  inventory?: () => Record<string, unknown> | null;
+  /** The last API probe pass, or null before the first one finished. */
+  apis?: () => Record<string, unknown> | null;
+  /** Force a measurement now (the `loop.now()` seam). */
+  refreshInventory?: () => Promise<Record<string, unknown>>;
+  /** The learned "unusual" summary — a band with its findings, never a bare flag. */
+  baseline?: () => BaselineSummary | null;
+  /** Widen/narrow/accept a band (Echidna's way of redefining "unusual"). */
+  redefine?: (patch: BandPatch) => Record<string, unknown> & { ok: boolean };
+  /** Forget the learned history and start learning again. */
+  resetBaseline?: () => Record<string, unknown>;
+}
+
+/** What baseline.js summarizes: the learned band, whether it is still learning, and the findings. */
+export interface BaselineSummary {
+  unusual?: boolean;
+  learning?: boolean;
+  findings?: unknown[];
+  at?: string | null;
+  [key: string]: unknown;
+}
+
+/** The three band edits the door accepts: accept a finding, set a band, or reset. */
+export interface BandPatch {
+  accept?: boolean;
+  metric?: string | null;
+  low?: number | null;
+  high?: number | null;
 }
 
 export interface ApiServer {
@@ -87,6 +116,14 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
   const token = options.token ?? null;
   const publicDir = options.publicDir ?? path.join(process.cwd(), 'public');
   const mcp: McpServer | null = options.enableMcp === false ? null : createMcpServer({ registry: createRmMcpRegistry(store, reads) });
+  // the live picture (inventory.js owns collection; this door only serves what it last measured)
+  const inventory = options.inventory ?? (() => null);
+  const apis = options.apis ?? (() => null);
+  const refreshInventory = options.refreshInventory ?? null;
+  // "unusual" is learned, so it is served as data with its band, never as a bare flag
+  const baseline = options.baseline ?? (() => null);
+  const redefineBaseline = options.redefine ?? null;
+  const resetBaseline = options.resetBaseline ?? null;
 
   const authorized = (req: IncomingMessage, url: URL): boolean => {
     if (!token) return true;
@@ -126,6 +163,85 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
       await readBody(req).catch(() => '');
       const current = await refreshReads();
       sendJson(res, 200, { ok: true, resources: current, bookings: store.active() });
+      return;
+    }
+
+    // --- what this node is doing right now ------------------------------------------------------------------
+    if ((pathName === '/api/inventory' || pathName === '/api/apis') && method === 'GET') {
+      const sample = pathName === '/api/inventory' ? inventory() : apis();
+      if (!sample) {
+        sendError(res, 503, 'not_measured_yet', 'the first inventory pass has not finished');
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...sample });
+      return;
+    }
+    if (pathName === '/api/inventory/refresh' && method === 'POST') {
+      await readBody(req).catch(() => '');
+      if (!refreshInventory) {
+        sendError(res, 501, 'no_refresh', 'this build has no refresh hook');
+        return;
+      }
+      const sample = await refreshInventory();
+      sendJson(res, 200, { ok: true, ...(sample ?? {}) });
+      return;
+    }
+    // A status door for a cycle: 200 when the machine looks like itself, 503 when it does not. The body always
+    // carries the numbers, so an alert can say WHAT moved and by how much instead of only that something did.
+    if (pathName === '/api/unusual' && method === 'GET') {
+      const b = baseline();
+      if (!b) {
+        sendError(res, 503, 'no_baseline', 'this build has no baseline');
+        return;
+      }
+      const body = { ok: !b.unusual, unusual: b.unusual, learning: b.learning ?? false, findings: b.findings ?? [], at: b.at ?? null };
+      sendJson(res, b.unusual ? 503 : 200, body);
+      return;
+    }
+    if (pathName === '/api/baseline' && method === 'GET') {
+      const b = baseline();
+      if (!b) {
+        sendError(res, 503, 'no_baseline', 'this build has no baseline');
+        return;
+      }
+      sendJson(res, 200, { ok: true, baseline: b });
+      return;
+    }
+    if (pathName.startsWith('/api/baseline/') && method === 'POST') {
+      const what = pathName.slice('/api/baseline/'.length);
+      let body: Record<string, unknown> = {};
+      try {
+        const raw = await readBody(req);
+        body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      } catch {
+        body = {};
+      }
+      if (what === 'reset') {
+        if (!resetBaseline) {
+          sendError(res, 501, 'no_reset', 'this build cannot reset the baseline');
+          return;
+        }
+        sendJson(res, 200, { ok: true, ...resetBaseline() });
+        return;
+      }
+      if (what === 'accept' || what === 'band') {
+        if (!redefineBaseline) {
+          sendError(res, 501, 'no_redefine', 'this build cannot redefine a band');
+          return;
+        }
+        const patch: BandPatch =
+          what === 'accept'
+            ? { accept: true, metric: typeof body.metric === 'string' ? body.metric : null }
+            : {
+                metric: typeof body.metric === 'string' ? body.metric : undefined,
+                low: typeof body.low === 'number' ? body.low : null,
+                high: typeof body.high === 'number' ? body.high : null,
+              };
+        const out = redefineBaseline(patch);
+        sendJson(res, out.ok ? 200 : 400, out);
+        return;
+      }
+      sendError(res, 404, 'no_such_action', 'use accept, band or reset');
       return;
     }
 

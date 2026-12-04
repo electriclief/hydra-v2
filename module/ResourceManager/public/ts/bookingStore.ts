@@ -59,6 +59,19 @@ const ENDED_CAP = 100;
 
 // --- Function Definitions ---
 
+/**
+ * Resolve a booking key against the devices this node reports: an exact id names ONE device, a name can name
+ * several. An id wins over a name even when the name would have matched something, because the id is the only
+ * thing a four-die board makes unique.
+ */
+export function matchGpu(gpus: ResourceReads['gpus'], key: string): ResourceReads['gpus'] {
+  const wanted = String(key ?? '').trim().toLowerCase();
+  if (!wanted) return [];
+  const byId = gpus.filter((gpu) => typeof gpu.id === 'string' && gpu.id.toLowerCase() === wanted);
+  if (byId.length > 0) return byId;
+  return gpus.filter((gpu) => gpu.name.toLowerCase() === wanted);
+}
+
 function safeReads(fn: ReadsFn): Promise<ResourceReads | null> {
   return Promise.resolve()
     .then(fn)
@@ -114,8 +127,21 @@ export function createBookingStore(options: BookingStoreOptions = {}): BookingSt
       const conflicting = activeBookings.find((booking) => booking.gpu && booking.gpu.toLowerCase() === request.gpu!.toLowerCase());
       if (conflicting) {
         blockers.push({ kind: 'gpu', detail: `gpu ${request.gpu} is booked by ${conflicting.service} (since ${conflicting.bookedAt})`, heldBy: heldBy(conflicting) });
-      } else if (readings && readings.gpus.length > 0 && !readings.gpus.some((gpu) => gpu.name.toLowerCase() === request.gpu!.toLowerCase())) {
-        blockers.push({ kind: 'gpu', detail: `this node does not have that gpu: ${request.gpu}`, heldBy: null });
+      } else if (readings && readings.gpus.length > 0) {
+        const matches = matchGpu(readings.gpus, request.gpu);
+        if (matches.length === 0) {
+          blockers.push({ kind: 'gpu', detail: `this node does not have that gpu: ${request.gpu} — GET /api/resources lists each device by id`, heldBy: null });
+        } else if (matches.length > 1) {
+          // A NAME IS NOT A DEVICE WHEN FOUR DIES SHARE IT (Tesla M10). Booking the name would pin one die and
+          // leave the other three looking free or looking taken, depending on who asked last — so the refusal
+          // names the ids, which is the fix.
+          const ids = matches.map((gpu) => gpu.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+          blockers.push({
+            kind: 'gpu',
+            detail: `${request.gpu} is ${matches.length} devices — book one by id: ${ids.length ? ids.join(', ') : '(this read carries no ids)'}`,
+            heldBy: null,
+          });
+        }
       }
     }
 
@@ -248,6 +274,31 @@ export async function runTests(): Promise<void> {
 
   const missingGpu = await store.book({ service: 'x', gpu: 'GTX 9990' });
   ok('book: a gpu this node does not have is refused as missing', missingGpu.ok === false && !missingGpu.ok && missingGpu.error.code === 'missing_resource');
+
+  // --- a four-die M10: the NAME is not a device, the bus id is (the two-card box) ---
+  const m10Reads: ResourceReads = {
+    ...fakeReads,
+    gpus: [
+      { id: '00000000:03:00.0', index: 0, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+      { id: '00000000:04:00.0', index: 1, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+      { id: '00000000:05:00.0', index: 2, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+      { id: '00000000:06:00.0', index: 3, name: 'Tesla M10', vramMb: 8192, vramSource: 'nvidia-smi', memUsedMb: 0 },
+      { id: 'wmi:1', index: 1, name: 'AMD Radeon RX 6800', vramMb: 16384, vramSource: 'registry', memUsedMb: null },
+    ],
+    gpuTotal: { count: 5, totalMb: 49152, known: 5 },
+  };
+  const m10Store = createBookingStore({ dataDir: fsMod.mkdtempSync(path.join(os.tmpdir(), 'rm-m10-')), reads: () => m10Reads });
+  const byName = await m10Store.book({ service: 'llama', gpu: 'Tesla M10' });
+  ok('book: a name shared by four dies is refused', byName.ok === false && !byName.ok && byName.error.blockers.some((b) => b.kind === 'gpu'));
+  ok('book: that refusal names the ids that fix it', byName.ok === false && !byName.ok && byName.error.message.includes('00000000:03:00.0') && byName.error.message.includes('4 devices'));
+  const die0 = await m10Store.book({ service: 'llama-a', gpu: '00000000:03:00.0' });
+  ok('book: one die books by its bus id', die0.ok === true);
+  const die0again = await m10Store.book({ service: 'llama-b', gpu: '00000000:03:00.0' });
+  ok('book: that die is then taken (by the same id)', die0again.ok === false && !die0again.ok && die0again.error.code === 'double_booked');
+  const die1 = await m10Store.book({ service: 'llama-c', gpu: '00000000:04:00.0' });
+  ok('book: a second die of the same board is a second device, and books', die1.ok === true);
+  const oneName = await m10Store.book({ service: 'img', gpu: 'AMD Radeon RX 6800' });
+  ok('book: a name that is exactly one device still books (nothing else changed)', oneName.ok === true);
 
   const tooManyCores = await store.book({ service: 'x', cores: 13 });
   ok('book: cores over the machine are refused', tooManyCores.ok === false && !tooManyCores.ok && tooManyCores.error.blockers.some((b) => b.kind === 'cores'));
