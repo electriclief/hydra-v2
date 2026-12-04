@@ -52,6 +52,10 @@ const DOOR_TABLE = [
   // a documented door that is absent at the port, which at a port is indistinguishable from a crash.
   { key: 'statefromfile', dir: 'StateFromFile', port: 8167, args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--auto'] },
   { key: 'statetofile', dir: 'StateToFile', port: 8169, args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--every', '60'] },
+  // THE HYDRA STORE. The one durable place a fact can live transactionally: one SQLite file, collections of documents,
+  // MCP on the same port (memory_put/get/list/search/forget). It was written on 29 November and had NO row on either
+  // launch table, so every session that wanted to remember something found :8160 closed and wrote a JSON file instead.
+  { key: 'store', dir: 'Store', port: 8160 },
   // The LAN rung: the same State door one level up, memory-only (Mirror republishes into it every tick), plus the LAN
   // beat that runs the data-lan book. Both were built in November and neither was on any boot list.
   { key: 'lanstate', dir: 'State', port: 8148 },

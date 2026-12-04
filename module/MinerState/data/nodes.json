@@ -43,10 +43,10 @@
   },
   {
    "ref": "robert",
-   "host": "192.168.1.104",
+   "host": "192.168.1.144",
    "agentPort": 8142,
    "minerApiPort": 60130,
-   "note": "RX 590 8 GB. Already in production: SRBMiner 3.8.0 quantus, 90.1 MH/s, 784 accepted shares (49 h uptime) - QPoW, no change needed. A separate xmrig CPU miner also runs on this box."
+   "note": "RX 590 8 GB. Already in production: SRBMiner 3.8.0 quantus, 90.1 MH/s, 784 accepted shares (49 h uptime) - QPoW, no change needed. A separate xmrig CPU miner also runs on this box. MOVED .104 -> .144 on 2026-12-03 (operator: 'Robert is at 192.168.1.144'); measured there: SRBMiner 3.9.1 answers on :60130 with 1 GPU worker and mining_time 201,561 s, sshd open, 445 closed, and NO Hydra doors (8127/8142/8888 closed) - so robert is a miner, not a node, and is tracked through its miner API only."
   },
   {
    "ref": "richard",
@@ -61,6 +61,13 @@
    "agentPort": 8142,
    "minerApiPort": 60151,
    "note": "Moved .107 -> .142. Runs its own Hydra V2 node. lolMiner 1.98a Etchash; API was blocked LAN-side by two program-level Block rules Windows made on first run - disabled 2026-11-15 and replaced with a narrow allow from 192.168.1.123 only. Etchash is the worst payer on the board; quantus needs SRBMiner."
+  },
+  {
+   "ref": "antec",
+   "host": "192.168.1.129",
+   "agentPort": 8142,
+   "minerApiPort": 60132,
+   "note": "RX 570 Series (Polaris 10, gfx803) at DESKTOP-19HAUMR. GPU sits code 43 / CM_PROB_FAILED_POST_START with Problem Status 0xC00000E5 on the current 31.0.21927.4000 vega-polaris branch AND on the 2021 Windows Update package (30.0.13023.4001 / 21.30.23.04): two branches refusing after a clean install, a full pnputil remove-device + rescan, ULPS off, and two reboots is a card-side verdict, not a driver one. Slot is verified good separately: the card POSTs, its VGA BIOS runs, it drives a 1024x768 Microsoft Basic Display desktop, and the PCIe link trains x16 gen 2 / 16 max. amdocl64 is absent from System32 and Khronos\\OpenCL\\Vendors carries only a stale nvopencl.dll, so SRBMiner answers 'Error CL_UNKNOWN_ERROR when getting number of OpenCL platforms' and 'Cuda not found' - no display driver start, no OpenCL platform, no GPU for the miner. PSU is now PHOTOGRAPHED and NOT the missing-lead case: Antec EA-500D Green, 500 VA, 80 PLUS Bronze, label reads +3.3V 24A / +5V 20A / +12V1 16A / +12V2 17A / -12V 0.3A / +5VSB 2.5A, 3.3+5V max 120 W, AC 100-240V 10A. A PCIe lead IS seated in the Sapphire card (yellow/black, right end of card). That kills the 'no aux power' hypothesis but leaves a real one: the EA-500D is dual-rail, one rail for CPU and the other for everything-else including PCIe, so 17A x 12V = 204 W feeds the card while an RX 570 stock is ~150 W plus board and drives - at the ceiling on a 2010-era unit, and a 12 V droop at driver bring-up reproduces 0xC00000E5 exactly. Remaining candidates ranked: (1) modified/mining VBIOS - the card reports REV_EF where stock Polaris 20 RX 570 reports REV_C7 or REV_E7, and this is an ex-mining fleet card; (2) aged 12 V rail under load; (3) card silicon. Not yet readable from the photo: connector pin count and whether a 6-pin is sitting in an 8-pin socket - an 8-pin socket with only a 6-pin in it senses 2 of 3 power-good pins and refuses bring-up. Decisive test, one move: move the card to rex (192.168.1.120, working RX 580, same driver branch, known-good PSU). Works there = the Antec box is the fault; fails identically = the card is. Task 'antec-mine' is registered interactive-at-logon (User/Limited, PT30S delay, quantus/QPoW on 60132) and left DISABLED - a restart-count task against a dead card would spawn a failing console every minute. Enable it when the card reports OK: schtasks /change /tn antec-mine /enable"
   }
  ]
 }

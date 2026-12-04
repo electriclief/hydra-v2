@@ -85,6 +85,9 @@ const DOOR_TABLE = [
   // stamp a near-empty board over the phone book the reader is about to read).
   { key: 'statefromfile', dir: 'StateFromFile', port: 8167, script: 'src/main.js', args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--auto'] },
   { key: 'statetofile', dir: 'StateToFile', port: 8169, script: 'src/main.js', args: ['--state', 'http://127.0.0.1:8127', '--file', SNAPSHOT, '--every', '60'] },
+  // THE HYDRA STORE — one SQLite file, collections of documents, MCP on the same port. Written on 29 November and
+  // absent from both launch tables until now: :8160 was closed on every boot, which is why history had nowhere to go.
+  { key: 'store', dir: 'Store', port: 8160, script: 'src/main.js' },
   { key: 'mirror', dir: 'Mirror', port: 8137, script: 'src/main.js' },
   // Echidna is the agent's FACE, not the Menu's child: it is its own door so the Menu (or any node) can display
   // it, and so the talk thread keeps existing when the Menu is closed.
