@@ -40,12 +40,26 @@ const AUTO = has('auto') || process.env.SFF_AUTO === '1';
 const REPLAY_CLAIMS = has('replay-claims') || process.env.SFF_REPLAY_CLAIMS === '1';
 const MAX_AGE_H = Number(argOf('max-age-h', process.env.SFF_MAX_AGE_H ?? 0)) || 0;
 
-const REF = (() => {
+/**
+ * Which node this reader IS. It must resolve the same way the writer does, or the guard below compares two spellings
+ * of one identity and refuses a node's own book: the reader used to fall straight through to `os.hostname()` and
+ * reported `desktop-quca6r5` while the writer and the snapshot said `123`.
+ */
+const identity = (() => {
   const given = argOf('node-ref', process.env.HYDRA_REF ?? null);
-  return given ? String(given).toLowerCase() : os.hostname().toLowerCase();
+  if (given) return { ref: String(given).toLowerCase(), from: 'arg' };
+  for (const f of ['data/node.json', '../Menu/data/node.json', '../StateResolver/data/node.json']) {
+    const p = path.resolve(process.cwd(), f);
+    try {
+      const j = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
+      if (j.ref) return { ref: String(j.ref).toLowerCase(), from: `node.json:${f}` };
+    } catch { /* no identity there */ }
+  }
+  return { ref: os.hostname().toLowerCase(), from: 'hostname' };
 })();
+const REF = identity.ref;
 
-const stats = { replays: 0, last: null, lastError: null, file: FILE, source: STATE };
+const stats = { replays: 0, refusals: 0, last: null, lastRefusal: null, lastError: null, file: FILE, source: STATE };
 
 async function withTimeout(url, init = {}, timeoutMs = 1500) {
   const ctl = new AbortController();
@@ -125,11 +139,38 @@ export function plan(entries, { live = new Set(), replayClaims = false } = {}) {
   return { keep, skipped: skipped.filter((s) => s.why) };
 }
 
+/**
+ * The identity guard. A snapshot carries the ref of the box that wrote it; replaying another node's book is how a
+ * fresh box came up wearing `node.123.*` and how a dead box kept reading alive. Compared BEFORE any register call, so
+ * a refusal leaves both the file and the registry alone.
+ */
+export function foreignSnapshot(snap, ref = REF) {
+  if (!snap || !snap.ok) return null;
+  const written = snap.writtenBy ? String(snap.writtenBy).toLowerCase() : null;
+  if (!written || written === String(ref).toLowerCase()) return null;
+  return {
+    ok: false,
+    why: 'foreign_snapshot',
+    snapshotRef: snap.writtenBy,
+    ref,
+    detail: `snapshot was written by ${snap.writtenBy}, this reader is ${ref} (${identity.from}) - refusing to replay another node's identity; ${snap.file} left untouched, registry untouched`,
+    file: snap.file,
+    entries: [],
+  };
+}
+
 export async function replay({ dryRun = false } = {}) {
   const snap = loadSnapshot(FILE, { maxAgeH: MAX_AGE_H });
   if (!snap.ok) {
     stats.lastError = `${snap.why} ${snap.file}`;
     return { ok: false, ...snap, dryRun };
+  }
+  const foreign = foreignSnapshot(snap);
+  if (foreign) {
+    stats.refusals += 1;
+    stats.lastRefusal = { at: new Date().toISOString(), snapshotRef: foreign.snapshotRef, ref: REF };
+    stats.lastError = `foreign_snapshot ${snap.file}`;
+    return { ...foreign, dryRun };
   }
   const live = await liveRefs();
   const { keep, skipped } = plan(snap.entries, { live, replayClaims: REPLAY_CLAIMS });
@@ -153,6 +194,18 @@ export async function replay({ dryRun = false } = {}) {
   return { ok: failed.length === 0, file: snap.file, snapshotAt: snap.at, registered, skipped, failed };
 }
 
+/** The writer puts writtenBy in the first keys, so a head read names the file's author without loading 100 KB per health call. */
+function snapshotRef() {
+  try {
+    const fd = fs.openSync(FILE, 'r');
+    const buf = Buffer.alloc(2048);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const m = /"writtenBy"\s*:\s*"([^"]*)"/.exec(buf.subarray(0, n).toString('utf8'));
+    return m ? m[1] : null;
+  } catch { return null; }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const send = (status, body) => {
@@ -163,7 +216,12 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/health') {
     let present = false;
     try { present = fs.statSync(FILE).size > 0; } catch { /* absent is a fact, reported below */ }
-    return send(200, { ok: true, door: 'state-from-file', ref: REF, ...stats, filePresent: present, auto: AUTO, replayClaims: REPLAY_CLAIMS, maxAgeH: MAX_AGE_H });
+    const snapRef = snapshotRef();
+    return send(200, {
+      ok: true, door: 'state-from-file', ref: REF, refFrom: identity.from, ...stats,
+      snapshotRef: snapRef, identityMatch: snapRef ? snapRef.toLowerCase() === REF : null,
+      filePresent: present, auto: AUTO, replayClaims: REPLAY_CLAIMS, maxAgeH: MAX_AGE_H,
+    });
   }
   if (url.pathname === '/api/preview') return send(200, await replay({ dryRun: true }));
   if (url.pathname === '/api/replay' && (req.method === 'POST' || req.method === 'GET')) {

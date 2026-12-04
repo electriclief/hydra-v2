@@ -103,6 +103,22 @@ async function main() {
   ok('a replay registers the links and the asleep values', real.ok === true && real.registered === 2 && reg.store.has('node.gvtx980') && reg.store.has('node.robert.cycle'), JSON.stringify(real));
   ok('  …and leaves the role alone', !reg.store.has('root.claim') && real.skipped.some((s) => s.name === 'root.claim'));
 
+  // ---- the identity guard: another node's book is refused, and nothing is written
+  const before = reg.store.size;
+  const foreignFile = write('replay-foreign.json', { kind: 'state-snapshot', at: new Date().toISOString(), writtenBy: 'robert', entries: [
+    { name: 'node.123.cycle', content: { cycle: 1 } },
+    { name: 'node.123.state', content: { x: 1 } },
+  ] });
+  process.argv = [process.argv[0], 'main.js', '--state', reg.base, '--file', foreignFile, '--node-ref', '123'];
+  const foreignMod = await import('./src/main.js?foreign=1');
+  const refused = await foreignMod.replay();
+  ok('another node\'s snapshot is refused as foreign_snapshot', refused.ok === false && refused.why === 'foreign_snapshot' && refused.snapshotRef === 'robert' && refused.ref === '123', JSON.stringify(refused));
+  ok('  …the sentence names both refs and the file', /written by robert/.test(refused.detail) && /reader is 123/.test(refused.detail) && refused.file === foreignFile, refused.detail);
+  ok('  …and the registry is untouched', reg.store.size === before && !reg.store.has('node.123.cycle'), `stored ${reg.store.size} (was ${before})`);
+  const refusedDry = await foreignMod.replay({ dryRun: true });
+  ok('  …a dry run refuses the same way, not "0 would register"', refusedDry.ok === false && refusedDry.why === 'foreign_snapshot');
+  ok('  …and the file is left byte-identical', JSON.parse(fs.readFileSync(foreignFile, 'utf8')).writtenBy === 'robert');
+
   await reg.close();
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`\nState from file - the gate: ${pass} passed / ${fail} failed`);
