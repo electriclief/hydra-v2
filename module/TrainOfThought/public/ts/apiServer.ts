@@ -181,15 +181,15 @@ function treePage(): string {
 <style>
   :root { color-scheme: dark; --bg:#0f1115; --panel:#151922; --line:#232936; --text:#e6e8ee; --dim:#8b93a5; --accent:#7dd3fc; }
   body { margin:0; padding:28px; background:var(--bg); color:var(--text); font:14px/1.6 system-ui, sans-serif; }
-  h1 { font-size:13px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); margin:0 0 20px; }
+  h1 { font-size:13px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); margin:0 0 20px; display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; align-items:baseline; }
   section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
   h2 { font-size:15px; margin:0 0 10px; display:flex; gap:10px; align-items:baseline; }
   h2 .n { color:var(--dim); font-size:12px; font-weight:400; }
   ul { list-style:none; margin:0; padding:0; }
-  li { display:flex; gap:10px; align-items:baseline; padding:5px 0; border-top:1px solid rgba(255,255,255,.04); }
+  li { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; padding:5px 0; border-top:1px solid rgba(255,255,255,.04); }
   li:first-child { border-top:none; }
-  .name { flex:1; }
-  .meta { color:var(--dim); font-size:12px; white-space:nowrap; }
+  .name { flex:1; min-width:0; }
+  .meta { color:var(--dim); font-size:12px; white-space:normal; overflow-wrap:anywhere; min-width:0; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
   button { background:#1d2431; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:2px 9px; font:12px system-ui; cursor:pointer; }
@@ -197,7 +197,7 @@ function treePage(): string {
   .empty { color:var(--dim); font-size:13px; }
   .ref { color:var(--dim); font-family:ui-monospace, monospace; font-size:11px; }
 </style></head><body>
-<h1>Train of Thought — the tree <a href="/trains" style="float:right;font-size:11px;letter-spacing:.06em">trains index →</a></h1>
+<h1><span>Train of Thought — the tree</span> <a href="/trains" style="font-size:11px;letter-spacing:.06em;text-transform:none">trains index →</a></h1>
 <div id="root" class="empty">loading…</div>
 <script>
 function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
