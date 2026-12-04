@@ -319,7 +319,41 @@ function startFooter(cfg: { url: string; intervalMs?: number; label?: string }):
   }, Math.max(500, cfg.intervalMs ?? 2000));
 }
 
+/**
+ * The refresh control. Ctrl+R is a BROWSER shortcut: in Electron it reaches whichever webContents holds
+ * focus, and a tab is a cross-origin iframe with its own focus — so the keystroke is swallowed by the page
+ * and the shell never hears it (the operator's words: "not Electron — works in Chrome"). A control in the
+ * shell's own chrome cannot be swallowed: it reloads every tab by src reassignment, which is the one reload
+ * that works across origins, and says how many frames it touched so a click is a receipt, not a hope.
+ */
+function installReloadButton(): void {
+  if (document.getElementById('ew-reload')) return;
+  const button = document.createElement('button');
+  button.id = 'ew-reload';
+  button.type = 'button';
+  button.title = 'Reload every tab in place (Ctrl+R where the shell has focus)';
+  button.textContent = '\u27f3';
+  button.addEventListener('click', () => {
+    const frames = Array.from(document.querySelectorAll<HTMLIFrameElement>('iframe'));
+    for (const frame of frames) {
+      try {
+        frame.src = frame.src;
+      } catch {
+        /* a frame mid-teardown has nothing to reload */
+      }
+    }
+    button.textContent = '\u27f3 ' + frames.length;
+    button.classList.add('ew-reload--beat');
+    setTimeout(() => {
+      button.textContent = '\u27f3';
+      button.classList.remove('ew-reload--beat');
+    }, 1200);
+  });
+  document.body.appendChild(button);
+}
+
 function boot(): void {
+  installReloadButton();
   if (!bridge) {
     const el = waitingElement();
     if (el) el.textContent = 'Electron_Wrapper — opened outside its host (no bridge).';

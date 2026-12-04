@@ -99,3 +99,12 @@ body {
 #ew-footer.ew-hidden { display: none; }
 body.ew-has-footer #ew-root { bottom: 24px; }
 #ew-footer.ew-footer-bad { color: #d86c61; }
+
+/* The refresh control: in the shell's chrome, bottom-right, quiet until hovered. Ctrl+R cannot reach the
+   shell from inside a cross-origin tab, so the click is the road that actually works. */
+#ew-reload { position:fixed; right:14px; bottom:32px; z-index:60; min-width:30px; height:30px; padding:0 8px;
+  border-radius:8px; background:#1d2431; color:#e6e8ee; border:1px solid #232936;
+  font:14px/1 system-ui, sans-serif; cursor:pointer; opacity:.45; transition:opacity .15s, border-color .15s; }
+#ew-reload:hover { opacity:1; border-color:#7dd3fc; }
+#ew-reload.ew-reload--beat { opacity:1; border-color:#7dd3fc; }
+body:not(.ew-has-footer) #ew-reload { bottom:12px; }

@@ -111,7 +111,7 @@ function menuSpec(settings, actions) {
       id: 'file',
       label: 'Hydra',
       items: [
-        { id: 'reload', label: 'Reload every tab', onClick: () => actions.reload() },
+        { id: 'reload', label: 'Reload every tab', accelerator: 'CmdOrCtrl+R', onClick: () => actions.reload() },
         { type: 'separator' },
         { id: 'restart', label: 'Restart the window', onClick: () => actions.restart() },
         { id: 'quit', label: 'Quit Hydra', onClick: () => actions.quit() },
