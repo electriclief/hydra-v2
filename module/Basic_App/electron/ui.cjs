@@ -25,6 +25,10 @@ const CATALOG = [
   { name: 'Menu', path: 'localhost:8133', group: 'the way in', help: 'Menu' },
   { name: 'Diaries', path: 'localhost:8134', group: 'memory', help: 'SessionDiary' },
   { name: 'Thoughts', path: 'localhost:8135', group: 'memory', help: 'TrainOfThought' },
+  // the upkeep book: every registered injection as a row you can read, with a Run button that prints that one
+  // entry's receipt. It lives in the catalog (not tabs.json) because only catalog rows get a palette entry, and
+  // the palette is how an agent opens a tab and how a click becomes a receipt.
+  { name: 'Phoenix', path: 'localhost:8146', group: 'plumbing', help: 'Phoenix' },
   { name: 'LLM chat', path: 'localhost:8080', group: 'echidna', help: null },
   { name: 'Join', path: 'localhost:8131', group: 'plumbing', help: 'Join' },
   { name: 'Scheduler', path: 'localhost:8132', group: 'plumbing', help: 'Scheduler' },

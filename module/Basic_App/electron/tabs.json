@@ -22,11 +22,6 @@
       "note": "train of thought: long-term intentions as a DAG \u00b7 the frontier answers what is next \u00b7 archive keeps the closing sentence"
     },
     {
-      "name": "Phoenix",
-      "path": "localhost:8146",
-      "note": "the upkeep book: every injection as a row you can read, with a Run button that shows that one entry's receipt"
-    },
-    {
       "name": "Join",
       "path": "localhost:8131",
       "note": "the shelf's self-description: kinds, registered members, resolve, plan"
