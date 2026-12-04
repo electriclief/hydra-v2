@@ -124,7 +124,7 @@ fs.mkdirSync(RECEIPTS, { recursive: true });
 
 // ---------------------------------------------------------------- registry
 
-const TRIGGERS = new Set(['every', 'on']);          // v0: implemented
+const TRIGGERS = new Set(['every', 'on', 'boot']);   // v1: boot chunks added - the sequence is data, not a launcher
 const DECLARED_ONLY = new Set(['cron', 'after']);   // v0: understood, refused at the door
 
 function readJson(file, fallback) {
@@ -153,6 +153,10 @@ function validate(entry) {
   if (DECLARED_ONLY.has(keys[0])) bad(`trigger '${keys[0]}' is declared but not implemented in this build - refused, not skipped`);
   if (keys[0] === 'every' && !/^\d+[smh]$/.test(String(trigger.every))) bad("every must look like 30m, 6h, 90s");
   if (keys[0] === 'on' && typeof trigger.on !== 'string') bad('on must name an event');
+  // A BOOT CHUNK is one labelled step of the start sequence. It runs once, when the door starts, in `order` - so the
+  // operator can read the boot as a list of titled chunks instead of a launch table in someone else's file.
+  if (keys[0] === 'boot' && trigger.boot !== true) bad('boot must be literally true - a boot chunk runs once, at door start');
+  if (keys[0] === 'boot' && entry.kind !== 'code') bad('a boot chunk must be kind "code" - it does something, it is not a reminder');
   if (entry.kind === 'code') {
     const action = entry.action || {};
     if (!action.http && !action.func && !action.tell) bad('a code entry needs action.http, action.func or action.tell');
@@ -252,7 +256,13 @@ async function runCode(entry, signal) {
     const probeTimer = setTimeout(() => probe.abort(), probeMs);
     let res;
     try {
-      res = await fetch(action.http, { signal: probe.signal, method: action.method || 'GET' });
+      res = await fetch(action.http, {
+        signal: probe.signal,
+        method: action.method || 'GET',
+        // A chunk that STARTS something cannot be a bare GET: ProcessWrapper launches through POST with a JSON body.
+        // `body` is what makes "start Scheduler" expressible as an entry instead of a line in a launcher's table.
+        ...(action.body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(action.body) } : {}),
+      });
     } catch (error) {
       const timedOut = probe.signal.aborted && !(signal && signal.aborted);
       return {
@@ -355,6 +365,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) {
 function due(entry, clock, nowMs) {
   const trigger = entry.trigger || {};
   if (trigger.on) return false;                     // events are pushed, not polled
+  if (trigger.boot) return false;                   // boot chunks run at door start, never on the timer
   const every = intervalMs(trigger.every);
   if (!every) return false;
   const last = clock[entry.id] ? Date.parse(clock[entry.id]) : 0;
@@ -702,6 +713,49 @@ async function beat(reason = 'timer', opts = {}) {
   return lastBeat;
 }
 
+/**
+ * THE BOOT SEQUENCE, AS DATA. A boot chunk is one labelled step of what a node does when it starts: "start Scheduler",
+ * "start the Store", "publish the node's identity". It runs once, at door start, in ascending `order`, before the first
+ * beat - so the start sequence can be read, reviewed and one day replaced chunk by chunk instead of living inside a
+ * launcher's JavaScript array. A chunk that fails is a receipt like any other, and its declared fix is honoured.
+ */
+let lastBoot = null;
+// The startup beat waits on this, so no check can run before the chunk that starts the thing it checks.
+let bootReady = Promise.resolve();
+
+async function bootPass() {
+  const chunks = loadRegistry()
+    .filter((e) => e.enabled !== false && e.trigger && e.trigger.boot === true)
+    .sort((a, b) => (Number(a.order ?? 100) - Number(b.order ?? 100)) || String(a.id).localeCompare(String(b.id)));
+  const bootId = `${REF}-boot-${Date.now().toString(36)}`;
+  if (!chunks.length) {
+    lastBoot = { at: nowIso(), bootId, chunks: 0, ran: 0, receipts: [] };
+    return lastBoot;
+  }
+  const ran = [];
+  for (const raw of chunks) {
+    let clean;
+    try { clean = validate(raw); } catch (error) {
+      const receipt = { id: raw && raw.id ? raw.id : 'unknown', outcome: 'refused', error: error.message, started: nowIso(), ended: nowIso() };
+      if (raw && raw.id) appendReceipt(receipt);
+      ran.push(receipt);
+      continue;
+    }
+    log(`boot chunk ${clean.order ?? 100}: ${clean.id} - ${clean.title || '(no title)'}`);
+    ran.push(await runEntry(clean));
+  }
+  lastBoot = { at: nowIso(), bootId, chunks: chunks.length, ran: ran.length, receipts: ran };
+  log(`boot ${bootId}: ${ran.map((r) => `${r.id}=${r.outcome}`).join(' ')}`);
+  // Published like a beat, so State carries the boot as lan.entry.* / node.<ref>.entry.* rather than as a log line.
+  try {
+    await publishState({ at: lastBoot.at, reason: 'boot', beatId: bootId, governor: null, beat: beatCount, entries: chunks.length, ran: ran.length, receipts: ran });
+  } catch (e) { log(`boot publish failed: ${e.message}`); }
+  if (ran.some((r) => ['failed', 'refused', 'cancelled'].includes(r.outcome))) {
+    lastBoot.told = await tellOnFailure(ran);
+  }
+  return lastBoot;
+}
+
 // ---------------------------------------------------------------- door
 
 function sendJson(res, status, body) {
@@ -744,6 +798,7 @@ const server = http.createServer(async (req, res) => {
           waitedMin: Math.round((Date.now() - STARTED_AT) / 60000),
         } : null,
         lastBeat,
+        boot: lastBoot,
       });
       return;
     }
@@ -1080,12 +1135,15 @@ server.listen(PORT, HOST, () => {
   log(`registry: ${REGISTRY} (${entries.length} entries)`);
   log(`heartbeat: every ${EVERY_MIN}m`);
   publishBuild();
+  // THE BOOT SEQUENCE RUNS FIRST: chunks with trigger {boot:true} execute in `order` before any beat, and the startup
+  // beat waits for them, so nothing checks a door before the chunk that starts it has had its turn.
+  bootReady = bootPass().catch((e) => log(`boot pass failed: ${e.message}`));
   if (GOVERNOR) {
     // Governed, not hostage: the first beat comes from the parent's tick, and if the parent never comes we say so once and
     // run our own book - a node whose governor is dead must not sit idle forever with a clean log.
     log(`governed by ${GOVERNOR}: startup beat withheld, waiting for its /api/tick (fallback to own beat after ${GOVERNOR_ABSENT_MIN} intervals with no tick)`);
   } else {
-    setTimeout(() => { beat('startup').catch((e) => log('startup beat failed:', e.message)); }, 2000);
+    setTimeout(() => { bootReady.then(() => beat('startup')).catch((e) => log('startup beat failed:', e.message)); }, 2000);
   }
   setInterval(() => {
     // ONE CLOCK: a node that was governed inside the last two intervals does not also beat on its own. The skip is
