@@ -125,6 +125,18 @@ const DOOR_TABLE = [
   // HermesService is the fleet's hermes installer/readout: installs or updates Hermes on a node over SSH,
   // starts its task, and publishes whether the brain is a local llama.cpp or a cloud provider.
   { key: 'hermes', dir: 'HermesService', port: 8151, script: 'server/main.js' },
+  // THE SEVEN THE PROBE CALLED DOWN. Six are doors and are tabled here; AppPlug is NOT one of them - it is an ADAPTER
+  // (one row per app manifest, `--app apps/<name>.json`) and the only manifest on disk is the foo_bar demo, so a row
+  // would launch a demo against nothing. Same failure as Phoenix and Store before them: module present, join.json
+  // carrying a port, zero rows in either table, and ResourceManager's probe reporting them DOWN after every boot with
+  // nothing saying why. The three with hardware (VideoIn camera, AudioOut speakers, WakeWord microphone) are tabled on
+  // purpose: they answer and report the missing device, which is a fact, where absence at the port reads as a crash.
+  { key: 'firstrun', dir: 'FirstRun', port: 8166, script: 'public/js/main.js' },
+  { key: 'monitor', dir: 'Monitor', port: 8157, script: 'src/main.js' },
+  { key: 'agentbridge', dir: 'AgentBridge', port: 8155, script: 'server/main.js' },
+  { key: 'videoin', dir: 'VideoIn', port: 8162, script: 'src/main.js' },
+  { key: 'audioout', dir: 'AudioOut', port: 8163, script: 'src/main.js' },
+  { key: 'wakeword', dir: 'WakeWord', port: 8164, script: 'src/main.js' },
   // LiteGraph is the operator's view of this whole table: every door as a node, real callers as edges, live health.
   // It is a READER - it starts nothing - but it is a process like any other, so it is declared here rather than
   // opened by hand and forgotten.

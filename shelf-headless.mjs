@@ -63,10 +63,26 @@ const DOOR_TABLE = [
   // (committed, rev-stamped) and reconciles it onto the engine. It is declared before the LAN beat for the same reason
   // it precedes :8146 on the other table — the rows the beat runs are the rows this door owns.
   { key: 'phoenixcycle', dir: 'PhoenixCycle', port: 8161 },
-  { key: 'phoenix-lan', dir: 'Phoenix', port: 8149, args: ['--state', 'http://127.0.0.1:8148'], env: { PHOENIX_DATA: 'data-lan' } },
+  // THE NODE BEAT and the LAN beat are BOTH server/main.js. entryFor() guesses public/js then src/, and Phoenix has
+  // neither - so until a row could name its own script the LAN row launched a path that does not exist and the node
+  // beat had no row at all on this table. A launcher that cannot carry a row's script cannot express a door.
+  { key: 'phoenix', dir: 'Phoenix', port: 8146, script: 'server/main.js' },
+  { key: 'phoenix-lan', dir: 'Phoenix', port: 8149, script: 'server/main.js', args: ['--state', 'http://127.0.0.1:8148'], env: { PHOENIX_DATA: 'data-lan' } },
   // the scheduler runs the LOCAL runner here: it owns the card, so it is the one that evicts and starts models
   { key: 'scheduler', dir: 'Scheduler', port: 8132, args: ['--runner', 'local'] },
   { key: 'menu', dir: 'Menu', port: 8133 },
+  // THE SEVEN THE PROBE CALLED DOWN. Six are doors and are tabled here; AppPlug is NOT one of them and is left out on
+  // purpose - it is an ADAPTER (one row per app manifest, `--app apps/<name>.json`), and the only manifest on disk is
+  // the foo_bar demo, so a row for it would launch a demo against nothing. Its line on 2aa9e37b records the reason.
+  // Scripts are named because entryFor() guessing public/js then src/ is wrong for AgentBridge (server).
+  // The three that want hardware (camera, speakers, microphone) are declared on purpose: a door that answers and says
+  // "no device" is a fact, and a door that is absent at the port is indistinguishable from a crash.
+  { key: 'firstrun', dir: 'FirstRun', port: 8166, script: 'public/js/main.js' },
+  { key: 'monitor', dir: 'Monitor', port: 8157, script: 'src/main.js' },
+  { key: 'agentbridge', dir: 'AgentBridge', port: 8155, script: 'server/main.js' },
+  { key: 'videoin', dir: 'VideoIn', port: 8162, script: 'src/main.js' },
+  { key: 'audioout', dir: 'AudioOut', port: 8163, script: 'src/main.js' },
+  { key: 'wakeword', dir: 'WakeWord', port: 8164, script: 'src/main.js' },
 ];
 
 const LOG_FILE = process.env.HYDRA_LOG || 'C:/AI/hydra-local/logs/shelf.log';
@@ -86,7 +102,7 @@ const entryFor = (dir) => {
   const built = path.join(MODULE, dir, 'public', 'js', 'main.js');
   return existsSync(built) ? 'public/js/main.js' : 'src/main.js';
 };
-const doorArgs = (dir, port, extra = []) => [entryFor(dir), '--port', String(port), '--host', HOST, ...extra];
+const doorArgs = (dir, port, extra = [], script = null) => [script || entryFor(dir), '--port', String(port), '--host', HOST, ...extra];
 
 async function up(port, p = '/') {
   try {
@@ -109,8 +125,8 @@ async function waitDoor(port, p = '/', ms = 30000) {
   return false;
 }
 
-function spawnHidden(dir, port, extra = []) {
-  return spawn(NODE, doorArgs(dir, port, extra), {
+function spawnHidden(dir, port, extra = [], script = null) {
+  return spawn(NODE, doorArgs(dir, port, extra, script), {
     cwd: path.join(MODULE, dir),
     windowsHide: true,
     stdio: 'ignore',
@@ -118,8 +134,8 @@ function spawnHidden(dir, port, extra = []) {
   });
 }
 
-async function pwLaunch(dir, port, name, extra = [], env = null) {
-  const body = { name, command: NODE, args: doorArgs(dir, port, extra), cwd: path.join(MODULE, dir), tag: 'door' };
+async function pwLaunch(dir, port, name, extra = [], env = null, script = null) {
+  const body = { name, command: NODE, args: doorArgs(dir, port, extra, script), cwd: path.join(MODULE, dir), tag: 'door' };
   // e.g. PHOENIX_DATA=data-lan is the only difference between the LAN beat and the node beat; drop it and the door
   // starts cleanly serving the wrong book (the failure reads as "the LAN checks stopped running", not as a bad launch).
   if (env && typeof env === 'object') body.env = env;
@@ -205,11 +221,11 @@ async function main() {
       continue;
     }
     try {
-      const rec = await pwLaunch(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.env || null);
+      const rec = await pwLaunch(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.env || null, d.script || null);
       log(`[shelf] ${d.key} -> ProcessWrapper tab (${rec?.id || 'launched'})`);
     } catch (e) {
       log(`[shelf] ${d.key} via PW failed (${e.message}) — hidden fallback`);
-      spawnHidden(d.dir, d.port, d.args || []);
+      spawnHidden(d.dir, d.port, d.args || [], d.script || null);
     }
     if (!(await waitDoor(d.port))) log(`[shelf] WARNING ${d.key} not answering on ${d.port}`);
   }
