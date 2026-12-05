@@ -70,7 +70,7 @@ function writeChange(change) {
  * ticket number. The engine validates again on registration; a refusal from it is surfaced, never swallowed.
  */
 
-const TRIGGERS = new Set(['every', 'on']);
+const TRIGGERS = new Set(['every', 'on', 'boot']);
 const DECLARED_ONLY = new Set(['cron', 'after']);
 const ID_RE = /^[a-z0-9][a-z0-9._-]{2,60}$/;
 
@@ -83,10 +83,16 @@ function validate(entry) {
   if (!['code', 'nag'].includes(entry.kind)) bad("kind must be 'code' or 'nag'");
   const trigger = entry.trigger && typeof entry.trigger === 'object' ? entry.trigger : {};
   const keys = Object.keys(trigger).filter((k) => TRIGGERS.has(k) || DECLARED_ONLY.has(k));
-  if (keys.length !== 1) bad('exactly one trigger: every | on  (cron and after are declared, not implemented)');
+  if (keys.length !== 1) bad('exactly one trigger: every | on | boot  (cron and after are declared, not implemented)');
   if (DECLARED_ONLY.has(keys[0])) bad(`trigger '${keys[0]}' is declared but not implemented in this build — refused, not skipped`);
   if (keys[0] === 'every' && !/^\d+[smh]$/.test(String(trigger.every))) bad("every must look like 30m, 6h, 90s");
   if (keys[0] === 'on' && typeof trigger.on !== 'string') bad('on must name an event');
+  // A BOOT CHUNK is one labelled step of the start sequence: it runs once, at door start, in `order`. The engine owns the
+  // executor, but the controller must be able to HOLD it — a boot book that desired state cannot describe is the one book
+  // that is lost by a re-clone, which is the whole reason this door exists.
+  if (keys[0] === 'boot' && trigger.boot !== true) bad('boot must be literally true — a boot chunk runs once, at door start');
+  if (keys[0] === 'boot' && entry.kind !== 'code') bad('a boot chunk must be kind "code" — it does something, it is not a reminder');
+  if (keys[0] === 'boot' && entry.order !== undefined && !Number.isFinite(Number(entry.order))) bad('order must be a number — the boot runs its chunks in ascending order');
   if (entry.kind === 'code') {
     const a = entry.action && typeof entry.action === 'object' ? entry.action : {};
     if (!a.http && !a.func && !a.tell) bad('a code entry needs action.http, action.func or action.tell');

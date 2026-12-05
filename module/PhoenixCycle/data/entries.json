@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 6,
+  "rev": 8,
   "entries": {
     "session.debt": {
       "id": "session.debt",
@@ -43,6 +43,74 @@
       "rev": 1,
       "updated_at": "2026-11-29T13:25:45.887Z",
       "by": "operator"
+    },
+    "boot.10.start-scheduler": {
+      "id": "boot.10.start-scheduler",
+      "owner": "PhoenixCycle",
+      "title": "start Scheduler",
+      "kind": "code",
+      "order": 10,
+      "trigger": {
+        "boot": true
+      },
+      "action": {
+        "http": "http://127.0.0.1:8125/api/processes",
+        "method": "POST",
+        "body": {
+          "name": "scheduler-8132",
+          "command": "C:/Users/User/AppData/Local/hermes/node/node.exe",
+          "args": [
+            "public/js/main.js",
+            "--port",
+            "8132",
+            "--host",
+            "0.0.0.0",
+            "--runner",
+            "local"
+          ],
+          "cwd": "C:/AI/hydra-local/module/Scheduler",
+          "tag": "door"
+        },
+        "timeoutMs": 15000
+      },
+      "lease_s": 40,
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-12-05T01:57:06.202Z",
+      "by": "hermes-123-a73c51d3"
+    },
+    "boot.20.start-store": {
+      "id": "boot.20.start-store",
+      "owner": "PhoenixCycle",
+      "title": "start the Hydra Store",
+      "kind": "code",
+      "order": 20,
+      "trigger": {
+        "boot": true
+      },
+      "action": {
+        "http": "http://127.0.0.1:8125/api/processes",
+        "method": "POST",
+        "body": {
+          "name": "store-8160",
+          "command": "C:/Users/User/AppData/Local/hermes/node/node.exe",
+          "args": [
+            "src/main.js",
+            "--port",
+            "8160",
+            "--host",
+            "0.0.0.0"
+          ],
+          "cwd": "C:/AI/hydra-local/module/Store",
+          "tag": "door"
+        },
+        "timeoutMs": 15000
+      },
+      "lease_s": 40,
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-12-05T01:57:06.219Z",
+      "by": "hermes-123-a73c51d3"
     }
   }
 }

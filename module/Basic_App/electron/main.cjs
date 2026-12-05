@@ -102,6 +102,11 @@ const DOOR_TABLE = [
   // the beat has an address. It was written in November and left out of this table, so every relaunch quietly left the
   // node with no upkeep and Echidna's board said "phoenix is not answering" forever. A beat is a process like any
   // other: declared here, raised through ProcessWrapper, visible in the Process tab, closed with the window.
+  // THE CONTROLLER, ABOVE THE ENGINE. Desired state — the boot book — lived only in the engine's gitignored
+  // registry.json, so a re-clone, a fresh node or a repaired box lost the start sequence and nobody could say so.
+  // PhoenixCycle holds it in data/entries.json (committed, rev-stamped) and reconciles it onto :8146, so it is declared
+  // BEFORE the engine: a controller that starts after the beats have run is a book written about the past.
+  { key: 'phoenixcycle', dir: 'PhoenixCycle', port: 8161, script: 'src/main.js' },
   { key: 'phoenix', dir: 'Phoenix', port: 8146, script: 'server/main.js' },
   // THE LAN BEAT, same code as the node beat and a different book. PHOENIX_DATA is the only thing that makes it the
   // LAN one — start it without the env and it looks healthy while running the node book (8 entries becomes 2 and no

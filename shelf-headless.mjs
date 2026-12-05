@@ -59,6 +59,10 @@ const DOOR_TABLE = [
   // The LAN rung: the same State door one level up, memory-only (Mirror republishes into it every tick), plus the LAN
   // beat that runs the data-lan book. Both were built in November and neither was on any boot list.
   { key: 'lanstate', dir: 'State', port: 8148 },
+  // THE CONTROLLER. The boot book is desired state, not runtime data: PhoenixCycle holds it in data/entries.json
+  // (committed, rev-stamped) and reconciles it onto the engine. It is declared before the LAN beat for the same reason
+  // it precedes :8146 on the other table — the rows the beat runs are the rows this door owns.
+  { key: 'phoenixcycle', dir: 'PhoenixCycle', port: 8161 },
   { key: 'phoenix-lan', dir: 'Phoenix', port: 8149, args: ['--state', 'http://127.0.0.1:8148'], env: { PHOENIX_DATA: 'data-lan' } },
   // the scheduler runs the LOCAL runner here: it owns the card, so it is the one that evicts and starts models
   { key: 'scheduler', dir: 'Scheduler', port: 8132, args: ['--runner', 'local'] },
