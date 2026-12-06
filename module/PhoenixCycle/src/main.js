@@ -20,6 +20,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { startStatePublisher } = require('./state');
 
 const HERE = __dirname;
 const ROOT = path.resolve(HERE, '..');
@@ -39,6 +40,14 @@ const ENGINE = String(argOf('--engine', process.env.PHOENIX_ENGINE || 'http://12
 const ECHIDNA = String(argOf('--echidna', process.env.PHOENIX_ECHIDNA || 'http://127.0.0.1:8138')).replace(/\/$/, '');
 let lastSayAt = 0;
 const EVENTS = String(argOf('--events', process.env.PHOENIX_EVENTS || 'http://127.0.0.1:8126')).replace(/\/$/, '');
+// gate 3: the cycle is published at the node rung so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('--state', process.env.PHOENIX_CYCLE_STATE || 'http://127.0.0.1:8127')).replace(/\/$/, '');
+const NODE_REF = (() => {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'Menu', 'data', 'node.json'), 'utf8'));
+    return n && n.ref ? String(n.ref) : null;
+  } catch { return null; }
+})();
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const nowIso = () => new Date().toISOString();
@@ -373,6 +382,28 @@ function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.end(text);
 }
 
+/* ------------------------------------------------------------------ state branch (gate 3) */
+
+async function stateSnapshot() {
+  const reg = readReg();
+  const l = await listEntries();
+  const h = await engine('GET', '/health');
+  return {
+    rev: reg.rev,
+    desired: Object.keys(reg.entries).length,
+    engine: { url: ENGINE, up: h.ok, entries: h.ok ? h.body.entries : null, beats: h.ok ? h.body.beats : null },
+    rows: l.rows.map((r) => ({
+      id: r.id, owner: r.owner, kind: r.kind, trigger: r.trigger, enabled: r.enabled, drift: r.drift,
+      lastAt: r.last && r.last.at ? r.last.at : null,
+    })),
+  };
+}
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'phoenix_cycle', intervalMs: 30000,
+  getSnapshot: stateSnapshot, onLog: log,
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = url.pathname.replace(/\/+$/, '') || '/';
@@ -391,6 +422,10 @@ const server = http.createServer(async (req, res) => {
         desired: Object.keys(reg.entries).length, rev: reg.rev, at: nowIso() });
     }
     if (p === '/entries' && req.method === 'GET') return send(res, 200, await listEntries());
+    if (p === '/api/state' && req.method === 'GET') {
+      return send(res, 200, { ok: true, door: 'phoenix-cycle', publishing: Boolean(statePub.last()),
+        path: statePub.path, state: STATE_URL, last: statePub.last() });
+    }
     if (p === '/errors') return send(res, 200, await errors(q.get('since') || null));
     if (p === '/reconcile' && req.method === 'POST') return send(res, 200, await reconcile(by));
 
@@ -438,7 +473,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, reply);
     }
     return send(res, 404, { ok: false, error: 'nothing here',
-      paths: ['/health', '/entries', '/entries/<id>', '/entries/<id>?dry=1', '/entries/<id>/enable', '/receipts/<id>', '/errors', '/reconcile', '/mcp'] });
+      paths: ['/health', '/entries', '/entries/<id>', '/entries/<id>?dry=1', '/entries/<id>/enable', '/receipts/<id>', '/errors', '/reconcile', '/api/state', '/mcp'] });
   } catch (e) {
     log('error', p, e.message);
     try { send(res, 500, { ok: false, error: e.message }); } catch {}

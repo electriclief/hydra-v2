@@ -24,6 +24,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { startStatePublisher } from './state.js';
 
 const argOf = (name, fallback = null) => {
   const i = process.argv.indexOf('--' + name);
@@ -42,6 +43,9 @@ const comms = node.comms || {};
 
 const PORT = Number(argOf('port', process.env.WAKEWORD_PORT ?? 8164));
 const HOST = argOf('host', process.env.WAKEWORD_HOST ?? '127.0.0.1');
+// gate 3: the device inventory is published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('state', process.env.WAKEWORD_STATE ?? 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_REF = typeof node.ref === 'string' ? node.ref : null;
 const HUB = String(argOf('hub', comms.hub ?? 'http://127.0.0.1:8160')).replace(/\/$/, '');
 const PHRASE = String(argOf('phrase', comms.wakePhrase ?? 'are you listening')).toLowerCase();
 const WHISPER = argOf('whisper', comms.whisper ?? '');
@@ -202,10 +206,24 @@ const readBody = (req) => new Promise((resolve) => {
   req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch { resolve({}); } });
 });
 
+/* ------------------------------------------------------------------ state branch (gate 3) */
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'wakeword', intervalMs: 60000,
+  onLog: (line) => console.log(line),
+  getSnapshot: () => {
+    const armed = Boolean(child || loopTimer);
+    return { state: armed ? 'armed' : (failure ? 'failed' : 'sleeping'), armed, mode: MODE,
+             phrase: PHRASE, hits, lastHit, lastHeard, failure: failure || null };
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   if (p === '/health') return send(res, 200, { ok: true, door: 'WakeWord', port: PORT, phrase: PHRASE, state: (child || loopTimer) ? 'armed' : (failure ? 'failed' : 'sleeping'), mode: MODE });
+  if (p === '/api/state') return send(res, 200, { ok: true, door: 'WakeWord', publishing: Boolean(statePub.last()),
+    path: statePub.path, state: STATE_URL, last: statePub.last() });
   if (p === '/api/status') return send(res, 200, {
     ok: true, state: (child || loopTimer) ? 'armed' : (failure ? 'failed' : 'sleeping'), mode: MODE, phrase: PHRASE,
     pid: child ? child.pid : null, armedForMs: child ? Date.now() - armedAt : 0, hits, lastHit, lastHeard, chunks, failure,

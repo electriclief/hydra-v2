@@ -8,12 +8,25 @@
  */
 
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { ThoughtStore } from './store.js';
 import { createServer } from './apiServer.js';
+import { startStatePublisher } from './state.js';
 
 const MODULE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+// gate 3: node counts are published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = process.env.TOT_STATE?.trim() || 'http://127.0.0.1:8127';
+const NODE_REF = ((): string | null => {
+  try {
+    const node = JSON.parse(fs.readFileSync(path.join(MODULE_DIR, '..', 'Menu', 'data', 'node.json'), 'utf8')) as { ref?: unknown };
+    return typeof node.ref === 'string' ? node.ref : null;
+  } catch {
+    return null;
+  }
+})();
 
 export interface MainOptions {
   port: number;
@@ -91,6 +104,10 @@ function main(): void {
   }
 
   const server = createServer({ store, host: options.host, port: options.port });
+
+  // gate 3: one branch at the node rung, re-stamped on a beat so a reader can tell fresh from stale
+  startStatePublisher({ stateUrl: STATE_URL, ref: NODE_REF, store, onLog: (line) => process.stdout.write(line + '\n') });
+
   server.listen(options.port, options.host, () => {
     process.stdout.write(
       [

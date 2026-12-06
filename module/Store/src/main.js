@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const { startStatePublisher } = require('./state');
 
 const HERE = __dirname;
 const ROOT = path.resolve(HERE, '..');
@@ -38,6 +39,14 @@ const PORT = Number(argOf('--port', process.env.STORE_PORT || 8160));
 const HOST = argOf('--host', '0.0.0.0');
 const started = new Date().toISOString();
 let puts = 0, gets = 0, searches = 0;
+// gate 3: collection counts are published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('--state', process.env.STORE_STATE || 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_REF = (() => {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'Menu', 'data', 'node.json'), 'utf8'));
+    return n && n.ref ? String(n.ref) : null;
+  } catch { return null; }
+})();
 
 const db = new DatabaseSync(DB_FILE);
 db.exec(`
@@ -258,6 +267,25 @@ function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.end(text);
 }
 
+/* ------------------------------------------------------------------ state branch (gate 3) */
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'store', intervalMs: 30000,
+  onLog: log,
+  getSnapshot: () => {
+    const s = snapshot();
+    return {
+      db: s.db,
+      bytes: s.bytes,
+      docs: s.docs,
+      tombstones: s.tombstones,
+      collections: s.collections.map((c) => ({ name: c.name, docs: c.docs, updatedAt: c.updated_at })),
+      ops: { puts: s.puts, gets: s.gets, searches: s.searches },
+      started: s.started,
+    };
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = url.pathname.replace(/\/+$/, '') || '/';
@@ -265,6 +293,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,PUT,DELETE,POST,OPTIONS', 'access-control-allow-headers': 'content-type' }); return res.end(); }
     if (p === '/' || p === '/health') return send(res, 200, snapshot());
+    if (p === '/api/state') return send(res, 200, { ok: true, door: 'store', publishing: Boolean(statePub.last()),
+      path: statePub.path, state: STATE_URL, last: statePub.last() });
     if (p === '/mcp' && req.method === 'POST') {
       const body = await readBody(req);
       let msg; try { msg = JSON.parse(body || '{}'); } catch { return send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'bad json' } }); }

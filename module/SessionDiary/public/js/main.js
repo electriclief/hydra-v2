@@ -1,11 +1,22 @@
 #!/usr/bin/env node
 import path from "node:path";
+import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { Site } from "./site.js";
 import { Actions } from "./actions.js";
 import { startApiServer } from "./apiServer.js";
+import { startStatePublisher } from "./state.js";
 const MODULE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const STATE_URL = process.env.SESSIONDIARY_STATE?.trim() || "http://127.0.0.1:8127";
+const NODE_REF = (() => {
+  try {
+    const node = JSON.parse(fs.readFileSync(path.join(MODULE_DIR, "..", "Menu", "data", "node.json"), "utf8"));
+    return typeof node.ref === "string" ? node.ref : null;
+  } catch {
+    return null;
+  }
+})();
 function hermesHome() {
   const local = process.env.LOCALAPPDATA;
   if (local) return path.join(local, "hermes");
@@ -133,6 +144,15 @@ async function main() {
     dbPath: options.dbPath,
     port: options.port,
     host: options.host
+  });
+  startStatePublisher({
+    stateUrl: STATE_URL,
+    ref: NODE_REF,
+    dataDir: options.dataDir,
+    indexFile: path.join(options.siteDir, "data", "index.json"),
+    onLog: (line) => {
+      if (!options.quiet) process.stdout.write(line + "\n");
+    }
   });
   if (!options.quiet) {
     process.stdout.write(

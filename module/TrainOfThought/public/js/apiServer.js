@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { ThoughtError, toMs } from "./store.js";
+import { stateStatus } from "./state.js";
 import { depsSettled, frontier, isReady, layers, whyStuck } from "./dag.js";
 import { markdown as frontierMarkdown, snapshot as frontierSnapshot } from "./frontier.js";
 import { handoffPacket, recordTick } from "./cycle.js";
@@ -215,6 +216,38 @@ fetch('/api/tree',{cache:'no-store'}).then(function(r){return r.json();}).then(r
 function createServer(options) {
   const { store } = options;
   const sessions = new SessionClient({ base: options.sessionBase });
+  const EVENTS_URL = (process.env.TOT_EVENTS ?? "http://127.0.0.1:8126").replace(/\/+$/, "");
+  const TOT_EVENTS = [
+    { name: "tot.thought.filed", description: "a new intention node was created" },
+    { name: "tot.thought.trailed", description: "a trail line was appended to a node" },
+    { name: "tot.thought.state", description: "a node changed state (active/parked/blocked)" },
+    { name: "tot.thought.closed", description: "a node was archived with a closing summary" }
+  ];
+  let emitFailures = 0;
+  function emit(name, payload) {
+    void fetch(`${EVENTS_URL}/api/events/trigger`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, payload, source: "process" }),
+      signal: AbortSignal.timeout(3e3)
+    }).then((res) => {
+      if (!res.ok) throw new Error(`http_${res.status}`);
+      emitFailures = 0;
+    }).catch((error) => {
+      emitFailures += 1;
+      if (emitFailures === 1) {
+        console.log(`[trainofthought] event ${name} NOT delivered (${EVENTS_URL}): ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  }
+  for (const event of TOT_EVENTS) {
+    void fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(3e3)
+    }).catch(() => void 0);
+  }
   return http.createServer((req, res) => {
     void (async () => {
       const method = req.method ?? "GET";
@@ -241,6 +274,11 @@ function createServer(options) {
             sessions: { door: sessions.base, up: await sessions.probe() },
             at: store.now
           });
+          return;
+        }
+        if (pathName === "/api/state" && method === "GET") {
+          const status = stateStatus();
+          send(res, 200, { ok: true, door: "TrainOfThought", publishing: status.publishing, path: status.path, last: status.last });
           return;
         }
         if (pathName === "/api/outputs" && method === "GET") {
@@ -449,6 +487,7 @@ function createServer(options) {
             },
             str(payload.by, "agent")
           );
+          emit("tot.thought.filed", { ref: node.ref, title: node.title, by: str(payload.by, "agent") });
           send(res, 201, { ok: true, node: present(store, node) });
           return;
         }
@@ -496,11 +535,13 @@ function createServer(options) {
               by,
               ...typeof payload.sessionRef === "string" ? { sessionRef: payload.sessionRef } : {}
             });
+            emit("tot.thought.trailed", { ref, kind: str(payload.kind, "note"), by });
             send(res, 200, { ok: true, node: present(store, node) });
             return;
           }
           if (action === "state" && method === "POST") {
             const node = store.setState(ref, str(payload.state, "active"), by, str(payload.text) || void 0);
+            emit("tot.thought.state", { ref, state: node.state, by });
             send(res, 200, { ok: true, node: present(store, node) });
             return;
           }
@@ -510,6 +551,7 @@ function createServer(options) {
               { summary: str(payload.summary), sessionRefs: Array.isArray(payload.sessionRefs) ? payload.sessionRefs : [] },
               by
             );
+            emit("tot.thought.closed", { ref, by });
             send(res, 200, { ok: true, node: present(store, node) });
             return;
           }

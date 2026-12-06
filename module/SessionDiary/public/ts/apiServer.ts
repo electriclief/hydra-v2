@@ -12,6 +12,7 @@ import path from 'node:path';
 import { SessionStore } from './store.js';
 import { buildCard } from './card.js';
 import { readLinks, servingFor, servingMap, linksFile } from './links.js';
+import { stateStatus } from './state.js';
 import type { Actions } from './actions.js';
 import type { Site } from './site.js';
 import type { IndexRow } from './types.js';
@@ -174,6 +175,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       index: ctx.options.site.indexFile(),
       sessions: ctx.indexRows().length,
     });
+    return;
+  }
+
+  if (url.pathname === '/api/state' && method === 'GET') {
+    const status = stateStatus();
+    sendJson(res, 200, { ok: true, door: 'SessionDiary', publishing: status.publishing, path: status.path, last: status.last });
     return;
   }
 

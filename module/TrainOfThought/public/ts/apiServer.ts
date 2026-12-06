@@ -28,6 +28,7 @@ import { spawn } from 'node:child_process';
 
 import type { ThoughtStore } from './store.js';
 import { ThoughtError, toMs } from './store.js';
+import { stateStatus } from './state.js';
 import { depsSettled, frontier, isReady, layers, whyStuck } from './dag.js';
 import { markdown as frontierMarkdown, snapshot as frontierSnapshot } from './frontier.js';
 import { handoffPacket, recordTick } from './cycle.js';
@@ -282,6 +283,45 @@ export function createServer(options: ApiOptions): http.Server {
   const { store } = options;
   const sessions = new SessionClient({ base: options.sessionBase });
 
+  // ---- gate 2: this door's own events go THROUGH the handler (train 8a98beec, STEP 3) ------------------------
+  // Four names, one per state-changing verb, so the palette answers "what does this door do" and the log answers
+  // "what did it just do" with a receipt. A missing handler is a typed absence: the filing still lands, and the
+  // failure is logged once rather than becoming a per-request error.
+  const EVENTS_URL = (process.env.TOT_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+  const TOT_EVENTS: Array<{ name: string; description: string }> = [
+    { name: 'tot.thought.filed', description: 'a new intention node was created' },
+    { name: 'tot.thought.trailed', description: 'a trail line was appended to a node' },
+    { name: 'tot.thought.state', description: 'a node changed state (active/parked/blocked)' },
+    { name: 'tot.thought.closed', description: 'a node was archived with a closing summary' },
+  ];
+  let emitFailures = 0;
+  function emit(name: string, payload: Record<string, unknown>): void {
+    void fetch(`${EVENTS_URL}/api/events/trigger`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, payload, source: 'process' }),
+      signal: AbortSignal.timeout(3000),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`http_${res.status}`);
+        emitFailures = 0;
+      })
+      .catch((error: unknown) => {
+        emitFailures += 1;
+        if (emitFailures === 1) {
+          console.log(`[trainofthought] event ${name} NOT delivered (${EVENTS_URL}): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      });
+  }
+  for (const event of TOT_EVENTS) {
+    void fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  }
+
   return http.createServer((req, res) => {
     void (async () => {
       const method = req.method ?? 'GET';
@@ -313,6 +353,12 @@ export function createServer(options: ApiOptions): http.Server {
             sessions: { door: sessions.base, up: await sessions.probe() },
             at: store.now,
           });
+          return;
+        }
+
+        if (pathName === '/api/state' && method === 'GET') {
+          const status = stateStatus();
+          send(res, 200, { ok: true, door: 'TrainOfThought', publishing: status.publishing, path: status.path, last: status.last });
           return;
         }
 
@@ -569,6 +615,7 @@ export function createServer(options: ApiOptions): http.Server {
             },
             str(payload.by, 'agent'),
           );
+          emit('tot.thought.filed', { ref: node.ref, title: node.title, by: str(payload.by, 'agent') });
           send(res, 201, { ok: true, node: present(store, node) });
           return;
         }
@@ -621,11 +668,13 @@ export function createServer(options: ApiOptions): http.Server {
               by,
               ...(typeof payload.sessionRef === 'string' ? { sessionRef: payload.sessionRef } : {}),
             });
+            emit('tot.thought.trailed', { ref, kind: str(payload.kind, 'note'), by });
             send(res, 200, { ok: true, node: present(store, node) });
             return;
           }
           if (action === 'state' && method === 'POST') {
             const node = store.setState(ref, str(payload.state, 'active') as ThoughtState, by, str(payload.text) || undefined);
+            emit('tot.thought.state', { ref, state: node.state, by });
             send(res, 200, { ok: true, node: present(store, node) });
             return;
           }
@@ -635,6 +684,7 @@ export function createServer(options: ApiOptions): http.Server {
               { summary: str(payload.summary), sessionRefs: Array.isArray(payload.sessionRefs) ? (payload.sessionRefs as string[]) : [] },
               by,
             );
+            emit('tot.thought.closed', { ref, by });
             send(res, 200, { ok: true, node: present(store, node) });
             return;
           }

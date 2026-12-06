@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { startStatePublisher } from './state.js';
 
 const argOf = (name, fallback = null) => {
   const i = process.argv.indexOf('--' + name);
@@ -35,6 +36,9 @@ const comms = node.comms || {};
 
 const PORT = Number(argOf('port', process.env.VIDEOIN_PORT ?? 8162));
 const HOST = argOf('host', process.env.VIDEOIN_HOST ?? '127.0.0.1');
+// gate 3: the device inventory is published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('state', process.env.VIDEOIN_STATE ?? 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_REF = typeof node.ref === 'string' ? node.ref : null;
 const FFMPEG = argOf('ffmpeg', comms.ffmpeg ?? 'ffmpeg');
 const FPS = Number(argOf('fps', comms.cameraFps ?? 10));
 const CONFIGURED = argOf('source', comms.camera ?? '');
@@ -89,11 +93,26 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(data);
 };
 
+/* ------------------------------------------------------------------ state branch (gate 3) */
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'videoin', intervalMs: 60000,
+  onLog: (line) => console.log(line),
+  getSnapshot: () => {
+    const cams = listCameras(false);
+    const src = source();
+    return { present: cams.length > 0 || Boolean(CONFIGURED), cameras: cams,
+             configured: CONFIGURED || null, source: src ? src.value : null, viewers: viewers.size };
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
 
   if (p === '/health') return send(res, 200, { ok: true, door: 'VideoIn', port: PORT, ffmpeg: FFMPEG, viewers: viewers.size });
+  if (p === '/api/state') return send(res, 200, { ok: true, door: 'VideoIn', publishing: Boolean(statePub.last()),
+    path: statePub.path, state: STATE_URL, last: statePub.last() });
 
   if (p === '/api/devices') {
     const cams = listCameras(true);

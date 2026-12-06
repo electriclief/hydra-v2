@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { startStatePublisher } from './state.js';
 
 const argOf = (name, fallback = null) => {
   const i = process.argv.indexOf('--' + name);
@@ -36,6 +37,9 @@ const comms = node.comms || {};
 
 const PORT = Number(argOf('port', process.env.AUDIOOUT_PORT ?? 8163));
 const HOST = argOf('host', process.env.AUDIOOUT_HOST ?? '127.0.0.1');
+// gate 3: the device inventory is published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('state', process.env.AUDIOOUT_STATE ?? 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_REF = typeof node.ref === 'string' ? node.ref : null;
 const PIPER = argOf('piper', comms.piper ?? '');
 const VOICE = argOf('voice', comms.voice ?? '');
 const FFPLAY = argOf('ffplay', comms.ffplay ?? '');
@@ -91,6 +95,35 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(data);
 };
 
+/* ------------------------------------------------------------------ state branch (gate 3) */
+
+/* The publisher asks on a beat; the enumeration spawns ffmpeg, so it is cached for a minute. */
+let outDevCache = { at: 0, audio: [] };
+function audioDevices(force = false) {
+  if (!force && Date.now() - outDevCache.at < 60000) return outDevCache.audio;
+  const r = spawnSync(FFMEG, ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], { encoding: 'utf8', timeout: 15000 });
+  const text = (r.stderr || '') + (r.stdout || '');
+  const audio = [];
+  for (const line of text.split(/\r?\n/)) { const m = line.match(/"([^"]+)"\s*\(audio\)/i); if (m) audio.push(m[1]); }
+  outDevCache = { at: Date.now(), audio };
+  return audio;
+}
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'audioout', intervalMs: 60000,
+  onLog: (line) => console.log(line),
+  getSnapshot: () => {
+    const audio = audioDevices();
+    // dshow's audio list is a CAPTURE list: "Microphone"/"Line In" are inputs, not outputs. Playback goes to the
+    // Windows default output, which dshow cannot name - so an empty speakers[] is a fact about the instrument,
+    // and `note` says so rather than letting present:false read as "this node is mute".
+    const speakers = audio.filter((n) => !/microphone|mic\b|line in/i.test(n));
+    return { present: speakers.length > 0, devices: audio, speakers,
+             note: 'dshow enumerates capture devices only; playback uses the Windows default output',
+             piper: piperReady() ? PIPER : null, voice: piperReady() ? VOICE : null, ffplay: FFPLAY };
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
@@ -100,6 +133,8 @@ const server = http.createServer(async (req, res) => {
     piper: piperReady() ? PIPER : null, voice: piperReady() ? VOICE : null,
     sapi: 'available (powershell System.Speech)', ffplay: FFPLAY,
   });
+  if (p === '/api/state') return send(res, 200, { ok: true, door: 'AudioOut', publishing: Boolean(statePub.last()),
+    path: statePub.path, state: STATE_URL, last: statePub.last() });
 
   if (p === '/api/devices') {
     const r = spawnSync(FFMEG, ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], { encoding: 'utf8', timeout: 15000 });

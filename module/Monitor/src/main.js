@@ -21,6 +21,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startStatePublisher } from './state.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -37,6 +38,15 @@ const TELLMOM = argOf('tellmom', 'http://127.0.0.1:8139');
 const ECHIDNA = argOf('echidna', 'http://127.0.0.1:8138');
 const ASK_TIMEOUT_MS = Number(argOf('ask-timeout', 300000));
 const MAX_ASK = 40; // a board is not a chat app; forty asks a minute is plenty
+// gate 3: the last probe result is published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('state', process.env.MONITOR_STATE || 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_REF = (() => {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'Menu', 'data', 'node.json'), 'utf8'));
+    return n && n.ref ? String(n.ref) : null;
+  } catch { return null; }
+})();
+
 
 // ---------------------------------------------------------------- topics
 function readTopics() {
@@ -204,6 +214,29 @@ async function body(req) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return {}; }
 }
 
+// ---------------------------------------------------------------- state branch (gate 3)
+
+async function stateSnapshot() {
+  const t = readTopics();
+  const d = await probeDoors(false);
+  return {
+    topics: t.ok ? t.topics.length : null,
+    counts: t.ok ? t.counts : null,
+    unanswered: t.ok ? t.topics.reduce((n, x) => n + x.questions.length, 0) : null,
+    thoughts: { ok: t.ok, why: t.ok ? null : t.why, path: THOUGHTS },
+    agent: {
+      alive: d.alive, why: d.why || null,
+      tellmom: d.tellmom.ok, echidna: d.echidna.ok, pane: d.pane.ok,
+      discord: d.discord ? d.discord.ok : null,
+    },
+  };
+}
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'monitor', intervalMs: 30000,
+  getSnapshot: stateSnapshot, onLog: (line) => console.log(line),
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
@@ -230,6 +263,11 @@ const server = http.createServer(async (req, res) => {
       door: ECHIDNA, protocol: 'tell mom', tellmom: d.tellmom, echidna: d.echidna,
       pane: d.pane, discord: d.discord, session: d.echidna.session
     });
+  }
+
+  if (p === '/api/state') {
+    return sendJson(res, 200, { ok: true, door: 'monitor', publishing: Boolean(statePub.last()),
+      path: statePub.path, state: STATE_URL, last: statePub.last() });
   }
 
   if (p === '/api/ask' && req.method === 'POST') {

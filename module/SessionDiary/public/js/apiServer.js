@@ -4,6 +4,7 @@ import path from "node:path";
 import { SessionStore } from "./store.js";
 import { buildCard } from "./card.js";
 import { readLinks, servingFor, servingMap, linksFile } from "./links.js";
+import { stateStatus } from "./state.js";
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -130,6 +131,11 @@ async function handle(req, res, ctx) {
       index: ctx.options.site.indexFile(),
       sessions: ctx.indexRows().length
     });
+    return;
+  }
+  if (url.pathname === "/api/state" && method === "GET") {
+    const status = stateStatus();
+    sendJson(res, 200, { ok: true, door: "SessionDiary", publishing: status.publishing, path: status.path, last: status.last });
     return;
   }
   if (url.pathname === "/" || url.pathname === "/index.html") {

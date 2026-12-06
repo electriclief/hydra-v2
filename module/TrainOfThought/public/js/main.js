@@ -1,8 +1,19 @@
 import path from "node:path";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ThoughtStore } from "./store.js";
 import { createServer } from "./apiServer.js";
+import { startStatePublisher } from "./state.js";
 const MODULE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const STATE_URL = process.env.TOT_STATE?.trim() || "http://127.0.0.1:8127";
+const NODE_REF = (() => {
+  try {
+    const node = JSON.parse(fs.readFileSync(path.join(MODULE_DIR, "..", "Menu", "data", "node.json"), "utf8"));
+    return typeof node.ref === "string" ? node.ref : null;
+  } catch {
+    return null;
+  }
+})();
 function parseArgs(argv, moduleDir = MODULE_DIR) {
   const options = {
     port: 8135,
@@ -68,6 +79,7 @@ function main() {
     return;
   }
   const server = createServer({ store, host: options.host, port: options.port });
+  startStatePublisher({ stateUrl: STATE_URL, ref: NODE_REF, store, onLog: (line) => process.stdout.write(line + "\n") });
   server.listen(options.port, options.host, () => {
     process.stdout.write(
       [

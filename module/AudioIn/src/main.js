@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { startStatePublisher } from './state.js';
 
 const argOf = (name, fallback = null) => {
   const i = process.argv.indexOf('--' + name);
@@ -39,6 +40,9 @@ const comms = node.comms || {};
 
 const PORT = Number(argOf('port', process.env.AUDIOIN_PORT ?? 8161));
 const HOST = argOf('host', process.env.AUDIOIN_HOST ?? '127.0.0.1');
+// gate 3: the device inventory is published at the node rung, so a reader scans state instead of asking this door
+const STATE_URL = String(argOf('state', process.env.AUDIOIN_STATE ?? 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_REF = typeof node.ref === 'string' ? node.ref : null;
 const FFMPEG = argOf('ffmpeg', comms.ffmpeg ?? 'ffmpeg');
 const OUT = argOf('out', comms.tmp ?? path.join(os.tmpdir(), 'hydra-comms'));
 const IDLE_MS = Number(argOf('idle-ms', 30000));
@@ -128,11 +132,25 @@ const send = (res, code, body, type = 'application/json') => {
 
 const LEVEL = { cache: null, at: 0, busy: null, seconds: 1 };
 
+/* ------------------------------------------------------------------ state branch (gate 3) */
+
+const statePub = startStatePublisher({
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'audioin', intervalMs: 60000,
+  onLog: (line) => console.log(line),
+  getSnapshot: () => {
+    const mic = listDevices(false);
+    return { present: mic.length > 0, devices: mic, chosen: pickMic(), ffmpeg: FFMPEG,
+             ffmpegFound: fs.existsSync(FFMPEG) || FFMPEG === 'ffmpeg' };
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
 
   if (p === '/health') return send(res, 200, { ok: true, door: 'AudioIn', port: PORT, ffmpeg: FFMPEG, ffmpegFound: fs.existsSync(FFMPEG) || FFMPEG === 'ffmpeg' });
+  if (p === '/api/state') return send(res, 200, { ok: true, door: 'AudioIn', publishing: Boolean(statePub.last()),
+    path: statePub.path, state: STATE_URL, last: statePub.last() });
 
   if (p === '/api/devices') {
     const mic = listDevices(true);
