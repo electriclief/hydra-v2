@@ -1076,7 +1076,7 @@ main > .section:last-of-type { margin-bottom: 0; }
 
   <aside class="rail" aria-label="on this page">
     <h2>On this page</h2>
-    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li></ol>
+    <ol><li><a href="#summary"><span class="num">01</span>Summary</a></li><li><a href="#concepts"><span class="num">02</span>Concepts</a></li><li><a href="#wiring"><span class="num">03</span>Wiring</a></li><li><a href="#book"><span class="num">04</span>The Book</a></li></ol>
     <div class="rail-foot">
       <a href="../../docs/index.html" data-root>← all modules</a>
     </div>
@@ -1279,6 +1279,37 @@ main > .section:last-of-type { margin-bottom: 0; }
   ]
 }
 </script></section>
+
+    <section id="book" class="section"><h2><span class="n">04</span>The Book<span class="aside">one document per session, in the Store</span></h2>
+      <p class="lede"><b>The record is not a file here any more.</b> Since 2026-12-08 a session's record is one document in
+      the Hydra Store (<code>:8160</code>, collection <code>session</code>), keyed by the same 8-hex <code>ref</code> the
+      pages use. This door is still the only writer of that book; Hermes' <code>state.db</code> is still the only source
+      of the transcript. The doc is <i>about</i> the session — it is not a second copy of it.</p>
+      <p>What the doc carries: identity (<code>id, title, model, source, startedAt, endedAt, lastAt</code>), the
+      lifecycle (<code>state</code>: <code>live | parked | job | closed</code>, <code>parent</code>), the work
+      (<code>messages, userTurns, toolCalls, tools[], files, commands, tokens, costUsd, apiCalls</code>), the story
+      (<code>goal, outcome, diary{text,model,at,ms}, seances[], links[]</code>), and the three fields other doors will
+      write — <code>decorator</code>, <code>job</code>, <code>archive</code> — which this script sets to <code>null</code>
+      and never pretends to know.</p>
+      <p><b>What it replaced, and why those were wrong.</b> <code>data/diaries.json</code> was one dictionary rewritten
+      whole on every diary — 39 KB today, 5-9 MB once every session has one. <code>data/session-links.jsonl</code> was a
+      side channel keyed by session id that nothing else read. <code>site/data/index.json</code> was a derived snapshot
+      that readers treated as truth. The first two are now the doc's <code>diary</code> field and its
+      <code>links[]</code>; the third is still written, for a page that must open from <code>file://</code>, and is now
+      stamped <code>derived:true</code> so nobody mistakes it for the record.</p>
+      <p><b>How a write happens.</b> <code>POST /api/diary/&lt;id|ref&gt;</code> and <code>POST /api/ask</code> append an
+      append-only row to <code>session.event</code> (kind <code>diary</code> or <code>seance</code>; a seance also writes
+      <code>session.seance</code> with the question, the answer and the spawn session that gave it), then spawn
+      <code>scripts/session-book.mjs --one &lt;ref&gt;</code>, which is the single composer of the doc's shape and bumps
+      the doc's rev. Both are fire-and-forget: a Store that is down must never fail a diary a human asked for, and a
+      missed refresh is a lag, not a loss — <code>GET /api/book/&lt;ref&gt;</code> always reads the doc, and the Phoenix
+      beat sweeps the book.</p>
+      <p><b>Measured, 2026-12-08:</b> 4423 sessions backfilled in 14 s into an 11.7 MB store (from 45 KB); a real diary
+      turn took 15.7 s and moved the doc from rev 1 to rev 2 with <code>hasDiary</code> true; a real seance took 17.2 s
+      and moved it to rev 3 with one <code>session.seance</code> row. The register alone is 0.98 MB of JSON, 0.05 MB
+      compressed — the whole reason the book belongs here and the 900 MB state.db does not.</p>
+    </section>
+
   </main>
 
   <nav class="footnav" aria-label="end of page">

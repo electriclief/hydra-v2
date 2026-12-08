@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 11,
+  "rev": 12,
   "entries": {
     "session.debt": {
       "id": "session.debt",
@@ -111,6 +111,28 @@
       "rev": 1,
       "updated_at": "2026-12-05T01:57:06.219Z",
       "by": "hermes-123-a73c51d3"
+    },
+    "session.book.sweep": {
+      "action": {
+        "http": "http://127.0.0.1:8134/api/book/sweep",
+        "method": "POST",
+        "timeoutMs": 40000
+      },
+      "by": "session 2b83a39b",
+      "enabled": true,
+      "fix": {
+        "http": "http://127.0.0.1:8134/health"
+      },
+      "id": "session.book.sweep",
+      "kind": "code",
+      "lease_s": 90,
+      "owner": "SessionDiary",
+      "title": "session book: recompose the docs that moved (live + any that changed)",
+      "trigger": {
+        "every": "10m"
+      },
+      "rev": 1,
+      "updated_at": "2026-12-08T13:44:46.064Z"
     }
   }
 }

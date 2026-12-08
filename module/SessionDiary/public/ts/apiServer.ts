@@ -9,6 +9,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { SessionStore } from './store.js';
 import { buildCard } from './card.js';
 import { readLinks, servingFor, servingMap, linksFile } from './links.js';
@@ -16,6 +18,67 @@ import { stateStatus } from './state.js';
 import type { Actions } from './actions.js';
 import type { Site } from './site.js';
 import type { IndexRow } from './types.js';
+
+/* ------------------------------------------------------------------ the book
+ * The session's record is a document in the Hydra Store (:8160), not three files. This door is still the ONLY writer of
+ * that book — it appends an append-only event row and then asks scripts/session-book.mjs to re-compose the doc, because
+ * the doc's shape must have exactly one author. Both are fire-and-forget: the Store being down must never fail the diary
+ * a human asked for, and a missed refresh is a lag, not a loss (the Phoenix beat sweeps the book).
+ */
+const MODULE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const BOOK = String(process.env.HYDRA_STORE ?? 'http://127.0.0.1:8160').replace(/\/+$/, '');
+
+function bookPut(coll: string, key: string, doc: unknown): void {
+  try {
+    fetch(`${BOOK}/v1/${coll}/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(doc),
+      signal: AbortSignal.timeout(4000),
+    }).catch(() => {});
+  } catch {
+    /* the store is a lagging copy here; the page has already been told */
+  }
+}
+
+/** Run the composer and hand back its own report — a receipt is a measurement, not an acknowledgement. */
+function runComposer(args: string[]): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(MODULE_DIR, 'scripts', 'session-book.mjs'), ...args], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    const cap = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } reject(new Error('the composer did not finish within 30 s')); }, 30000);
+    child.stdout?.on('data', (b: Buffer) => { out += b.toString(); });
+    child.stderr?.on('data', (b: Buffer) => { err += b.toString(); });
+    child.on('error', (e: Error) => { clearTimeout(cap); reject(e); });
+    child.on('close', (code: number | null) => {
+      clearTimeout(cap);
+      if (code !== 0) { reject(new Error(`composer exited ${code}: ${(err || out).slice(0, 300)}`)); return; }
+      try { resolve(JSON.parse(out.slice(out.indexOf('{')))); } catch { resolve({ stdout: out.slice(-600) }); }
+    });
+  });
+}
+
+function bookRecord(kind: 'diary' | 'seance', id: string, payload: Record<string, unknown>): void {
+  const ref = SessionStore.refFor(id);
+  const at = Date.now();
+  const iso = new Date(at).toISOString();
+  bookPut('session.event', `${ref}:${at}`, { kind, ref, sessionId: id, at: iso, by: 'sessiondiary:8134', ...payload });
+  if (kind === 'seance') {
+    bookPut('session.seance', `${ref}:${at}`, { ref, sessionId: id, at: iso, by: 'sessiondiary:8134', ...payload });
+  }
+  try {
+    spawn(process.execPath, [path.join(MODULE_DIR, 'scripts', 'session-book.mjs'), '--one', ref, '--quiet'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    }).unref();
+  } catch {
+    /* a missed refresh is a lag: the beat sweeps the book */
+  }
+}
 
 export interface ApiOptions {
   site: Site;
@@ -267,7 +330,27 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     }
 
     if (parts[1] === 'index') {
-      sendJson(res, 200, { ok: true, rows: ctx.indexRows() });
+      sendJson(res, 200, { ok: true, derived: true, derivedFrom: 'hydra-store:/v1/session', rows: ctx.indexRows() });
+      return;
+    }
+
+    /* The record itself: one session's document, read from the Store rather than from the projection above. A reader
+       that needs the book (diary, seances, state, decorator rev, job) asks here; a reader that needs 4422 rows at once
+       asks /api/index and knows it is getting a projection. */
+    if (parts[1] === 'book' && parts[2]) {
+      const id = ctx.resolveId(decodeURIComponent(parts[2]));
+      const ref = SessionStore.refFor(id ?? decodeURIComponent(parts[2]));
+      try {
+        const r = await fetch(`${BOOK}/v1/session/${encodeURIComponent(ref)}`, { signal: AbortSignal.timeout(5000) });
+        if (r.status === 404) {
+          sendJson(res, 404, { ok: false, error: `no session doc for ${ref}`, store: BOOK });
+          return;
+        }
+        const body = await r.json();
+        sendJson(res, 200, { ok: true, store: BOOK, ...body });
+      } catch (error) {
+        sendJson(res, 503, { ok: false, error: `the Store did not answer: ${error instanceof Error ? error.message : String(error)}`, store: BOOK });
+      }
       return;
     }
 
@@ -306,6 +389,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
               ms: result.ms,
             });
             diaries.push(row.id);
+            bookRecord('diary', row.id, { diary: { text: result.text, model: result.model, at: Date.now(), ms: result.ms } });
           } catch (error) {
             diaries.push(`${row.id}: ${error instanceof Error ? error.message : String(error)}`);
           }
@@ -313,6 +397,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
         if (diaries.length) ctx.options.site.rebuildOne(diaries[0]);
       }
       sendJson(res, 200, { ok: true, report, diaries });
+      return;
+    }
+
+    /* The beat's handle: re-compose the live session's doc (and the one it replaced, so the old one stops saying live).
+       Bounded to 30 s and it answers with the composer's own report, so a Phoenix receipt is a measurement. */
+    if (parts[1] === 'book' && parts[2] === 'sweep') {
+      try {
+        const report = await runComposer(['--changed', '--quiet']);
+        sendJson(res, 200, { ok: true, report });
+      } catch (error) {
+        sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
       return;
     }
 
@@ -332,6 +428,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       const diary = { text: result.text, model: result.model, at: Date.now(), ms: result.ms };
       ctx.options.site.data.setDiary(id, diary);
       ctx.options.site.rebuildOne(id);
+      bookRecord('diary', id, { diary });
       sendJson(res, 200, { ok: true, diary, page: `/site/session_${SessionStore.refFor(id)}.html` });
       return;
     }
@@ -364,6 +461,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       };
       ctx.options.site.data.addSeance(seance);
       ctx.options.site.rebuildOne(id);
+      bookRecord('seance', id, { question, answer: result.answer, ms: result.ms, spawn: result.spawnSessionId ?? null });
       sendJson(res, 200, { ok: true, ...result, seance, page: `/site/session_${SessionStore.refFor(id)}.html` });
       return;
     }
@@ -409,8 +507,10 @@ function routesList(): string[] {
     'GET /api/sessions?q=&source=&quiet=1&limit=&offset=',
     'GET /api/sessions/<id|ref>',
     'GET /api/index',
+    'GET /api/book/<id|ref>  — the session doc as the Store holds it (the record, not the projection)',
     'GET /api/links',
     'GET /api/seances[/<id>]',
+    'POST /api/book/sweep — recompose the docs that moved (the Phoenix beat)',
     'POST /api/scan {"diary":true,"max":3}',
     'POST /api/diary/<id|ref> {"force":true}',
     'POST /api/ask {"session_id":"…","question":"…"}',

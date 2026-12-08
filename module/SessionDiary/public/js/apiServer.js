@@ -1,10 +1,81 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { SessionStore } from "./store.js";
 import { buildCard } from "./card.js";
 import { readLinks, servingFor, servingMap, linksFile } from "./links.js";
 import { stateStatus } from "./state.js";
+const MODULE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const BOOK = String(process.env.HYDRA_STORE ?? "http://127.0.0.1:8160").replace(/\/+$/, "");
+function bookPut(coll, key, doc) {
+  try {
+    fetch(`${BOOK}/v1/${coll}/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(doc),
+      signal: AbortSignal.timeout(4e3)
+    }).catch(() => {
+    });
+  } catch {
+  }
+}
+function runComposer(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(MODULE_DIR, "scripts", "session-book.mjs"), ...args], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let out = "";
+    let err = "";
+    const cap = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+      }
+      reject(new Error("the composer did not finish within 30 s"));
+    }, 3e4);
+    child.stdout?.on("data", (b) => {
+      out += b.toString();
+    });
+    child.stderr?.on("data", (b) => {
+      err += b.toString();
+    });
+    child.on("error", (e) => {
+      clearTimeout(cap);
+      reject(e);
+    });
+    child.on("close", (code) => {
+      clearTimeout(cap);
+      if (code !== 0) {
+        reject(new Error(`composer exited ${code}: ${(err || out).slice(0, 300)}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(out.slice(out.indexOf("{"))));
+      } catch {
+        resolve({ stdout: out.slice(-600) });
+      }
+    });
+  });
+}
+function bookRecord(kind, id, payload) {
+  const ref = SessionStore.refFor(id);
+  const at = Date.now();
+  const iso = new Date(at).toISOString();
+  bookPut("session.event", `${ref}:${at}`, { kind, ref, sessionId: id, at: iso, by: "sessiondiary:8134", ...payload });
+  if (kind === "seance") {
+    bookPut("session.seance", `${ref}:${at}`, { ref, sessionId: id, at: iso, by: "sessiondiary:8134", ...payload });
+  }
+  try {
+    spawn(process.execPath, [path.join(MODULE_DIR, "scripts", "session-book.mjs"), "--one", ref, "--quiet"], {
+      windowsHide: true,
+      stdio: "ignore"
+    }).unref();
+  } catch {
+  }
+}
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -212,7 +283,23 @@ async function handle(req, res, ctx) {
       return;
     }
     if (parts[1] === "index") {
-      sendJson(res, 200, { ok: true, rows: ctx.indexRows() });
+      sendJson(res, 200, { ok: true, derived: true, derivedFrom: "hydra-store:/v1/session", rows: ctx.indexRows() });
+      return;
+    }
+    if (parts[1] === "book" && parts[2]) {
+      const id = ctx.resolveId(decodeURIComponent(parts[2]));
+      const ref = SessionStore.refFor(id ?? decodeURIComponent(parts[2]));
+      try {
+        const r = await fetch(`${BOOK}/v1/session/${encodeURIComponent(ref)}`, { signal: AbortSignal.timeout(5e3) });
+        if (r.status === 404) {
+          sendJson(res, 404, { ok: false, error: `no session doc for ${ref}`, store: BOOK });
+          return;
+        }
+        const body = await r.json();
+        sendJson(res, 200, { ok: true, store: BOOK, ...body });
+      } catch (error) {
+        sendJson(res, 503, { ok: false, error: `the Store did not answer: ${error instanceof Error ? error.message : String(error)}`, store: BOOK });
+      }
       return;
     }
     if (parts[1] === "seances") {
@@ -244,6 +331,7 @@ async function handle(req, res, ctx) {
               ms: result.ms
             });
             diaries.push(row.id);
+            bookRecord("diary", row.id, { diary: { text: result.text, model: result.model, at: Date.now(), ms: result.ms } });
           } catch (error) {
             diaries.push(`${row.id}: ${error instanceof Error ? error.message : String(error)}`);
           }
@@ -251,6 +339,15 @@ async function handle(req, res, ctx) {
         if (diaries.length) ctx.options.site.rebuildOne(diaries[0]);
       }
       sendJson(res, 200, { ok: true, report, diaries });
+      return;
+    }
+    if (parts[1] === "book" && parts[2] === "sweep") {
+      try {
+        const report = await runComposer(["--changed", "--quiet"]);
+        sendJson(res, 200, { ok: true, report });
+      } catch (error) {
+        sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
       return;
     }
     if (parts[1] === "diary" && parts[2]) {
@@ -269,6 +366,7 @@ async function handle(req, res, ctx) {
       const diary = { text: result.text, model: result.model, at: Date.now(), ms: result.ms };
       ctx.options.site.data.setDiary(id, diary);
       ctx.options.site.rebuildOne(id);
+      bookRecord("diary", id, { diary });
       sendJson(res, 200, { ok: true, diary, page: `/site/session_${SessionStore.refFor(id)}.html` });
       return;
     }
@@ -300,6 +398,7 @@ async function handle(req, res, ctx) {
       };
       ctx.options.site.data.addSeance(seance);
       ctx.options.site.rebuildOne(id);
+      bookRecord("seance", id, { question, answer: result.answer, ms: result.ms, spawn: result.spawnSessionId ?? null });
       sendJson(res, 200, { ok: true, ...result, seance, page: `/site/session_${SessionStore.refFor(id)}.html` });
       return;
     }
@@ -340,8 +439,10 @@ function routesList() {
     "GET /api/sessions?q=&source=&quiet=1&limit=&offset=",
     "GET /api/sessions/<id|ref>",
     "GET /api/index",
+    "GET /api/book/<id|ref>  \u2014 the session doc as the Store holds it (the record, not the projection)",
     "GET /api/links",
     "GET /api/seances[/<id>]",
+    "POST /api/book/sweep \u2014 recompose the docs that moved (the Phoenix beat)",
     'POST /api/scan {"diary":true,"max":3}',
     'POST /api/diary/<id|ref> {"force":true}',
     'POST /api/ask {"session_id":"\u2026","question":"\u2026"}',

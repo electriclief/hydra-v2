@@ -153,7 +153,23 @@ class Site {
     const indexBytes = this.write(PAGE_INDEX, indexHtml);
     this.write(
       path.join("data", "index.json"),
-      JSON.stringify({ generatedAt: Date.now(), stats, count: rows.length, rows }, null, 2)
+      JSON.stringify(
+        {
+          /* A PROJECTION, not the record. The record is one document per session in the Hydra Store (:8160,
+             collection `session`), composed by scripts/session-book.mjs. This file is the same rows rendered for a
+             page that must open from file:// — read it, cache it, but never treat it as the book. */
+          derived: true,
+          derivedFrom: "hydra-store:/v1/session",
+          note: "a projection for file:// readers; the record is the session doc in the Store",
+          composedBy: "scripts/session-book.mjs",
+          generatedAt: Date.now(),
+          stats,
+          count: rows.length,
+          rows
+        },
+        null,
+        2
+      )
     );
     const report = {
       at: Date.now(),
