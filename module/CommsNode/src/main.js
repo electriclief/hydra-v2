@@ -69,6 +69,32 @@ function logFile(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return path.join(LOG_DIR, `transcript-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.jsonl`);
 }
+/* ------------------------------------------------------- gate 2: events through the handler (:8126) */
+// A phrase heard and a turn answered are the two facts this node produces that other things watch: the wake is a
+// trigger, the answer is a completion. Declared at boot, fired from the paths that write them (appendTurn for a
+// finished turn, the /api/wake handler for the trigger), fire-and-forget with a 3 s timeout - a handler that is down
+// must never break a conversation in progress.
+const EVENTS_URL = (String(argOf('events', comms.events ?? 'http://127.0.0.1:8126'))).replace(/\/+$/, '');
+const COMMS_EVENTS = [
+  { name: 'comms.wake.heard', description: 'the wake phrase was heard and a turn was started (phrase, text, confidence)' },
+  { name: 'comms.message.answered', description: 'a spoken turn finished: what was heard, what answered, and how long it took' },
+];
+let emitFailures = 0;
+function emit(name, payload) {
+  void fetch(`${EVENTS_URL}/api/events/trigger`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, payload, source: 'process' }),
+    signal: AbortSignal.timeout(3000),
+  }).then((r) => { if (!r.ok) throw new Error(`http_${r.status}`); emitFailures = 0; })
+    .catch((e) => { emitFailures += 1; if (emitFailures === 1) console.log('[comms] event', name, `NOT delivered (${EVENTS_URL}): ${e.message}`); });
+}
+for (const ev of COMMS_EVENTS) {
+  void fetch(`${EVENTS_URL}/api/events/declare`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+  }).catch(() => undefined);
+}
+
 function appendTurn(entry) {
   RING.push(entry);
   while (RING.length > RING_MAX) RING.shift();
@@ -76,6 +102,17 @@ function appendTurn(entry) {
     fs.mkdirSync(LOG_DIR, { recursive: true });
     fs.appendFileSync(logFile(), JSON.stringify(entry) + '\n', 'utf8');
   } catch (e) { console.log('[comms] could not write the transcript:', e.message); }
+  // one line per finished turn, whichever path produced it (wake, /api/turn, /api/listen, a handoff to Kate)
+  const toKate = entry.answer && typeof entry.answer === 'object';
+  emit('comms.message.answered', {
+    ref: REF,
+    heard: String(entry.heard ?? '').slice(0, 300),
+    answered: toKate ? 'kate' : String(entry.answer ?? '').slice(0, 300),
+    to: toKate ? 'kate' : 'destiny',
+    spoke: entry.spoke ?? null,
+    ms: entry.ms ?? null,
+    seconds: entry.seconds ?? null,
+  });
 }
 function loadRecent() {
   try {
@@ -556,6 +593,12 @@ const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
     hits++;
     console.log('[comms] wake', JSON.stringify(body));
+    emit('comms.wake.heard', {
+      ref: REF,
+      phrase: String(body?.phrase ?? '').slice(0, 200),
+      text: String(body?.text ?? '').slice(0, 300),
+      confidence: body?.confidence ?? null,
+    });
     // answer asynchronously so the recogniser is not blocked while a turn runs
     withMic(() => exchange({ seconds: CAPTURE })).then((r) => console.log('[comms] turn ->', JSON.stringify(r).slice(0, 300))).catch(() => { });
     return send(res, 202, { ok: true, accepted: 'wake', capture: CAPTURE, at: new Date().toISOString() });

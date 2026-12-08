@@ -137,6 +137,11 @@ const DOOR_TABLE = [
   { key: 'videoin', dir: 'VideoIn', port: 8162, script: 'src/main.js' },
   { key: 'audioout', dir: 'AudioOut', port: 8163, script: 'src/main.js' },
   { key: 'wakeword', dir: 'WakeWord', port: 8164, script: 'src/main.js' },
+  // AudioIn's declared port was 8161 — PhoenixCycle's port — so the two could never run side by side and the door was
+  // on NEITHER table: at 8161 the probe would have been reading the controller and calling it a microphone. 8165 is the
+  // port it was proven on by hand (its state branch read two dshow device names), and it is tabled here so a relaunch
+  // raises it like any other door.
+  { key: 'audioin', dir: 'AudioIn', port: 8165, script: 'src/main.js' },
   // LiteGraph is the operator's view of this whole table: every door as a node, real callers as edges, live health.
   // It is a READER - it starts nothing - but it is a process like any other, so it is declared here rather than
   // opened by hand and forgotten.
@@ -545,19 +550,25 @@ async function main() {
       wrapper.register({ type: 'tab', name: 'Help', path: `${help.url}${moduleName ? '/' + moduleName : '/'}` });
       wrapper.show();
       focusTab('Help');
+      // gate 2: the control is declared on :8126, so its click has to land there too — a palette entry with no
+      // receipt is a promise nothing keeps. Source 'user': a menu click is the operator's hand, not an agent's ask.
+      void fire('electron.action.open-help', { module: moduleName ?? null }, 'user');
     },
     setMode(mode) {
+      void fire('electron.action.set-mode', { mode }, 'user');
       settings.mode = mode;
       settings.showAll = false; // changing level means "use that level's defaults"
       ui.writeSettings(SETTINGS_FILE, settings);
       scheduleRefresh();
     },
     setShowAll(value) {
+      void fire('electron.action.show-all', { value: value === true }, 'user');
       settings.showAll = value === true;
       ui.writeSettings(SETTINGS_FILE, settings);
       scheduleRefresh();
     },
     resetTabs() {
+      void fire('electron.action.reset-tabs', {}, 'user');
       settings.tabs = {};
       ui.writeSettings(SETTINGS_FILE, settings);
       scheduleRefresh();
@@ -568,13 +579,21 @@ async function main() {
       ui.writeSettings(SETTINGS_FILE, settings);
       scheduleRefresh();
     },
-    reload: reloadTabs,
+    reload() {
+      void fire('electron.action.reload', {}, 'user');
+      reloadTabs();
+    },
     restart() {
-      app.relaunch();
-      app.exit(0);
+      // let the receipt land before the process that writes it dies; 120 ms is a handler round-trip on this LAN
+      void fire('electron.action.restart', {}, 'user');
+      setTimeout(() => {
+        app.relaunch();
+        app.exit(0);
+      }, 120);
     },
     quit() {
-      app.quit();
+      void fire('electron.action.quit', {}, 'user');
+      setTimeout(() => app.quit(), 120);
     },
   };
 

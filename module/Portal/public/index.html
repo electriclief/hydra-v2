@@ -1,1414 +1,634 @@
 <!DOCTYPE html>
 <html lang="en">
-<!--
-  A STARTING POINT, not a finished page. The shape below (header / output pages / Hermes panel / footer nav) is the
-  operator's own concept — /concept has the original sketch it came from. Edit this file freely, by hand or by Echidna:
-  it is plain HTML, inline CSS and one small script, served as-is by the door, no build, no bundler, no framework.
-  Reload the page and the change is live.
-
-  Five things are load-bearing; everything else is dressing:
-    GET  api/pages                      the output half ({pages:[{title, lines[]}]})
-    GET  api/instance                   which session this page talks to
-    GET  api/conversation?limit=N       recent turns, to open with history
-    POST api/say/stream                 {text} -> SSE: turn, meta, delta, tool, done, fail
-    POST api/stt                        raw audio -> {ok, text}
-  Break the layout, not those five.
--->
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#12161b">
 <title>Hydra · Portal</title>
-<style>
-  /* THE HANDSET. Two halves and a footer, like the concept: the output half is Hydra's pages, paged by the footer;
-     the Hermes half is the instance itself. Dark by default because the phone lives in a pocket, compact because a
-     thumb is the only pointer. */
-  :root{
-    --bg:#0f1318; --panel:#171d24; --panel-2:#12171c; --line:#232c35; --ink:#e6ebf0; --muted:#8b97a4;
-    --dim:#5b6672; --accent:#e0a35e; --good:#69c98d; --bad:#ec7a7a;
-    --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Menlo,Consolas,monospace;
-    --sans:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
-  }
-  *{box-sizing:border-box}
-  html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
-    -webkit-font-smoothing:antialiased;overscroll-behavior:none}
-  body{display:flex;flex-direction:column;gap:6px;padding:6px;padding-top:calc(6px + env(safe-area-inset-top));
-    height:100dvh}
+<!--
+  v3 · the column, in the operator's own order, nothing carried over by accident.
 
-  header{height:34px;min-height:34px;display:flex;align-items:center;justify-content:space-between;gap:8px;
-    padding:0 10px;background:var(--panel);border-radius:5px;font-size:13px;font-weight:650}
+    header
+    window 1   N pages, page 0 is TIER 3: an icon and one sentence — the spoken line, summarised
+    the bar    drag up/down; the halves trade room, neither under 120 px, double-tap resets
+    source     which brain answers; tap to switch
+    toggle     AGENT | ECHIDNA   ·  ↻ repeat the last spoken line
+    window 2   agent  = a clone of the desk's stdout (console log), identical to the terminal
+               echidna = the verbal summary of that output — spoken ONCE per output, no repeating
+    "Type a message"
+    footer     ↻ refresh on the left · ‹ n/N › on the right
+
+  Voice: one utterance per output, keyed to the publisher's own timestamp (AgentBridge :8155). One source, so there
+  is nothing to race. The mic is gone — it never worked the way it should on a plain http origin.
+-->
+<style>
+  :root{--bg:#0d1117;--panel:#141b22;--panel-2:#0b1116;--line:#243039;--ink:#dbe6e2;--muted:#8aa0a8;
+    --dim:#5d7078;--accent:#7fc6b2;--good:#63c08a;--bad:#c2705a;
+    --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans)}
+  body{display:flex;flex-direction:column;height:100dvh}
+
+  /* ---- header ---- */
+  header{height:42px;min-height:42px;flex:0 0 42px;display:flex;align-items:center;justify-content:space-between;
+    gap:8px;padding:0 10px;margin:8px 8px 0;background:var(--panel);border:1px solid var(--line);border-radius:6px;
+    font-size:13px;font-weight:650}
   header .left{display:flex;align-items:center;gap:8px;min-width:0}
   header .led{width:6px;height:6px;border-radius:50%;background:var(--dim);flex:0 0 auto}
   header .led.on{background:var(--good)} header .led.busy{background:var(--accent);animation:pulse 1.1s infinite}
   header .led.bad{background:var(--bad)}
-  @keyframes pulse{50%{opacity:.25}}
-  #chip{background:var(--panel-2);border:1px solid var(--line);color:var(--muted);border-radius:999px;
-    padding:5px 9px;font:600 10.5px/1 var(--mono);cursor:pointer;max-width:44vw;overflow:hidden;
-    white-space:nowrap;text-overflow:ellipsis}
-  #chip b{color:var(--ink)}
+  @keyframes pulse{50%{opacity:.35}}
+  header .chip{background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);
+    font:600 10.5px/1 var(--mono);padding:5px 9px;letter-spacing:.04em}
 
-  /* ---- output half ---- */
-  #output{flex:1;min-height:90px;display:flex;flex-direction:column;background:var(--panel-2);
-    border:1px solid var(--line);border-radius:5px;overflow:hidden}
-  .page-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:9px 11px 5px}
-  .page-head h2{margin:0;font-size:11.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);font-weight:600}
-  .page-head .n{font:600 10.5px/1 var(--mono);color:var(--dim)}
-  .page-body{flex:1;overflow-y:auto;padding:0 11px 10px;font-size:12.5px;line-height:1.5}
-  .page-body .line{display:flex;gap:8px;padding:6px 0;border-top:1px solid var(--line);color:var(--ink)}
-  .page-body .line:first-child{border-top:0}
-  .page-body .line .k{color:var(--accent);font:600 10.5px/1.6 var(--mono);flex:0 0 auto}
-  .page-body .line .v{min-width:0;word-break:break-word}
-  .page-body .empty{color:var(--dim);font-style:italic}
-  /* the board: every stage of a run, with a timer that keeps moving while you watch */
-  #board{display:none;flex:0 1 auto;max-height:34vh;overflow:auto;border:1px solid var(--line);
-    border-radius:8px;background:#0c0e12;padding:2px 8px 6px}
-  #board.live{display:block}
-  #board .bh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
-    font:600 9.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);
-    padding:6px 2px 5px;position:sticky;top:0;background:#0c0e12}
-  #board .bh b{color:var(--accent);letter-spacing:.14em}
-  #board .st{display:flex;align-items:baseline;gap:7px;padding:3px 2px;border-top:1px solid #171a20;
-    font:12px/1.35 var(--mono)}
-  #board .st i{color:var(--ok);font-style:normal;width:10px;flex:0 0 10px}
-  #board .st.live i{color:var(--accent);animation:pulse 1s infinite}
-  #board .st b{color:var(--ink);font-weight:500}
-  #board .st .tt{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;flex:0 0 auto}
-  #board .st.live .tt{color:var(--accent)}
-  #board .st .nt{color:var(--dim);font-size:10.5px;flex:1 1 100%;padding-left:17px}
-  @keyframes pulse{50%{opacity:.25}}
-  .who{color:var(--dim);font:600 9.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase}
-  /* the sync gate: while the desk is mid-turn nothing else may happen, and the page says so over everything */
-  #sync{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;
-    background:rgba(8,10,13,.42);padding:18px}
-  #sync.on{display:flex}
-  #sync .card{max-width:360px;width:100%;border:1px solid var(--line);border-radius:12px;background:#11141a;
-    padding:16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
-  #sync b{font:700 11px/1 var(--mono);letter-spacing:.14em;color:var(--accent)}
-  #sync #syncT{font:600 32px/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
-  #sync p{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
-  .bite{display:flex;align-items:flex-start;gap:12px;padding:2px 0 4px}
+  /* ---- window 1: the pages, page 0 is tier 3 ---- */
+  #output{flex:0 0 auto;height:var(--toph,300px);min-height:100px;max-height:calc(100% - 220px);
+    margin:6px 8px 0;display:flex;flex-direction:column;background:var(--panel-2);
+    border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .ph{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:8px 11px 4px}
+  .ph h2{margin:0;font:600 10.5px/1 var(--mono);letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+  .ph .at{font:600 10px/1 var(--mono);color:var(--dim)}
+  #pageBody{flex:1 1 auto;min-height:0;overflow:auto;padding:2px 11px 10px}
+  .bite{display:flex;align-items:flex-start;gap:12px;padding:2px 0 6px}
   .bite .ic{font-size:30px;line-height:1.15;flex:0 0 auto}
-  /* THE WORDING GREW THREE TIMES and the type had to give: twenty-two pixels was a label, fifteen is a sentence the eye
-     takes in one look. Four lines is the ceiling — the drag bar below the card is how the operator buys more room. */
-  .bite .tx{font-size:15px;font-weight:600;line-height:1.45;letter-spacing:0;color:var(--ink);
-    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-  /* THE DRAG BAR. The halves used to be a fixed split; the operator asked for a bar he can pull, between the tier-3 page
-     and the source line, so the echo display takes the room its longer wording now needs. Drag vertical, double-tap to
-     return to the shared split. */
-  #split{flex:0 0 12px;display:flex;align-items:center;justify-content:center;cursor:row-resize;
-    touch-action:none;-webkit-user-select:none;user-select:none}
-  #split span{width:46px;height:3px;border-radius:2px;background:var(--line);transition:background .12s}
-  #split:active span,#split.drag span{background:var(--accent)}
-  .tier1{margin-top:8px}
-  .tier1 .lnk{background:none;border:0;padding:0;color:var(--accent);font:600 11px/1 var(--mono);letter-spacing:.05em;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
-  #repeat{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
-  #repeat:active{background:var(--accent);color:#1a1207}
-  #tryVoice{position:relative;z-index:70;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px;line-height:1;padding:5px 8px;cursor:pointer}
-  #tryVoice:active{background:var(--accent);color:#1a1207}
-  nav .build{color:var(--muted);font-size:9.5px;opacity:.65;position:absolute;left:12px;bottom:3px}
-  .display p{font-size:14.5px;line-height:1.5;margin:0 0 9px}
-  .display p:last-child{margin-bottom:0}
-  .linkchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-  .linkchips button{background:var(--panel);border:1px solid var(--line);border-radius:999px;color:var(--muted);
-    font:600 10.5px/1 var(--mono);padding:6px 9px;cursor:pointer;min-width:0}
-  .linkchips button b{color:var(--accent);margin-right:4px}
-  .linkchips button:active{border-color:var(--accent)}
-  /* A RECORDING GETS A BUTTON, not a link in prose. Tier 3 is the page the operator looks at; if an answer handed over
-     an audio file, the thing he needs is one press away and it says what it is. */
-  .audiorow{display:flex;align-items:center;gap:10px;margin-top:12px}
-  .audiobtn{display:inline-flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);
-            border-radius:999px;color:var(--ink);font:inherit;font-size:13.5px;padding:8px 14px;cursor:pointer}
-  .audiobtn .g{color:var(--accent);font-size:12px}
-  .audiobtn:active,.audiobtn.playing{border-color:var(--accent);color:var(--accent)}
-  .audiorow .afile{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  /* the fleet tree: one line per node, services folded behind it */
+  .bite .tx{font-size:15px;font-weight:600;line-height:1.45;color:var(--ink);min-width:0}
+  .bite.hold .tx{color:#e6d9b4}
+  #pageBody .line{font:11.5px/1.55 var(--mono);color:#c3d2cd;margin:0 0 4px}
+  #pageBody .wait{font:11.5px/1.6 var(--mono);color:var(--dim)}
+  /* the fleet tree: one collapsible row per node, its services folded behind it, statuses color-coded */
   .tree details{margin:0}
-  .tree summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 2px;border-top:1px solid var(--line);
-    cursor:pointer;list-style:none;font-size:12.5px}
+  .tree summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;padding:7px 2px;border-top:1px solid var(--line);
+    cursor:pointer;list-style:none;font-size:12px}
   .tree summary::-webkit-details-marker{display:none}
   .tree details:first-child summary{border-top:0}
   .tree .caret{color:var(--accent);width:9px;flex:0 0 auto;transition:transform .12s}
   .tree details[open] .caret{transform:rotate(90deg)}
-  .tree .node-name{font:700 12px var(--mono);color:var(--ink)}
-  .tree .status{color:var(--muted);font:500 10.5px/1 var(--mono);border:1px solid var(--line);border-radius:999px;padding:3px 6px}
-  .tree .status.alive{color:var(--good);border-color:rgba(105,201,141,.35)}
-  .tree .status.gone,.tree .status.absent{color:var(--bad);border-color:rgba(236,122,122,.35)}
-  .tree .status.stalled{color:var(--accent);border-color:rgba(224,163,94,.35)}
-  .tree .service{display:flex;gap:10px;justify-content:space-between;margin:2px 0 2px 16px;padding:5px 8px;
-    border-left:2px solid var(--line);color:#c6d0db;font-size:11.5px}
-  .tree .service .p{color:var(--dim);font:10px var(--mono);text-align:right;flex:0 0 auto}
+  .tree .node-name{font:700 12px var(--mono);color:var(--ink);flex:0 0 auto}
+  .tree details.self .node-name{color:var(--good)}
+  .tree details.self .node-name:before{content:'◉ ';font-size:9px;vertical-align:1px}
+  .tree .status{color:var(--muted);font:500 10px/1 var(--mono);border:1px solid var(--line);border-radius:999px;padding:3px 6px;flex:0 0 auto}
+  .tree .status.alive{color:var(--good);border-color:rgba(99,192,138,.4)}
+  .tree .status.gone,.tree .status.absent,.tree .status.failed{color:var(--bad);border-color:rgba(194,112,90,.4)}
+  .tree .status.stalled,.tree .status.stale{color:var(--accent);border-color:rgba(127,198,178,.35)}
+  .tree .service{display:flex;gap:10px;justify-content:space-between;margin:2px 0 2px 16px;padding:4px 7px;
+    border-left:2px solid var(--line);color:#c6d0db;font:11px/1.4 var(--mono)}
+  .tree .service .p{color:var(--dim);font:10px var(--mono);text-align:right;flex:0 0 auto;max-width:44%;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
   .tree .service.off{opacity:.5}
-  .tree .tick{color:var(--dim);font:10px var(--mono);white-space:nowrap}
-  .tree summary .tick{margin-left:auto}
-  .tree .doing{margin:2px 0 3px 18px;color:var(--muted);font-size:11px}
-  .tree .checked{margin:2px 0 3px 18px;color:var(--dim);font-size:11px}
-  .tree .src{margin-top:8px;color:var(--dim);font:10px var(--mono);text-align:right}
+  .tree .doing{margin:2px 0 4px 18px;color:var(--muted);font-size:11px}
+  .tree .tick{color:var(--dim);font:10px var(--mono);white-space:nowrap;margin-left:auto}
+  .tree .src{margin-top:7px;color:var(--dim);font:10px var(--mono);text-align:right}
+  #pageBody .err{color:var(--bad);font:11.5px/1.6 var(--mono)}
 
-  /* ---- conversation half ---- */
-  #hermes{flex:0 0 38%;min-height:150px;display:flex;flex-direction:column;background:var(--panel);
-    border-radius:5px;padding:7px;gap:6px}
-  .hermes-head{display:flex;flex:0 0 auto;min-height:24px;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--muted);padding:0 3px}
-  .hermes-head #src{max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .hermes-head strong{color:var(--ink);font-weight:600}
-  /* who is answering: the raw session, or Echidna */
-  .seg2{position:relative;z-index:70;display:flex;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px}
+  /* ---- the bar ---- */
+  #dragbar{height:9px;flex:0 0 9px;display:flex;align-items:center;justify-content:center;cursor:row-resize;
+    touch-action:none;background:var(--bg);margin-top:2px}
+  #dragbar span{width:46px;height:3px;border-radius:2px;background:var(--line);transition:background .12s}
+  #dragbar:active span,#dragbar.drag span{background:var(--accent)}
+
+  /* ---- below the bar ---- */
+  #bottom{flex:1 1 auto;min-height:120px;display:flex;flex-direction:column;gap:5px;padding:0 8px 8px}
+
+  #sourceLine{height:26px;flex:0 0 26px;display:flex;align-items:center;gap:6px;padding:0 3px;
+    font:600 10.5px/1 var(--mono);color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden}
+  #sourceLine .sk{color:var(--dim);letter-spacing:.12em;text-transform:uppercase}
+  #sourceLine b{color:var(--ink);font-weight:600}
+  #sourceLine .su{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+  #sourceLine .caret{margin-left:auto;color:var(--accent)}
+  #sourceLine:active{opacity:.65}
+
+  #mode{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:10px}
+  .seg2{display:flex;gap:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:2px}
   .seg2 button{background:none;border:0;color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.06em;
-    text-transform:uppercase;padding:5px 8px;border-radius:999px;cursor:pointer;min-width:0}
+    text-transform:uppercase;padding:5px 10px;border-radius:999px;cursor:pointer}
   .seg2 button.sel{background:var(--accent);color:#1a1207}
-  #voiceTag{position:relative;z-index:70;color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.05em;margin-right:auto;padding-left:8px}
-  /* the source line: which brain answers, and the way to change it */
-  .source{display:flex;flex:0 0 auto;height:16px;align-items:center;gap:6px;font:600 10.5px/1 var(--mono);color:var(--muted);
-    padding:1px 3px 3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .source .sk{color:var(--dim);letter-spacing:.12em;text-transform:uppercase;flex:0 0 auto}
-  .source b{color:var(--ink);font-weight:600;flex:0 0 auto}
-  .source .su{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
-  .source .caret{margin-left:auto;color:var(--accent);flex:0 0 auto}
-  .source:active{opacity:.65}
-  #chat{flex:1;min-height:0;overflow-y:auto;background:var(--panel-2);border-radius:4px;padding:9px;font-size:13px;line-height:1.5}
-  .turn{margin:0 0 12px}
-  .turn:last-child{margin-bottom:2px}
-  .turn .who{font:600 9.5px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:4px}
-  .turn.you .text{white-space:pre-wrap;border-left:2px solid var(--accent);padding-left:9px;color:#cfd7e0}
-  .turn .text p{margin:0 0 9px} .turn .text p:last-child{margin-bottom:0}
-  .turn .text h1,.turn .text h2,.turn .text h3{margin:11px 0 6px;font-size:14px}
-  .turn .text ul,.turn .text ol{margin:0 0 9px;padding-left:18px}
-  .turn .text code{font-family:var(--mono);font-size:.87em;background:#1d242c;border-radius:3px;padding:1px 4px}
-  .turn .text pre{margin:0 0 9px;background:#0e1318;border:1px solid var(--line);border-radius:5px;padding:8px;overflow-x:auto}
-  .turn .text pre code{background:none;padding:0;font-size:11.5px}
-  .turn .text a{color:var(--accent)}
-  .turn .text table{border-collapse:collapse;font-size:11.5px;margin:0 0 9px;display:block;overflow-x:auto}
-  .turn .text th,.turn .text td{border:1px solid var(--line);padding:4px 6px;text-align:left}
-  .turn .meta{font:500 10px/1.3 var(--mono);color:var(--dim);margin-top:5px}
-  /* THE PANE BELOW THE BAR FOLLOWS THE TOGGLE: agent = the terminal's own words in mono (AGENT OUT), echidna = her
-     sentence in the reading face (tier 2). They are different voices of one answer and the styling says which you have. */
-  .turn.agentout .who{color:var(--good)}
-  .turn.agentout .text{font-family:var(--mono);font-size:11.5px;line-height:1.5;color:#c6d0db}
-  .turn.echo .who{color:var(--accent)}
-  .turn.echo .text{font-size:15px;line-height:1.5;font-weight:500}
-  .wait{color:var(--muted);font:500 11.5px/1.4 var(--mono)}
-  .err{color:var(--bad);font-size:12px}
-  .tool{font:500 10.5px/1.4 var(--mono);color:var(--dim);margin:0 0 6px}
-  .tool .g{color:var(--accent)}
+  #say{background:var(--panel-2);border:1px solid var(--line);border-radius:999px;color:var(--muted);
+    font:600 12px/1 var(--mono);padding:6px 9px;cursor:pointer}
+  #say:active{background:var(--accent);color:#1a1207}
+  #say.on{border-color:var(--accent);color:var(--accent)}
+  #mode .note{margin-left:auto;font:600 9.5px/1 var(--mono);letter-spacing:.08em;color:var(--dim);text-transform:uppercase}
 
-  .composer{display:grid;grid-template-columns:1fr auto auto;gap:5px}
-  input[type=text]{min-width:0;padding:9px 10px;background:var(--panel-2);border:1px solid var(--line);
-    border-radius:4px;color:var(--ink);font:13.5px var(--sans);outline:none}
-  input[type=text]:focus{border-color:#3a4756}
-  button{border:0;border-radius:4px;background:#2a3644;color:var(--ink);padding:9px 12px;font:600 12px var(--sans);
-    cursor:pointer;min-width:38px}
-  button:active{background:#3a4a5c}
-  button.send{background:var(--accent);color:#1a1207}
-  button.mic.rec{background:#4a2f22;color:var(--accent);outline:1px solid var(--accent)}
-  button:disabled{opacity:.45}
-  .controls{display:flex;align-items:center;justify-content:space-between;gap:8px;font:500 10.5px/1 var(--mono);
-    color:var(--dim);padding:0 2px}
-  .controls label{display:flex;align-items:center;gap:5px;cursor:pointer}
-  .controls input{accent-color:var(--accent)}
+  /* ---- window 2 ---- */
+  #stdout{flex:1 1 auto;min-height:0;overflow:auto;background:var(--panel-2);border:1px solid var(--line);
+    border-radius:6px;padding:10px;font:12px/1.55 var(--mono);color:#cfe3dd;white-space:pre-wrap;word-break:break-word}
+  #stdout.ech{font:13.5px/1.55 var(--sans);font-weight:500;color:#e6d9b4}
+  #stdout .dim{color:var(--dim)}
+  #stdout .err{color:var(--bad)}
 
-  /* ---- footer nav ---- */
-  nav{height:40px;min-height:40px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;
-    padding-bottom:env(safe-area-inset-bottom)}
-  nav button{background:#202a34;font-size:12px}
-  nav button.mid{background:#2f4557;font-weight:700}
-  nav button:disabled{opacity:.35}
+  /* ---- "Type a message" ---- */
+  .composer{flex:0 0 auto;display:grid;grid-template-columns:1fr auto;gap:5px}
+  .composer input{height:34px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;
+    color:var(--ink);padding:7px 10px;font:13px var(--sans)}
+  .composer input:focus{outline:none;border-color:var(--accent)}
+  .composer button{height:34px;width:40px;background:var(--accent);border:1px solid var(--accent);border-radius:6px;
+    color:#1a1207;font-size:15px;font-weight:700;cursor:pointer}
+  .composer button:disabled{opacity:.45}
 
-  @media (orientation:landscape){
-    #hermes{flex-basis:40%;min-height:110px}
-    .page-body{font-size:12px}
-  }
+  /* ---- footer: refresh left, pages right ---- */
+  footer{height:34px;min-height:34px;flex:0 0 34px;display:flex;align-items:center;justify-content:space-between;
+    gap:8px;padding:0 2px}
+  footer button{background:var(--panel-2);border:1px solid var(--line);border-radius:6px;color:var(--muted);
+    font:600 11px/1 var(--mono);padding:7px 10px;cursor:pointer}
+  footer button:active{border-color:var(--accent);color:var(--accent)}
+  footer .pager{display:flex;align-items:center;gap:5px}
+  footer .n{font:600 10px/1 var(--mono);color:var(--dim);min-width:34px;text-align:center}
 
-  /* the sheet, kept for re-attaching */
-  .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:20;align-items:flex-end}
-  .sheet.open{display:flex}
-  .sheet .p{background:var(--panel);width:100%;max-height:82dvh;overflow-y:auto;border-radius:10px 10px 0 0;
-    padding:14px;border-top:1px solid var(--line)}
-  .sheet h3{margin:0 0 4px;font-size:13px}
-  .sheet p{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.45}
-  .opt{display:block;width:100%;text-align:left;background:var(--panel-2);border:1px solid var(--line);
-    border-radius:5px;padding:9px 11px;margin-bottom:6px;font:12px/1.4 var(--sans);color:var(--ink)}
-  .opt small{display:block;color:var(--dim);font:10.5px/1.4 var(--mono);margin-top:2px}
-  .opt.sel{border-color:var(--accent)}
+  /* ---- the model sheet ---- */
+  #sheet{position:fixed;inset:0;background:rgba(5,8,10,.62);display:none;align-items:flex-end;z-index:50}
+  #sheet.on{display:flex}
+  #sheet .in{width:100%;max-height:70vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);
+    border-radius:12px 12px 0 0;padding:12px 12px 18px}
+  #sheet h3{margin:0 0 8px;font:600 10.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  #sheet button.m{display:block;width:100%;text-align:left;background:var(--panel-2);border:1px solid var(--line);
+    border-radius:6px;color:var(--ink);font:12px/1.3 var(--mono);padding:9px 10px;margin:0 0 6px;cursor:pointer}
+  #sheet button.m.sel{border-color:var(--accent);color:var(--accent)}
+  #sheet button.m b{display:block;font-weight:600;word-break:break-all}
+  #sheet button.m small{display:block;color:var(--dim);font:10px/1.4 var(--mono);margin-top:2px}
+  #sheet .sect{font:600 9.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin:4px 0 7px}
+  #sheet .all{border:1px solid var(--line);border-radius:6px;margin-top:6px;background:transparent}
+  #sheet .all>summary{cursor:pointer;list-style:none;padding:9px 10px;font:600 10.5px/1 var(--mono);
+    letter-spacing:.08em;color:var(--muted)}
+  #sheet .all>summary::-webkit-details-marker{display:none}
+  #sheet .all[open]>summary{color:var(--accent);border-bottom:1px solid var(--line)}
+  #sheet .all .in{max-height:44vh;overflow:auto;padding:6px}
 </style>
 </head>
 <body>
 
 <header>
   <div class="left"><span class="led" id="led"></span><span>Hydra · Portal</span></div>
-  <button id="chip" title="which instance"><b id="chipId">…</b></button>
+  <button class="chip" id="chip"><b id="chipId">…</b></button>
 </header>
 
-<div id="sync" aria-live="polite">
-  <div class="card">
-    <b>SYNCING WITH THE DESK</b>
-    <span id="syncT">0.0s</span>
-    <p id="syncP">your message is in the transcript. the desk is finishing its current turn — no further action until the screens match.</p>
-    <button id="gateVoice" class="gv">🔊 hear the voice</button>
-  </div>
-</div>
-
 <section id="output">
-  <div class="page-head"><h2 id="pageTitle">reading…</h2><span class="n" id="pageN">1/1</span></div>
-  <div class="page-body" id="pageBody"><div class="empty">composing the page…</div></div>
+  <div class="ph"><h2 id="pageTitle">Tier 3</h2><span class="at" id="pageAt"></span></div>
+  <div id="pageBody"><div class="wait">◉ page 0 · the icon and the sentence land here when a turn finishes</div></div>
 </section>
 
-<div id="split" title="drag to give the page more or less room · double-tap to reset"><span></span></div>
+<div id="dragbar" title="drag to trade room between the windows · double-tap to reset"><span></span></div>
 
-<section id="hermes">
-  <div class="source" id="sourceLine" title="the brain behind this instance — tap to switch">
-    <span class="sk">Source</span><b id="srcProvider">…</b><span class="sep">·</span><span class="su" id="srcUrl">…</span><span class="sep">·</span><b id="srcModel">…</b><span class="caret">▾</span>
+<div id="bottom">
+  <div id="sourceLine" title="the brain behind this instance — tap to switch">
+    <span class="sk">source</span><b id="srcProvider">…</b><span class="su" id="srcModel">…</span><span class="caret">▾</span>
   </div>
-  <div class="hermes-head">
+
+  <div id="mode">
     <div class="seg2" id="road" title="who the phone is talking with">
-      <button data-r="agent">agent</button><button data-r="echidna" class="sel">echidna</button>
+      <button data-r="agent" class="sel">agent</button><button data-r="echidna">echidna</button>
     </div>
-    <span id="voiceTag" title="the voice the phone speaks with">…</span>
-    <button id="tryVoice" title="hear the voice">🔊</button><button id="repeat" title="repeat the last audio">↻</button>
-    <span id="src">attaching…</span>
+    <button id="say" title="repeat the last spoken line">↻</button>
+    <span class="note" id="modeNote">agent</span>
   </div>
-  <div id="chat"></div>
-  <section id="board"></section>
+
+  <div id="stdout"><span class="dim">—</span></div>
+
   <div class="composer">
     <input id="text" type="text" placeholder="Type a message" autocomplete="off" autocapitalize="sentences">
-    <button class="send" id="send" title="send">↑</button>
-    <button class="mic" id="mic" title="microphone">🎙</button>
+    <button id="send" title="send">↑</button>
   </div>
-  <div class="controls">
-    <span id="micStatus">mic idle</span>
-    <label><input type="checkbox" id="tts" checked> speak answers</label>
-    <button class="opt" id="streamBtn" title="IP Webcam → Audio Only → Start server">Phone mic: <b id="streamMode">off</b></button>
-  </div>
-</section>
 
-<nav>
-  <span class="build" title="which page build this is">build …</span>
-  <button id="back">‹ Back</button>
-  <button class="mid" id="refresh">Refresh</button>
-  <button id="next">Next ›</button>
-</nav>
-
-<div class="sheet" id="sheet">
-  <div class="p">
-    <h3>Source</h3>
-    <p>The brain this session answers with. Switching runs a <code>/model</code> turn on the session itself, so it
-      applies from your next message.</p>
-    <div id="models"></div>
-    <h3 style="margin-top:14px">Which instance</h3>
-    <p>Follow the newest CLI session on this box, or pin this page to one conversation. Pinned keeps talking to that
-      transcript even after a new session is opened at the desk.</p>
-    <button class="opt" id="followOpt">Follow the newest CLI session <small>default · always the desk's current conversation</small></button>
-    <div id="sessions"></div>
-    <h3 style="margin-top:14px">Microphone</h3>
-    <p>Local keeps the audio on the LAN (whisper on this box, slower). Phone uses the handset's own recogniser.</p>
-    <button class="opt" id="micBtn">Microphone: <b id="micMode">local</b> <small>tap to switch</small></button>
-    <button class="opt" id="closeSheet">Close</button>
-  </div>
+  <footer>
+    <button id="refresh" title="refresh the page">↻ refresh</button>
+    <div class="pager">
+      <button id="back" title="previous page">‹</button>
+      <span class="n" id="pageN">0/0</span>
+      <button id="next" title="next page">›</button>
+    </div>
+  </footer>
 </div>
 
+<div id="sheet"><div class="in">
+  <h3>source — models</h3>
+  <div id="models"></div>
+</div></div>
+
 <script>
-(function(){
+(() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const chat = $('chat'), text = $('text'), sendBtn = $('send'), micBtn = $('mic'), led = $('led');
-  const trusted = (() => { try { return window.isSecureContext || /^(localhost|127\.0\.0\.1)$/.test(location.hostname); } catch(e){ return false; } })();
-  /* The same page on the same phone, reached through the Termux relay: localhost is an origin Chrome trusts, so the
-     microphone exists there and nowhere else on this LAN. Keeping the path means a name stays a name. */
-  const relayHref = (() => { try { return 'http://127.0.0.1:8765' + location.pathname + location.search; } catch(e){ return 'http://127.0.0.1:8765/'; } })();
-  const state = { lastAsk: '', instance:null, busy:false, pages:[], page:0,
-    mode: trusted ? 'local' : (localStorage.getItem('portal.mic') || 'local'),
-                  persona: (localStorage.getItem('portal.persona') || (localStorage.getItem('portal.route') === 'v1' ? 'agent' : 'echidna')) };
-  /* Which node rows are open, by ref. The tree is rebuilt on every poll (6 s) and a <details> cannot survive that,
-     so the map — not the element — remembers. Ticking ages are absolute times (`data-at`) painted once a second. */
-  const treeOpen = {};
+  const esc = s => String(s == null ? '' : s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const NL = '\n';
+  const BRIDGE = location.protocol + '//' + location.hostname + ':8155';
+  const state = {
+    persona: localStorage.getItem('portal.persona') || 'agent',
+    busy: false, models: [], model: '',
+    page: 0, pages: [], live: null, saidAt: null, lastSpeech: '', spokenKey: '', audio: null,
+  };
 
-  /* One AudioContext, created and resumed inside the operator's tap. Android Chrome will not start an <audio>
-     that was created after an async gap, but a resumed context plays whenever we ask it to. */
-  let actx = null;
-  /* What was spoken last, kept whole: the operator asked for a repeat button, and a repeat should not need the
-     network — nor should it be unclear which voice is being repeated. */
-  let lastAudio = null;
-  function unlockAudio(){
-    try{
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if(!Ctx) return;
-      if(!actx) actx = new Ctx();
-      if(actx.state === 'suspended') actx.resume();
-      const b = actx.createBuffer(1, 1, 22050);
-      const z = actx.createBufferSource(); z.buffer = b; z.connect(actx.destination); z.start(0);
-    }catch(e){ addNote('<div class="err">audio context refused: ' + esc(e.message) + '</div>'); }
-  }
-  /* Any first touch counts — the operator should never have to press the microphone to hear an answer. */
-  for (const ev of ['pointerdown', 'touchstart', 'keydown', 'click']) document.addEventListener(ev, unlockAudio, {passive:true});
+  const setLed = k => { $('led').className = 'led' + (k ? ' ' + k : ''); setLed.last = k; };
 
-  /* ---------------------------------------------------------------- render helpers */
-  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  const inline = s => esc(s)
-    .replace(/`([^`]+)`/g,'<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noreferrer">$1</a>')
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,'$1<a href="$2" target="_blank" rel="noreferrer">$2</a>');
+  /* ---------------------------------------------------------------- the halves */
 
-  function md(src){
-    const lines = String(src||'').replace(/\r/g,'').split('\n'), out = [];
-    let i=0, list=null, para=[];
-    const fp=()=>{ if(para.length){out.push('<p>'+inline(para.join(' '))+'</p>'); para=[];} };
-    const fl=()=>{ if(list){out.push('<'+list.t+'>'+list.i.map(x=>'<li>'+inline(x)+'</li>').join('')+'</'+list.t+'>'); list=null;} };
-    while(i<lines.length){
-      const l=lines[i];
-      if(/^```/.test(l)){ fp(); fl(); const b=[]; i++;
-        while(i<lines.length && !/^```/.test(lines[i])){ b.push(lines[i]); i++; } i++;
-        out.push('<pre><code>'+esc(b.join('\n'))+'</code></pre>'); continue; }
-      if(/^\s*$/.test(l)){ fp(); fl(); i++; continue; }
-      const h=l.match(/^(#{1,4})\s+(.*)$/);
-      if(h){ fp(); fl(); const n=Math.min(h[1].length,3); out.push('<h'+n+'>'+inline(h[2])+'</h'+n+'>'); i++; continue; }
-      if(/^(---+|\*\*\*+)\s*$/.test(l)){ fp(); fl(); out.push('<hr>'); i++; continue; }
-      const li=l.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
-      if(li){ fp(); const t=/\d/.test(li[1])?'ol':'ul'; if(!list||list.t!==t){fl(); list={t,i:[]};} list.i.push(li[2]); i++; continue; }
-      if(/^\s*\|.*\|\s*$/.test(l) && i+1<lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i+1])){
-        fp(); fl();
-        const cells = r => r.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim());
-        const head=cells(l); i+=2; const rows=[];
-        while(i<lines.length && /^\s*\|.*\|\s*$/.test(lines[i])){ rows.push(cells(lines[i])); i++; }
-        out.push('<table><thead><tr>'+head.map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr></thead><tbody>'
-          +rows.map(r=>'<tr>'+r.map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>');
-        continue; }
-      para.push(l.trim()); i++;
-    }
-    fp(); fl();
-    return out.join('');
+  function setTop(px){
+    const max = Math.max(140, innerHeight - 200);
+    const h = Math.max(100, Math.min(max, px));
+    $('output').style.height = h + 'px';
+    localStorage.setItem('portal.toph', String(Math.round(h)));
   }
+  (function restore(){ const v = Number(localStorage.getItem('portal.toph') || 0); if(v) setTop(v); })();
 
-  const scroll = () => { chat.scrollTop = chat.scrollHeight; };
-  const setLed = k => { led.className = 'led' + (k ? ' ' + k : ''); };
+  let drag = false;
+  const bar = $('dragbar');
+  bar.addEventListener('pointerdown', e => { drag = true; bar.classList.add('drag'); if(bar.setPointerCapture) bar.setPointerCapture(e.pointerId); });
+  bar.addEventListener('pointermove', e => { if(drag) setTop(e.clientY - 56); });
+  bar.addEventListener('pointerup', () => { drag = false; bar.classList.remove('drag'); });
+  bar.addEventListener('pointercancel', () => { drag = false; bar.classList.remove('drag'); });
+  bar.addEventListener('dblclick', () => { localStorage.removeItem('portal.toph'); $('output').style.height = ''; });
 
-  function addTurn(role, body, meta, who){
-    const d = document.createElement('div');
-    const w = String(who || (role === 'you' ? 'you' : 'hermes'));
-    d.className = 'turn ' + (role === 'you' ? 'you' : 'me')
-      + (/agent out/.test(w) ? ' agentout' : (/echidna/.test(w) ? ' echo' : ''));
-    d.innerHTML = '<div class="who">' + esc(w) + '</div><div class="text"></div>';
-    const t = d.querySelector('.text');
-    if (role === 'you') t.textContent = body; else t.innerHTML = md(body);
-    if (meta){ const m=document.createElement('div'); m.className='meta'; m.innerHTML=meta; d.appendChild(m); }
-    chat.appendChild(d); scroll();
-    return { d, t, setMeta(html){ const m=document.createElement('div'); m.className='meta'; m.innerHTML=html; d.appendChild(m); } };
-  }
-  function addNote(html){
-    const d=document.createElement('div'); d.className='turn'; d.innerHTML=html; chat.appendChild(d); scroll(); return d;
-  }
+  /* ---------------------------------------------------------------- source + chip */
 
-  /* ------------------------------------------------------------------- the pages */
-  async function loadPages(){
-    try{
-      const d = await (await fetch('api/pages?persona=' + encodeURIComponent(state.persona), {cache:'no-store'})).json();
-      if (!d || !d.pages || !d.pages.length) throw new Error('no pages');
-      state.pages = d.pages;
-      if (state.page >= state.pages.length) state.page = 0;
-      drawPage();
-      /* The echo pane has no history to read, so its one line comes from page 0: fill it the first time the pages land. */
-      if(state.persona !== 'agent' && $('chat') && !$('chat').querySelector('.turn.echo')) loadHistory();
-    }catch(e){
-      $('pageTitle').textContent = 'output';
-      $('pageBody').innerHTML = '<div class="line"><span class="k">!</span><span class="v">the door could not compose its pages — ' + esc(e.message) + '</span></div>';
-      $('pageN').textContent = '–';
-    }
-  }
-  function secsAt(iso){ const t = Date.parse(String(iso || '')); return isFinite(t) ? Math.max(0, (Date.now() - t) / 1000) : null; }
-  function agoText(s){ if(s == null || !isFinite(s)) return ''; if(s < 2) return 'just now'; if(s < 90) return Math.round(s) + 's ago'; if(s < 5400) return Math.round(s/60) + 'm ago'; return Math.round(s/3600) + 'h ago'; }
-  /* The ticking numbers: every [data-at] in the page body is repainted from its own timestamp once a second, so ages
-     move between polls instead of jumping every six seconds. */
-  function tickAges(){
-    for (const el of document.querySelectorAll('#pageBody [data-at]')) {
-      const s = secsAt(el.getAttribute('data-at'));
-      if (s == null) continue;
-      el.textContent = (el.dataset.prefix || '') + agoText(s);
-    }
-  }
-  setInterval(tickAges, 1000);
-
-  /* THE PAGE MUST MOVE WITHOUT SOMEBODY TALKING TO IT. The nodes list only refreshed when a turn finished, which
-     is why the timer on this page sat still while the fleet changed. Poll the same /api/pages the rest of the app
-     uses; redraw only when the payload actually changed (a redraw keeps the scroll and the open folds, but there
-     is no reason to pay for it every six seconds). Reload the html when its version moves. */
-  let pagesSeen = '';
-  let pageVer = '';
-  let pageMisses = 0;
-  async function pollPages(){
-    if (state.busy) return;
-    try{
-      const d = await (await fetch('api/pages?persona=' + encodeURIComponent(state.persona), {cache:'no-store'})).json();
-      if (!d || !d.pages || !d.pages.length) throw new Error('no pages');
-      pageMisses = 0;
-      const h = JSON.stringify(d.pages);
-      if (h === pagesSeen) return;
-      pagesSeen = h;
-      state.pages = d.pages;
-      if (state.page >= state.pages.length) state.page = 0;
-      drawPage();
-    }catch(e){
-      pageMisses++;
-      if (pageMisses === 2) loadPages();   // heal a page opened while the door was restarting
-    }
-  }
-  async function checkPageVersion(){
-    try{
-      const v = await (await fetch('api/page-version', {cache:'no-store'})).json();
-      const cur = String(v.page || '');
-      if (pageVer && cur && cur !== pageVer) { location.reload(); return; }
-      pageVer = cur;
-    }catch(e){}
-  }
-  setInterval(pollPages, 6000);
-  setInterval(checkPageVersion, 12000);
-
-  function drawPage(){
-    const p = state.pages[state.page]; if(!p) return;
-    const sameKind = state.drawnKind === p.kind;
-    const scroll = $('pageBody').scrollTop;
-    $('pageTitle').textContent = p.title;
-    $('pageN').textContent = state.page + '/' + Math.max(0, state.pages.length - 1) + (p.at ? ' · ' + String(p.at).slice(11,16) : '');
-    if (p.kind === 'display'){
-      const chips = (p.links||[]).length
-        ? '<div class="linkchips">' + p.links.map(l => '<button data-p="' + l.page + '"><b>' + l.page + '</b>' + esc(l.label) + '</button>').join('') + '</div>'
-        : '';
-      const audioRow = p.audio
-        ? '<div class="audiorow"><button class="audiobtn" data-url="' + esc(p.audio) + '"><span class="g">▶</span>play the recording</button>'
-          + '<span class="afile">' + esc(String(p.audio).split('/').pop()) + '</span></div>'
-        : '';
-      $('pageBody').innerHTML = (p.bite
-        ? '<div class="bite"><span class="ic">' + esc(p.icon || '🐍') + '</span><span class="tx">' + esc(p.bite) + '</span></div>'
-        : '<div class="display">' + (p.lines||[]).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>') + audioRow + chips;
-      const ab = $('pageBody').querySelector('.audiobtn');
-      if (ab) ab.onclick = () => { ab.classList.add('playing'); playRecording(ab.dataset.url).finally(() => ab.classList.remove('playing')); };
-      for (const b of $('pageBody').querySelectorAll('.linkchips button')) {
-        b.onclick = () => { state.page = Number(b.dataset.p); drawPage(); };
-      }
-    } else if (p.tree){
-      /* Live ages, painted from absolute times: a number that only moves when a poll lands reads as a frozen page. */
-      $('pageBody').innerHTML = '<div class="tree">' + p.tree.map((n) =>
-        '<details class="tnode" data-ref="' + esc(n.ref) + '"' + (treeOpen[n.ref] ? ' open' : '') + '><summary>'
-          + '<span class="caret">›</span>'
-          + '<span class="node-name">' + esc(n.ref) + '</span>'
-          + n.status.map((s, k) => '<span class="status ' + (k === 0 ? esc(n.verdict) : '') + '">' + esc(s) + '</span>').join('')
-          + (n.beatAt ? '<span class="tick" data-at="' + esc(n.beatAt) + '" data-prefix="beat ">beat ' + agoText(secsAt(n.beatAt)) + '</span>' : '')
-          + '</summary>'
-          + (n.checkedAt
-              ? '<div class="checked">last checked <span class="tick" data-at="' + esc(n.checkedAt) + '">' + agoText(secsAt(n.checkedAt)) + '</span>'
-                + (n.misses ? ' · ' + n.misses + ' misses' : '') + '</div>'
-              : '')
-          + (n.doing ? '<div class="doing">' + esc(n.doing) + '</div>' : '')
-          + (n.services.length
-              ? n.services.map(sv => '<div class="service' + (sv.ready ? '' : ' off') + '"' + (sv.what ? ' title="' + esc(sv.what) + '"' : '') + '><span>' + esc(sv.name) + '</span><span class="p">' + esc(sv.provider) + '</span></div>').join('')
-              : '<div class="service"><span>no services declared</span></div>')
-          + '</details>').join('')
-        + (p.source ? '<div class="src">source · ' + esc(p.source) + '</div>' : '')
-        + '</div>';
-    } else {
-      $('pageBody').innerHTML = (p.lines && p.lines.length)
-        ? p.lines.map(l => '<div class="line"><span class="k">·</span><span class="v">' + esc(l) + '</span></div>').join('')
-        : '<div class="empty">nothing on this page</div>';
-    }
-    $('back').disabled = state.page === 0;
-    $('next').disabled = state.page >= state.pages.length - 1;
-    /* The page repaints while it is being read (the fleet ticks), so keep the reader's place; reset only when the page
-       itself changed. */
-    $('pageBody').scrollTop = sameKind ? scroll : 0;
-    state.drawnKind = p.kind;
-    tickAges();
-  }
-  /* toggle does not bubble; it is caught on the way down. The ref is the key: elements are rebuilt, refs are stable. */
-  $('pageBody').addEventListener('toggle', (ev) => {
-    const d = ev.target;
-    if (!d || !d.classList || !d.classList.contains('tnode') || !d.dataset) return;
-    if (d.open) treeOpen[d.dataset.ref] = true; else delete treeOpen[d.dataset.ref];
-  }, true);
-  $('back').onclick = () => { if(state.page>0){ state.page--; drawPage(); } };
-  $('next').onclick = () => { if(state.page<state.pages.length-1){ state.page++; drawPage(); } };
-  /* Refresh is a hard reload: a new document, a new boot, every fetch run again — no stale page state. */
-  $('refresh').onclick = () => { location.replace(location.pathname + '?r=' + Date.now()); };
-
-  /* ----------------------------------------------------------------- instance */
   async function loadSource(){
     try{
       const d = await (await fetch('api/source', {cache:'no-store'})).json();
-      if(!d.ok) return;
-      state.source = d;
-      $('srcProvider').textContent = d.provider.name || d.provider.slug || '?';
-      $('srcUrl').textContent = String(d.provider.baseUrl || '').replace(/^https?:\/\//,'') || 'no endpoint';
-      $('srcModel').textContent = d.model || 'unknown';
-    }catch{}
+      if(!d || !d.ok) throw new Error('no source');
+      const prov = (d.provider && (d.provider.name || d.provider.slug)) || String(d.provider || 'lan');
+      $('srcProvider').textContent = prov;
+      $('srcModel').textContent = d.model || '—';
+      state.models = d.models || []; state.model = d.model || '';
+    }catch(e){ $('srcProvider').textContent = 'door unreachable'; $('srcModel').textContent = '—'; }
   }
 
-  async function loadModels(){
-    const box = $('models'); box.innerHTML = '<p>reading the provider…</p>';
-    try{
-      const d = await (await fetch('api/source', {cache:'no-store'})).json();
-      const models = d.models || [];
-      box.innerHTML = '';
-      if(!models.length){ box.innerHTML = '<p>the gateway listed no models for this provider.</p>'; return; }
-      for(const m of models){
-        const b = document.createElement('button');
-        b.className = 'opt' + (m.current ? ' sel' : '');
-        b.innerHTML = '<b>' + esc(m.id) + '</b><small>' + (m.current ? 'current' : 'tap to switch this session') + '</small>';
-        b.onclick = async () => {
-          b.innerHTML = '<b>' + esc(m.id) + '</b><small>switching…</small>';
-          try{
-            const r = await (await fetch('api/source', {method:'POST', headers:{'content-type':'application/json'},
-              body: JSON.stringify({model: m.id})})).json();
-            const line = String(r.message || r.detail || r.reason || '').split('\n')[0];
-            addNote('<div class="tool"><span class="g">⚙</span> ' + (r.ok ? 'source → ' + esc(m.id) : 'switch refused') + (line ? ' · ' + esc(line.slice(0,90)) : '') + '</div>');
-            if(r.alternatives && r.alternatives.length){ offerModels(r.alternatives); }
-          }catch(e){ addNote('<div class="err">' + esc(e.message) + '</div>'); }
-          sheet.classList.remove('open'); loadSource();
-        };
-        box.appendChild(b);
-      }
-    }catch(e){ box.innerHTML = '<p>' + esc(e.message) + '</p>'; }
-  }
-
-  $('sourceLine').onclick = async () => { sheet.classList.add('open'); await Promise.all([loadModels(), loadSessions()]); };
-
-  /* A refused switch is not a dead end: Hermes names the near misses, so offer them as one tap each. */
-  function offerModels(ids){
-    const d = document.createElement('div'); d.className = 'tool';
-    d.innerHTML = '<span class="g">→</span> ';
-    for(const id of ids){
-      const b = document.createElement('button');
-      b.className = 'opt';
-      b.style.cssText = 'display:inline-block;width:auto;margin:4px 4px 0 0;padding:5px 8px;font:600 11px var(--mono)';
-      b.textContent = id;
-      b.onclick = async () => {
-        b.textContent = 'switching…';
-        try{
-          const r = await (await fetch('api/source', {method:'POST', headers:{'content-type':'application/json'},
-            body: JSON.stringify({model: id})})).json();
-          const line = String(r.message || r.detail || r.reason || '').split('\n')[0];
-          addNote('<div class="tool"><span class="g">⚙</span> ' + (r.ok ? 'source → ' + esc(id) : 'switch refused') + (line ? ' · ' + esc(line.slice(0,90)) : '') + '</div>');
-        }catch(e){ addNote('<div class="err">' + esc(e.message) + '</div>'); }
-        d.remove(); loadSource();
-      };
-      d.appendChild(b);
-    }
-    chat.appendChild(d); scroll();
-  }
-
-  /* The build stamp tells the operator whether the phone is running the page he thinks it is. */
-  let pageBuild = null;
-  async function stampBuild(){
-    try{
-      const h = await (await fetch('health', {cache:'no-store'})).json();
-      if(h && h.warm) state.warm = h.warm;
-      if(h && typeof h.deskkeys !== 'undefined') state.deskkeys = !!h.deskkeys;
-      if(h && h.build){
-        if(pageBuild === null) pageBuild = h.build;
-        else if(h.build !== pageBuild){ /* the door was rebuilt: reload rather than run a stale page — but never mid-turn, where a reload looks exactly like a crash */
-          /* A reload is the one thing that can kill an answer mid-sentence: it tears down the audio element and the
-             AudioContext. So the page waits for the voice to finish before it takes a new build. */
-          const speaking = !!speakingSrc || (window.speechSynthesis && speechSynthesis.speaking) || (Date.now() - saidAt < 12000);
-          if(!state.busy && !speaking){ location.reload(); return; } /* busy: leave pageBuild stale, so the next idle poll reloads */ }
-        const el = document.querySelector('nav .build'); if(el) el.textContent = 'build ' + h.build + (h.voice ? ' · voice ' + h.voice : '');
-        const v = document.getElementById('voiceTag'); if(v && h.voice) v.textContent = '· ' + h.voice;
-      }
-    }catch(e){}
-  }
-  setInterval(stampBuild, 20000);
-  document.addEventListener('visibilitychange', () => { if(!document.hidden) stampBuild(); });
-  stampBuild();
-
-  /* Page 0 belongs to the last thing said, even when it was said at the desk. Poll it, and speak a display that is
-     new since the last one we saw — that is the difference between "the voice is available" and "the voice talks". */
-  let seenDisplayAt = null, spokenAt = null;
-  let shownAnswerId = 0;   /* the desk answer already mirrored into this conversation, by row id */
-  async function followDisplay(){
-    if(state.busy || document.hidden) return;
-    try{
-      const d = await (await fetch('api/pages', {cache:'no-store'})).json();
-      const p0 = d && d.pages && d.pages[0];
-      if(!p0 || p0.kind !== 'display') return;
-      state.pages = d.pages; state.count = d.count || d.pages.length;
-      if(state.page >= state.pages.length) state.page = 0;
-      /* Every tab redraws, not just page 0: the Nodes tab sat on last night's snapshot because only the display tab
-         was ever repainted from the poll — and it is a live fleet view now, read from State, so it repaints on every
-         tick while it is showing, even when the answer itself has not moved. */
-      if(state.page !== 0) drawPage();
-      /* TIER 1 ON THE DESK ROAD. The page types the question into the desk, so the answer belongs to the desk's own
-         transcript; the display line is only the condensed version. Mirror the full answer into this conversation —
-         without it the reader got a six-word bite and no way to see what was actually said. */
-      if(p0.said && String(p0.voice || '') !== 'standing' && shownAnswerId !== Number(p0.said)){
-        shownAnswerId = Number(p0.said);
-        /* THE PANE BELOW THE BAR FOLLOWS THE TOGGLE, not the page above it: agent gets AGENT OUT — the terminal's own
-           words — and echidna gets her tier-2 line. Page 0 above the bar is the tier-3 monitor in both cases. */
-        if(state.persona === 'agent'){
-          if(state.deskkeys){
-            fetch('api/desk/answer', {cache:'no-store'}).then(r => r.json()).then(a => {
-              if(!a || !a.ok || Number(a.id) !== shownAnswerId) return;
-              addTurn('me', String(a.text || ''), null, 'agent out · this terminal');
-            }).catch(() => {});
-          }
-        } else {
-          const line = String(((p0.lines || [])[0]) || p0.bite || '');
-          if(line) addTurn('me', line, null, 'echidna · tier 2');
-        }
-      }
-      if(seenDisplayAt === null){ seenDisplayAt = p0.at; spokenAt = p0.at; return; }
-      if(p0.at === seenDisplayAt) return;
-      seenDisplayAt = p0.at;
-      drawPage();
-      /* A standing page (counts, "choose one") is furniture, not speech: she should not read the furniture. */
-      if(p0.voice === 'standing'){ spokenAt = p0.at; if(state.page === 0) drawPage(); return; }
-      if(spokenAt !== p0.at){
-        spokenAt = p0.at;
-        /* Furniture is not conversation: "60 active, 5 waiting" is not read aloud every time the board refreshes. */
-        if(String(p0.voice || '') !== 'condensed') return;
-        /* This page spoke a moment ago: the display line for that same answer is the same answer twice. */
-        if(Date.now() - saidAt < 25000) return;
-        unlockAudio();
-        const line = (p0.lines && p0.lines[0]) || p0.bite;
-        const key = String(line || '').slice(0, 80);
-        if(line && !(key === saidWhat && Date.now() - saidAt < 20000)){
-          saidWhat = key; saidAt = Date.now();
-          speakAnswer(line, true).catch(() => {});
-        }
-      }
-    }catch(e){}
-  }
-  setInterval(followDisplay, 6000);
-
-  async function refreshInstance(){
+  async function loadInstance(){
     try{
       const d = await (await fetch('api/instance', {cache:'no-store'})).json();
-      state.instance = d;
-      $('chipId').textContent = d.short || 'none';
-      $('src').textContent = d.short ? ('session ' + d.short + (d.from === 'pin' ? ' · pinned' : ' · live')) : 'no instance';
-      setLed(d.sessionId ? 'on' : 'bad');
-    }catch{ setLed('bad'); $('src').textContent = 'door unreachable'; }
+      $('chipId').textContent = (d && d.short) || 'none';
+      state.short = (d && d.short) || state.short;
+      if(d && d.turn === 'busy') setLed('busy'); else setLed(d && d.sessionId ? 'on' : 'bad');
+    }catch(e){ setLed('bad'); $('chipId').textContent = 'none'; }
   }
 
-  async function loadHistory(){
-    /* THE PANE BELOW THE BAR FOLLOWS THE TOGGLE. Agent = AGENT OUT, the terminal's own words as written. Echidna = her
-       line, tier 2 — the sentence she says — and never the terminal text: the two are different voices of one answer, and
-       the page must not put one where the other belongs. Page 0 above the bar is the tier-3 monitor either way. */
-    if(state.persona !== 'agent'){
-      chat.innerHTML = '';
-      const p0 = state.pages && state.pages[0];
-      const line = p0 ? String(((p0.lines || [])[0]) || p0.bite || '') : '';
-      if(line) addTurn('me', line, null, 'echidna · tier 2');
-      else if(state.pages && state.pages.length) addNote('<div class="wait">the desk is quiet — nothing to echo yet</div>');
-      return;
-    }
+  /* THE SOURCE IS A HISTORY, NOT A CATALOGUE. The sheet drops down what the operator has actually selected on this
+     phone, most recent first — the full provider list is one folded layer below it, reachable and never in the way. */
+  const HIST_KEY = 'portal.sources.used';
+  function usedList(){
+    try{ const l = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(l) ? l : []; }
+    catch{ return []; }
+  }
+  function rememberSource(id){
+    if(!id) return;
+    const l = usedList().filter(x => x && x.id !== id);
+    l.unshift({ id, at: Date.now() });
+    try{ localStorage.setItem(HIST_KEY, JSON.stringify(l.slice(0, 20))); } catch{}
+  }
+  function agoText(ts){
+    const s = Math.max(0, (Date.now() - Number(ts || 0)) / 1000);
+    if(!isFinite(s) || s < 60) return 'just now';
+    if(s < 3600) return Math.round(s / 60) + 'm ago';
+    if(s < 86400) return Math.round(s / 3600) + 'h ago';
+    return Math.round(s / 86400) + 'd ago';
+  }
+  async function switchTo(id, btn){
+    if(btn) btn.dataset.busy = '1';
     try{
-      const d = await (await fetch('api/conversation?limit=200', {cache:'no-store'})).json();
-      if(!d.ok || !d.turns) return;
-      chat.innerHTML = '';
-      const tail = d.turns.slice(-6);
-      for(const t of tail){
-        if(t.role==='user') addTurn('you', String(t.text||'').slice(0,2000));
-        else if(t.role==='assistant') addTurn('me', String(t.text||'').slice(0,4000), null, 'agent out · this terminal');
-      }
-      if(!tail.length) addNote('<div class="wait">no earlier turns in this session — say something.</div>');
-    }catch{}
+      const r = await (await fetch('api/source', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({model: id})})).json();
+      if(!r.ok) throw new Error(r.why || r.error || 'refused');
+      rememberSource(id);
+      $('sheet').classList.remove('on'); await loadSource();
+    }catch(e){
+      if(btn) btn.textContent = id + ' — ' + e.message;
+    }finally{ if(btn) delete btn.dataset.busy; }
   }
+  function modelRow(id, note, isCur){
+    const b = document.createElement('button');
+    b.className = 'm' + (isCur ? ' sel' : '');
+    b.innerHTML = '<b>' + esc(id) + '</b>' + (note ? '<small>' + esc(note) + '</small>' : '');
+    b.onclick = () => switchTo(id, b);
+    return b;
+  }
+  $('sourceLine').onclick = () => {
+    const box = $('models'); box.innerHTML = '';
+    const cur = state.model;
+    let used = usedList();
+    if(!used.length && cur) used = [{ id: cur, at: Date.now() }];
+    if(cur && !used.some(x => x && x.id === cur)) used.unshift({ id: cur, at: Date.now() });
 
-  /* --------------------------------------------------------------- the turn */
-
-  /**
-   * The board: what the top of the screen is doing, stage by stage, with a timer that advances while you
-   * watch. A stage that is running says so; a stage that finished keeps its duration. Nothing here is a
-   * spinner — the numbers are the point.
-   */
-  const board = { rows: [], run: 0, timer: null, draw: boardDraw };
-
-  /** The display while a turn is running: the same shape as a bite, so the page never goes blank mid-answer. */
-  function workingBite(text){
-    const body = $('pageBody');
-    if(!body) return;
-    body.innerHTML = '<div class="bite"><span class="ic">🐍</span><span class="tx">' + esc(text) + '</span></div>';
-  }
-
-  /* The sync gate. While the desk is mid-turn the phone can do nothing useful — so it does nothing, loudly. */
-  let syncTimer = null, syncAt = 0;
-  document.addEventListener('click', (e) => {
-    if(e.target && e.target.id === 'gateVoice'){ unlockAudio(); speakAnswer('Still working on it. This is the voice you will hear.', true); }
-  });
-
-  function syncOn(note){
-    if(note) $('syncP').textContent = note;
-    if(!$('sync').classList.contains('on')){ syncAt = Date.now(); $('sync').classList.add('on'); }
-    sendBtn.disabled = true; micBtn.disabled = true;
-    if(!syncTimer) syncTimer = setInterval(() => {
-      $('syncT').textContent = ((Date.now() - syncAt) / 1000).toFixed(1) + 's';
-    }, 100);
-  }
-  function syncOff(){
-    $('sync').classList.remove('on');
-    micBtn.disabled = false; if(!state.busy) sendBtn.disabled = false;
-    if(syncTimer){ clearInterval(syncTimer); syncTimer = null; }
-    $('syncT').textContent = '0.0s';
-  }
-  function boardReset(){
-    board.rows = []; board.run = Date.now(); board.draw();
-    if(!board.timer) board.timer = setInterval(board.draw, 200);
-  }
-  function boardRow(label){
-    const r = { label, label0: label, t0: performance.now(), t1: null, note: '' };
-    board.rows.push(r); board.draw(); return r;
-  }
-  function boardDone(r, note){ if(!r) return; r.t1 = performance.now(); if(note) r.note = note; board.draw(); }
-  function boardNote(r, note){ if(!r) return; r.note = note; board.draw(); }
-  /** Control has come back to him: show the final numbers for a beat, then take the whole block away. */
-  function boardFinish(){
-    if(!board.rows.length) return;
-    for(const r of board.rows) if(r.t1 == null) r.t1 = performance.now();
-    board.draw();
-    if(board.timer){ clearInterval(board.timer); board.timer = null; }
-    const stamp = board.run;
-    setTimeout(() => { if(board.run !== stamp) return; board.rows = []; board.draw(); }, 1500);
-  }
-  function boardDraw(){
-    const el = $('board'); if(!el) return;
-    if(board.rows.length && board.rows.every(r => r.t1 != null)){
-      const last = Math.max(...board.rows.map(r => r.t1));
-      if(performance.now() - last > 8000){ board.rows = []; }   /* no path should be able to strand the block */
+    const h = document.createElement('div');
+    h.className = 'sect';
+    h.textContent = used.length ? 'previously selected' : 'no selection yet';
+    box.appendChild(h);
+    for(const u of used){
+      if(!u || !u.id) continue;
+      box.appendChild(modelRow(u.id, agoText(u.at) + (u.id === cur ? ' · current' : ''), u.id === cur));
     }
-    if(!board.rows.length){ el.innerHTML = ''; el.classList.remove('live'); return; }
-    el.classList.add('live');
-    const total = ((Date.now() - board.run) / 1000).toFixed(1);
-    el.innerHTML = '<div class="bh"><b>portal run</b><span>' + board.rows.length + ' stages · ' + total + 's</span></div>'
-      + board.rows.map(r => {
-          const end = r.t1 == null ? performance.now() : r.t1;
-          const secs = ((end - r.t0) / 1000).toFixed(1);
-          const live = r.t1 == null;
-          return '<div class="st' + (live ? ' live' : '') + '"><i>' + (live ? '●' : '✓') + '</i><b>' + esc(r.label0) + '</b>'
-            + '<span class="tt">' + secs + 's</span>' + (r.note ? '<span class="nt">' + esc(r.note) + '</span>' : '') + '</div>';
-        }).join('');
-  }
 
-  /* A handle for the harness and for anyone with the phone in their hand and a console open: the run block is a
-     piece of instrumentation, so it should be pokeable without a debugger. */
-  window.__portalBoard = { reset: boardReset, row: boardRow, done: boardDone, note: boardNote, finish: boardFinish, state: board };
+    const all = document.createElement('details');
+    all.className = 'all';
+    const sum = document.createElement('summary');
+    sum.textContent = 'all models · ' + (state.models || []).length;
+    all.appendChild(sum);
+    const inBox = document.createElement('div');
+    inBox.className = 'in';
+    if(!(state.models || []).length) inBox.innerHTML = '<div class="wait">the door listed no models</div>';
+    for(const m of (state.models || [])) inBox.appendChild(modelRow(m.id, m.id === cur ? 'current' : '', m.id === cur));
+    all.appendChild(inBox);
+    box.appendChild(all);
 
-  /* WHO IS HOLDING THE PHONE. Every path is the page (/Sophion, /Jim, /Bernie) and the first segment is the name.
-     Every request this page makes carries it, so each person has their own conversation, their own voice and their
-     own page 0 — no permissions, just separate small talk. */
-  const USER = (location.pathname.replace(/^\/+|\/+$/g, '') || '').split('/')[0];
-  if (USER) {
-    const _fetch = window.fetch.bind(window);
-    window.fetch = (url, opts) => {
-      if (typeof url === 'string' && !/^[a-z]+:/i.test(url)) {
-        url += (url.includes('?') ? '&' : '?') + 'u=' + encodeURIComponent(USER);
-      }
-      return _fetch(url, opts);
+    $('sheet').classList.add('on');
+  };
+  $('sheet').onclick = e => { if(e.target === $('sheet')) $('sheet').classList.remove('on'); };
+
+  /* ---------------------------------------------------------------- the toggle line */
+
+  for(const b of $('road').querySelectorAll('button')){
+    b.classList.toggle('sel', b.dataset.r === state.persona);
+    b.onclick = () => {
+      state.persona = b.dataset.r;
+      localStorage.setItem('portal.persona', state.persona);
+      for(const x of $('road').querySelectorAll('button')) x.classList.toggle('sel', x === b);
+      $('modeNote').textContent = state.persona;
+      drawWindow(); loadPages();
     };
-    const tag = document.querySelector('header .left span:last-child');
-    if (tag) tag.textContent = 'Hydra · ' + USER;
-    document.title = 'Portal · ' + USER;
+  }
+  $('modeNote').textContent = state.persona;
+
+  /* ---------------------------------------------------------------- window 2: the two roads */
+
+  const out = $('stdout');
+  async function drawWindow(){
+    const d = state.live;
+    if(!d){ return; }
+    if(state.busy) return;   /* a turn in flight owns the window; the poll waits */
+    if(state.persona === 'agent'){
+      /* AGENT IS THE CONSOLE, not a copy of the answer: the desk's own log lines — the calls it made and what
+         came back, in order. That is what "a clone of this stdout window" means, and it is why it must never be
+         the model's prose: the two windows would then be the same window twice. */
+      const rows = (d.console || []).slice(-120);
+      out.className = '';
+      out.textContent = rows.length
+        ? rows.map(r => String(r.t || '').slice(11, 19) + '  ' + r.line).join('\n')
+        : (d.agent && d.agent.text ? 'the console is empty — the desk has not run anything yet\n' : '—');
+    } else {
+      const e = d.echidna || {};
+      out.className = 'ech';
+      out.textContent = e.text && e.text.trim() ? e.text : 'she has not spoken yet — the next finished turn asks her';
+    }
+    out.scrollTop = out.scrollHeight;
   }
 
-  const NL = String.fromCharCode(10);
+  /* Speech: ONE utterance per output, keyed to the publisher's own timestamp. No poll may say the same line twice. */
+  /* TIER 3 SPEAKS LAST. The page above the bar is the fleet default; when her voice finishes, it turns into what
+     she said for a beat, then drops back. The flip is keyed to the END of the utterance, not its start — before the
+     voice there is nothing new to summarise, and after it the window is the only place the words still are. */
+  let holdTimer = null;
+  function showSummaryHold(text){
+    const p0 = state.pages[0] || {};
+    if(Number(p0.err || 0) > 0) return;   /* an error on the page outranks a summary: it stays up */
+    const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if(!t) return;
+    state.hold = { text: t, at: Date.now() };
+    drawPage();
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { state.hold = null; snapTop(); drawPage(); }, 9000);
+  }
+  async function speakOnce(text, at){
+    if(!text || !at || at === state.saidAt) return;
+    state.saidAt = at;
+    const key = String(text).replace(/\s+/g, ' ').trim().slice(0, 120);
+    if(key === state.spokenKey) return;
+    state.spokenKey = key;
+    await speakNow(text);
+    showSummaryHold(text);
+  }
+  /* ONE VOICE, IN ORDER. Every utterance is queued and exactly one player drains the queue: a summary that lands
+     while the last one is still talking waits its turn instead of talking over it. Overlap is not allowed. */
+  const sayQueue = [];
+  let saying = false;
+  async function speakNow(text){
+    if(!text) return;
+    sayQueue.push(String(text));
+    if(saying) return;
+    saying = true;
+    try{ while(sayQueue.length){ const t = sayQueue.shift(); try{ await oneSay(t); }catch(e){} } }
+    finally { saying = false; }
+  }
+  async function oneSay(text){
+    try{
+      const r = await fetch('api/tts', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({text})});
+      if(!r.ok || !(r.headers.get('content-type') || '').startsWith('audio')) throw new Error('no audio from the door');
+      const bytes = await r.arrayBuffer();
+      const type = r.headers.get('content-type') || 'audio/wav';
+      state.audio = {bytes, type, text};
+      const url = URL.createObjectURL(new Blob([bytes], {type}));
+      const a = new Audio(url);
+      /* THE QUEUE WAITS FOR THE VOICE, not for the file to start: a.play() resolves when playback begins, so an
+         awaited queue that stopped there would drain itself instantly and every line would talk over the last.
+         The utterance is done when its own onended says so — that is also the moment tier 3 flips. */
+      await new Promise((done) => {
+        a.onended = () => { URL.revokeObjectURL(url); done(); };
+        a.onerror = () => { URL.revokeObjectURL(url); done(); };
+        a.play().catch(() => { URL.revokeObjectURL(url); done(); });
+      });
+    }catch(e){
+      /* the phone's own voice is the fallback, and it obeys the same rule: resolve when it has finished speaking */
+      try{
+        if(!window.speechSynthesis) return;
+        await new Promise((done) => {
+          const u = new SpeechSynthesisUtterance(String(text).slice(0, 1200));
+          u.onend = () => done(); u.onerror = () => done();
+          speechSynthesis.cancel(); speechSynthesis.speak(u);
+          setTimeout(done, Math.max(8000, String(text).length * 70));   /* a stuck utterance must not hold the queue */
+        });
+      }catch(_){}
+    }
+  }
+  $('say').onclick = async () => {
+    const d = state.live || {};
+    const text = state.audio ? state.audio.text : ((d.echidna || {}).text || '');
+    if(!text) return;
+    $('say').classList.add('on');
+    try{ await speakNow(text); } finally { $('say').classList.remove('on'); }
+  };
+
+  /* ---------------------------------------------------------------- window 1: pages, page 0 is tier 3 */
+
+  /* THE BAR SNAPS TO THE PAGE. With nothing but an icon and a sentence, a fixed 300 px window was mostly empty
+     space with the bar stranded below it. The window takes its content's height; the operator's drag still wins,
+     and a double-tap gives the snap back. */
+  function snapTop(){
+    if(localStorage.getItem('portal.toph')) return;
+    const o = $('output'), body = $('pageBody');
+    const head = o.querySelector('.ph');
+    /* the children, not scrollHeight: inside a flex box the body is already as tall as its parent, so scrollHeight
+       reports the empty room and the bar never moves. */
+    const content = [...body.children].reduce((n, el) => n + el.getBoundingClientRect().height, 0);
+    /* the page may not eat the console: the tree is tall, and a bar pushed to the floor leaves the second window
+       one clipped line. Half the phone is the ceiling, the drag is how the operator buys more. */
+    const cap = Math.max(100, Math.round(innerHeight * 0.55));
+    const want = Math.round((head ? head.getBoundingClientRect().height : 28) + content + 26);
+    o.style.height = Math.max(100, Math.min(cap, want)) + 'px';
+  }
+
+  const treeOpen = {};   /* the tree is rebuilt on every poll; the map, not the element, remembers what is open */
+  function agoText(ts){
+    if(!ts) return '';
+    const s = Math.max(0, (Date.now() - Date.parse(String(ts))) / 1000);
+    if(!isFinite(s)) return '';
+    if(s < 2) return 'just now';
+    if(s < 90) return Math.round(s) + 's ago';
+    if(s < 5400) return Math.round(s / 60) + 'm ago';
+    return Math.round(s / 3600) + 'h ago';
+  }
+  function drawTree(p){
+    const body = $('pageBody');
+    const rows = (p.tree || []).map(n => {
+      const self = /this box/i.test(String(n.name || ''));
+      const chips = (n.status || []).map((s, k) =>
+        '<span class="status' + (k === 0 ? ' ' + esc(String(n.verdict || s).toLowerCase()) : '') + '">' + esc(s) + '</span>').join('')
+        + (n.beatAt ? '<span class="tick">beat ' + esc(agoText(n.beatAt)) + '</span>' : '');
+      const svcs = (n.services || []).length
+        ? n.services.map(sv => '<div class="service' + (sv.ready ? '' : ' off') + '"'
+            + (sv.what ? ' title="' + esc(String(sv.what).slice(0, 200)) + '"' : '') + '>'
+            + '<span>' + esc(sv.name) + '</span><span class="p">' + esc(sv.provider || '') + '</span></div>').join('')
+        : '<div class="service off"><span>no services declared</span></div>';
+      return '<details class="tnode' + (self ? ' self' : '') + '" data-ref="' + esc(n.ref) + '"'
+        + (treeOpen[n.ref] ? ' open' : '') + '>'
+        + '<summary><span class="caret">›</span><span class="node-name">' + esc(n.ref) + '</span>' + chips + '</summary>'
+        + (n.doing ? '<div class="doing">' + esc(String(n.doing).slice(0, 110)) + '</div>' : '')
+        + (n.checkedAt ? '<div class="doing">last checked ' + esc(agoText(n.checkedAt)) + (n.misses ? ' · ' + n.misses + ' misses' : '') + '</div>' : '')
+        + svcs + '</details>';
+    }).join('');
+    body.innerHTML = '<div class="tree">' + rows + (p.source ? '<div class="src">source · ' + esc(p.source) + '</div>' : '') + '</div>';
+    for(const d of body.querySelectorAll('details.tnode')){
+      d.addEventListener('toggle', () => {
+        if(d.open) treeOpen[d.dataset.ref] = true; else delete treeOpen[d.dataset.ref];
+        snapTop();
+      });
+    }
+  }
+
+  function drawPage(){
+    const body = $('pageBody'), n = $('pageN');
+    const p = state.pages[state.page];
+    n.textContent = state.page + '/' + Math.max(0, state.pages.length - 1);
+    $('back').disabled = state.page <= 0;
+    $('next').disabled = state.page >= state.pages.length - 1;
+    if(!p){ body.innerHTML = '<div class="wait">◉ no pages yet</div>'; $('pageTitle').textContent = 'Tier 3'; return; }
+    $('pageTitle').textContent = p.title || 'Tier 3';
+    $('pageAt').textContent = p.at ? String(p.at).slice(11, 19) : '';
+    if(p.kind === 'tier3'){
+      /* the fleet default, or — for nine seconds after her voice ends — what she just said */
+      const show = (state.hold && state.hold.text) || '';
+      body.innerHTML = '<div class="bite' + (show ? ' hold' : '') + '"><span class="ic">' + esc(p.icon || '🐍') + '</span>'
+        + '<span class="tx">' + esc(show || p.bite || '') + '</span></div>';
+    } else if(p.tree && p.tree.length){
+      drawTree(p);
+    } else {
+      body.innerHTML = (p.lines || []).map(l => '<div class="line">' + esc(l) + '</div>').join('') || '<div class="wait">empty page</div>';
+    }
+    snapTop();
+  }
+
+  let pagesSeen = '';
+  async function loadPages(){
+    /* page 0 is TIER 3 and comes from the publisher (icon + the sentence she spoke). Any further pages come from the
+       door's own page composition, so the pager still walks the things it always did. */
+    let tier3 = null;
+    try{
+      const d = await (await fetch(BRIDGE + '/api/live', {cache:'no-store'})).json();
+      const pg = d && d.page;
+      if(pg && pg.bite) tier3 = { kind: 'tier3', title: 'Tier 3', bite: pg.bite, icon: pg.icon || '🐍', at: pg.at, err: Number(pg.err || 0) };
+    }catch(e){}
+    let rest = [];
+    try{
+      const d = await (await fetch('api/pages?persona=' + encodeURIComponent(state.persona), {cache:'no-store'})).json();
+      rest = ((d && d.pages) || []).slice(1).map(p => ({ kind: p.kind, title: p.title, lines: p.lines, tree: p.tree, source: p.source, at: p.at }));
+    }catch(e){}
+    const pages = [tier3 || { kind: 'tier3', title: 'Tier 3', bite: '', icon: '🐍', at: null }].concat(rest);
+    const sig = JSON.stringify(pages);
+    if(sig === pagesSeen) return;
+    pagesSeen = sig;
+    state.pages = pages;
+    if(state.page >= pages.length) state.page = 0;
+    drawPage();
+  }
+
+  $('back').onclick = () => { if(state.page > 0){ state.page--; drawPage(); } };
+  $('next').onclick = () => { if(state.page < state.pages.length - 1){ state.page++; drawPage(); } };
+  $('refresh').onclick = () => { location.replace(location.pathname + '?r=' + Date.now()); };
+
+  /* ---------------------------------------------------------------- the bridge poll */
+
+  async function pollBridge(){
+    try{
+      const q = state.short ? ('?short=' + encodeURIComponent(state.short)) : '';
+      const d = await (await fetch(BRIDGE + '/api/live' + q, {cache:'no-store'})).json();
+      state.live = d;
+      if(!state.busy) drawWindow();
+      if(state.persona === 'echidna'){
+        const e = d.echidna || {};
+        await speakOnce(e.text, e.at);
+      }
+      if((d.page || {}).at !== state.pageSeenAt){ state.pageSeenAt = (d.page || {}).at; loadPages(); }
+    }catch(e){
+      /* the bridge is a door like any other: when it is down the windows say so, they do not pretend */
+      if(!state.busy && !state.live){
+        out.className = ''; out.innerHTML = '<span class="err">the publisher (:8155) is not answering — the windows have nothing to mirror</span>';
+      }
+    }
+  }
+  setInterval(pollBridge, 2000); pollBridge();
+  setInterval(loadPages, 8000);
+
+  /* ---------------------------------------------------------------- the composer */
 
   function frames(buf, onFrame){
     let i;
-    while((i=buf.indexOf(NL+NL))>-1){
-      const block=buf.slice(0,i); buf=buf.slice(i+2);
-      if(!block.trim()||block.startsWith(':')) continue;
-      let ev='message'; const data=[];
+    while((i = buf.indexOf(NL + NL)) > -1){
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      if(!block.trim() || block.startsWith(':')) continue;
+      let ev = 'message'; const data = [];
       for(const line of block.split(NL)){
-        if(line.startsWith('event:')) ev=line.slice(6).trim();
-        else if(line.startsWith('data:')) data.push(line.slice(5).replace(/^ /,''));
+        if(line.startsWith('event:')) ev = line.slice(6).trim();
+        else if(line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
       }
-      let o={}; try{ o=JSON.parse(data.join(NL)||'{}'); }catch{}
-      onFrame(ev,o);
+      let o = {}; try{ o = JSON.parse(data.join(NL) || '{}'); }catch{}
+      onFrame(ev, o);
     }
     return buf;
   }
 
-  /**
-   * The three tiers. Tier 1 is already on screen (the answer). This asks the door for tier 2 (spoken) and tier 3
-   * (the bite the page shows), speaks the spoken one, and refreshes page 0 so the bite lands there.
-   */
-  async function tiers(final, bubble){
-    const s = boardRow('condensing response + html display');
-    let spoken = final, bite = null, icon = null;
+  let draft = '';
+  $('send').onclick = async () => {
+    const q = String($('text').value || '').trim();
+    if(!q || state.busy) return;
+    state.busy = true; setLed('busy'); $('send').disabled = true; draft = '';
+    out.className = '';
+    out.innerHTML = '<span class="dim">◉ the desk is taking the turn…</span>';
+    /* the console's own line for what the phone typed: the window mirrors the desk, and the reader's own turn is
+       part of that log */
     try{
-      const r = await (await fetch('api/condense', {method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({text: final, ask: state.lastAsk || ''})})).json();
-      if(r && r.ok){
-        spoken = r.spoken || final; bite = r.bite || null; icon = r.icon || null;
-        boardNote(s, r.by === 'model' ? 'tier 2 + tier 3 from the model' : (r.why || 'fallback tiers'));
-      }
-    }catch(e){ boardNote(s, 'tiers failed'); }
-    boardDone(s);
-    await loadPages();
-    if(state.persona === 'echidna' && bubble && bubble.full){
-      const show = (full) => {
-        bubble.t.innerHTML = md(full ? bubble.full : spoken)
-          + '<div class="tier1"><button class="lnk">' + (full ? 'condensed' : 'full answer') + '</button></div>';
-        bubble.t.querySelector('.lnk').onclick = () => show(!full);
-      };
-      show(false);
-    }
-    if($('tts').checked || state.persona === 'echidna'){
-      const sp = boardRow('speech rendering'); boardNote(sp, 'tier 2 · ' + (state.persona === 'echidna' ? 'echidna' : 'agent'));
-      await speakAnswer(spoken, state.persona === 'echidna');
-      boardDone(sp);
-    }
-    return spoken;
-  }
-
-  let speakingSrc = null, saidWhat = '', saidAt = 0, speakSeq = 0;
-  /* What the voice actually did, on this device. Without it a silent page is indistinguishable from a fixed one. */
-  function voiceLog(what){
-    try{ fetch('api/voice', {method:'POST', headers:{'content-type':'application/json'},
-      body: JSON.stringify({what, ua: navigator.userAgent.slice(0, 40)})}); }catch(e){}
-  }
-  function stopSpeaking(){
-    if(speakingSrc){ try{ speakingSrc.stop(); }catch(e){} speakingSrc = null; }
-    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
-    for(const a of document.querySelectorAll('audio.portal')){ try{ a.pause(); }catch(e){} a.remove(); }
-  }
-  async function playAudio(bytes, type, who){
-    stopSpeaking();   /* one voice at a time: the turn and the display poll were both speaking */
-    if(actx && actx.state === 'running'){
-      try{
-        const decoded = await actx.decodeAudioData(bytes.slice(0));
-        const src = actx.createBufferSource();
-        src.buffer = decoded; src.connect(actx.destination);
-        speakingSrc = src;
-        await new Promise(resolve => { src.onended = () => { if(speakingSrc === src) speakingSrc = null; resolve(); }; src.start(0); });
-        return true;
-      }catch(e){ addNote('<div class="err">could not decode the audio: ' + esc(e.message) + '</div>'); }
-    }
-    if(actx && actx.state === 'suspended') await actx.resume().catch(() => {});
-    const url = URL.createObjectURL(new Blob([bytes], {type: type}));
-    const a = new Audio(url);
-    a.className = 'portal';
-    a.onended = () => { URL.revokeObjectURL(url); a.remove(); };
-    try{
-      await a.play();
-    }catch(err){
-      addNote('<div class="err">sound is blocked until you touch the page — tap 🔊 to start it</div>');
-      throw err;
-    }
-    return true;
-  }
-
-  /** A RECORDING the answer handed over: same one-voice rule as speech, but the bytes come from a file the door serves. */
-  async function playRecording(url){
-    if(!url) return;
-    unlockAudio();
-    const seq = ++speakSeq;            /* a recording outranks a stale line: it takes the voice */
-    stopSpeaking();
-    voiceLog('asked');
-    try{
-      const r = await fetch(url, {cache:'no-store'});
-      if(!r.ok) throw new Error('HTTP ' + r.status + ' from the door');
-      const bytes = await r.arrayBuffer();
-      if(seq !== speakSeq){ voiceLog('dropped-stale'); return; }
-      const type = r.headers.get('content-type') || 'audio/mpeg';
-      const name = String(url).split('/').pop();
-      lastAudio = {bytes: bytes.slice(0), type, who: 'file · ' + name};
-      saidWhat = name.slice(0, 80); saidAt = Date.now();
-      voiceLog('playing ' + bytes.byteLength + 'b recording');
-      await playAudio(bytes.slice(0), type, 'recording');
-      voiceLog('played');
-      addNote('<div class="tool"><span class="g">▶</span> played ' + esc(name) + ' · ' + Math.round(bytes.byteLength/1024) + ' KB</div>');
-    }catch(e){
-      addNote('<div class="err">could not play the recording: ' + esc(e.message) + '</div>');
-    }
-  }
-
-  $('repeat').onclick = async () => {
-    unlockAudio();
-    if(!lastAudio){ addNote('<div class="tool"><span class="g">↻</span> nothing spoken yet — tap 🔊 first</div>'); return; }
-    try{
-      await playAudio(lastAudio.bytes.slice(0), lastAudio.type, lastAudio.who);
-      addNote('<div class="tool"><span class="g">↻</span> repeated · ' + esc(lastAudio.who) + '</div>');
-    }catch(e){ addNote('<div class="err">repeat failed: ' + esc(e.message) + '</div>'); }
-  };
-
-  /** Speech out is a SERVICE on the LAN; the phone's own voice is only the fallback. Returns when done speaking. */
-  async function speakAnswer(final, force){
-    if(!final) return;
-    if(!$('tts').checked && !force) return;
-    /* ONE voice at a time, and the last request wins. The duplicate he kept hearing was two in-flight TTS fetches —
-       the turn's answer and the display poll's condensed line — resolving in either order and each starting playback. */
-    const seq = ++speakSeq;
-    stopSpeaking();
-    voiceLog('asked');
-    const speech = String(final).replace(/[#*`|>]/g,' ').slice(0,1200);
-    saidWhat = speech.trim().slice(0,80); saidAt = Date.now();
-    try{
-      const r = await fetch('api/tts', {method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({text: speech})});
-      if(seq !== speakSeq) { voiceLog('dropped-stale'); return; }   /* a newer answer already took the voice */
-      if(r.ok && (r.headers.get('content-type')||'').startsWith('audio')){
-        const bytes = await r.arrayBuffer();
-        const type = r.headers.get('content-type') || 'audio/wav';
-        const who = (r.headers.get('x-portal-tts') || 'the lan') + ' · ' + (r.headers.get('x-portal-voice') || 'voice')
-                  + ' · ' + bytes.byteLength + 'b';
-        lastAudio = {bytes, type, who};
-        voiceLog('playing ' + bytes.byteLength + 'b ' + who);
-        await playAudio(bytes.slice(0), type, who);
-        voiceLog('played');
-        addNote('<div class="tool"><span class="g">🔊</span> spoken by ' + esc(who) + '</div>');
-        return;
-      }
-      const d = await r.json().catch(() => ({}));
-      addNote('<div class="tool"><span class="g">🔊</span> no TTS door answered (' + esc(d.reason || r.status) + ') — using the phone voice</div>');
-    }catch(e){
-      addNote('<div class="err">speech failed: ' + esc(e.message) + '</div>');
-    }
-    if(seq !== speakSeq) return;
-    if(!window.speechSynthesis) return;
-    const u = new SpeechSynthesisUtterance(speech); u.rate = 1.02;
-    /* Prefer a female voice by name — the phone's default is often a male one, which is the whole complaint. */
-    const vs = speechSynthesis.getVoices() || [];
-    const fem = vs.find(v => /female|zira|aria|samantha|karen|moira|tessa|serena|af_/i.test(v.name + ' ' + v.voiceURI))
-             || vs.find(v => /en[-_]/i.test(v.lang) && !/male|david|daniel|alex|fred/i.test(v.name));
-    if(fem) u.voice = fem;
-    u.onstart = () => addNote('<div class="tool"><span class="g">🔊</span> spoken by the phone (' + esc(fem ? fem.name : 'default voice') + ')</div>');
-    u.onerror = (ev) => addNote('<div class="err">the phone refused to speak: ' + esc(ev.error || 'unknown') + '</div>');
-    speechSynthesis.cancel(); speechSynthesis.speak(u);
-  }
-
-  /* ---- the split, dragged by hand ---------------------------------------------------------- */
-  /* The two halves used to be a fixed split. The bar between the tier-3 page and the source line moves VERTICALLY: the
-     page above takes the pixels the operator gives it, the Hermes half takes what is left. The height is remembered, so
-     the phone opens on the last shape he chose instead of resetting every poll. Double-tap returns the shared split. */
-  const SPLIT_KEY = 'portal.split';
-  let splitH = Number(localStorage.getItem(SPLIT_KEY) || 0) || 0;
-  function applySplit(h){
-    const max = Math.max(120, window.innerHeight - 250);
-    h = Math.max(70, Math.min(max, Math.round(h)));
-    $('output').style.flex = '0 0 ' + h + 'px';
-    $('hermes').style.flex = '1 1 auto';
-    splitH = h;
-    return h;
-  }
-  if (splitH) applySplit(splitH);
-  window.addEventListener('resize', () => { if (splitH) applySplit(splitH); });
-  (function(){
-    const bar = $('split'); if(!bar) return;
-    let dragging = false, y0 = 0, h0 = 0;
-    bar.addEventListener('pointerdown', (e) => {
-      dragging = true; bar.classList.add('drag');
-      y0 = e.clientY; h0 = $('output').getBoundingClientRect().height;
-      try { bar.setPointerCapture(e.pointerId); } catch(e){}
-      e.preventDefault();
-    });
-    bar.addEventListener('pointermove', (e) => {
-      if(!dragging) return;
-      applySplit(h0 + (e.clientY - y0));
-      if(e.cancelable) e.preventDefault();
-    });
-    const done = () => {
-      if(!dragging) return;
-      dragging = false; bar.classList.remove('drag');
-      localStorage.setItem(SPLIT_KEY, String(splitH));
-    };
-    bar.addEventListener('pointerup', done);
-    bar.addEventListener('pointercancel', done);
-    bar.addEventListener('dblclick', () => {
-      localStorage.removeItem(SPLIT_KEY); splitH = 0;
-      $('output').style.flex = ''; $('hermes').style.flex = '';
-    });
-  })();
-
-  /* A seam for the door's own tests: two answers arriving at once must not both be spoken. */
-  window.__portalVoice = { say: (t, f) => speakAnswer(t, f), file: (u) => playRecording(u), state: () => ({ seq: speakSeq, saidAt, saidWhat }) };
-
-  /** The V1 road: a request to the gateway, answered in ~2s, no queue and no desk turn to wait behind. */
-  async function askGateway(q){
-
-    state.lastAsk = q;    state.busy = true; sendBtn.disabled = true; setLed('busy');
-    boardReset();
-    const sType = boardRow('typed on the phone → gateway'); boardDone(sType, 'v1 road');
-    const sRun = boardRow('gateway · hermes-agent');
-    addTurn('you', q); text.value = '';
-    const bubble = addTurn('me','');
-    bubble.t.innerHTML = '<div class="wait">the gateway is answering (v1 road)…</div>';
-    try{
-      const r = await (await fetch('api/say/gateway', {method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({text:q})})).json();
-      if(!r.ok){
-        bubble.t.innerHTML = '<div class="err">' + esc(r.reason || 'failed') + (r.detail ? ' — ' + esc(String(r.detail).slice(0,200)) : '') + '</div>';
-        boardDone(sRun, r.reason || 'failed'); setLed('bad');
-      } else {
-        bubble.t.innerHTML = md(r.answer);
-        bubble.setMeta((r.ms/1000).toFixed(1) + 's · gateway' + (r.tokens ? ' · ' + r.tokens + ' tok' : ''));
-        boardDone(sRun, (r.ms/1000).toFixed(1) + 's');
-        tiers(r.answer);
-      }
-    }catch(e){
-      bubble.t.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; setLed('bad');
-    }finally{
-      state.busy = false; sendBtn.disabled = false; syncOff(); boardFinish(); scroll(); loadPages();
-      if(!failedLed()) setLed('on');
-    }
-  }
-  const failedLed = () => $('led').classList.contains('bad');
-
-  /** The agent road when a warm child is up: one POST, no process per message. */
-  async function askWarm(q){
-    state.busy = true; sendBtn.disabled = true;
-    state.lastAsk = q;
-    boardReset();
-    const sType = boardRow('typed on the phone → warm child'); boardDone(sType, 'no boot');
-    const sRun = boardRow('the session is answering');
-    addNote('<div class="turn me">' + esc(q) + '</div>');
-    scroll();
-    try{
-      const r = await (await fetch('api/say/warm', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({text:q})})).json();
-      if(!r || !r.ok) throw new Error((r && (r.why || r.error)) || 'warm child failed');
-      boardDone(sRun, ((r.ms||0)/1000).toFixed(1) + 's warm');
-      const bubble = addBubble(r.answer);
-      state.busy = false; sendBtn.disabled = false;
-      boardFinish(); stampBuild(); scroll(); loadPages();
-      tiers(r.answer, bubble);
-    }catch(e){
-      boardDone(sRun, 'failed: ' + e.message);
-      addNote('<div class="err">' + esc(e.message) + '</div>');
-      state.busy = false; sendBtn.disabled = false; boardFinish();
-    }
-  }
-
-  /* ------------------------------------------------------------------ the desk road
-     Not a minted session and not a warm child: the door types this into the terminal that is already running the
-     conversation and presses return. The answer comes back through the display watcher, so the phone sees what the
-     desk sees — one context window, the operator's own. */
-  async function askDesk(q){
-    state.busy = true; sendBtn.disabled = true; setLed('busy'); boardReset(); syncOn();
-    const row = boardRow('typed on the phone → the desk terminal');
-    addTurn('you', q); text.value = '';
-    let typed = null;
-    for(let attempt = 1; attempt <= 20; attempt++){
-      let r, d = {};
-      try { r = await fetch('api/desk', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({text: q})});
-            d = await r.json().catch(() => ({})); }
-      catch(e){ boardNote(row, 'the door did not answer'); break; }
-      if(r.ok && d.ok){ typed = d; boardDone(row); boardNote(row, (d.out || 'typed').slice(0, 70)); break; }
-      if(r.status === 409){ boardNote(row, 'the desk is mid-turn — waiting (' + attempt + '/20)');
-                            await new Promise(x => setTimeout(x, 3000)); continue; }
-      boardNote(row, 'refused: ' + (d.error || ('http ' + r.status)));
-      addNote('<div class="err">the desk refused it: ' + esc(d.out || d.error || ('http ' + r.status)) + '</div>');
-      break;
-    }
-    if(typed) addNote('<div class="tool"><span class="g">·</span> typed into the desk — the answer comes back here, and is spoken</div>');
-    state.busy = false; sendBtn.disabled = false; setLed('on'); syncOff(); stampBuild(); boardFinish();
-    loadPages();
-  }
-
-  async function ask(q){
-    if(state.busy) return;
-    state.lastAsk = q;
-    unlockAudio();   /* synchronous, inside the tap — the one moment Chrome grants audio for this page */
-    if(state.deskkeys) return askDesk(q);
-    if(state.road === 'agent' && state.warm && state.warm.ok) return askWarm(q);
-    state.busy = true; sendBtn.disabled = true; setLed('busy');
-    boardReset();
-    if(state.persona === 'echidna') workingBite('listening…');
-    syncOn();
-    const sType = boardRow('typed on the phone → session'); boardDone(sType);
-    boardNote(sType, 'COMMUNICATION PORTAL HAS TYPED');
-    const sThink = boardRow('desk thinking');
-    addTurn('you', q);
-    text.value = '';
-    const bubble = addTurn('me','');
-    bubble.t.innerHTML = '<div class="wait">a CLI turn on the desk session — starting…</div>';
-    let draft='', t0=Date.now(), toolEl=null, failed=false;
-
+      if(state.short) fetch(BRIDGE + '/api/agent/console', {method:'POST', headers:{'content-type':'application/json'},
+        body: JSON.stringify({short: state.short, line: '> ' + q.replace(/\s+/g,' ').slice(0,160)})});
+    }catch(e){}
     try{
       const res = await fetch('api/say/stream', {method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({text:q})});
+        body: JSON.stringify({text: q})});
       if(!res.ok || !res.body) throw new Error('door answered ' + res.status);
-      const rd = res.body.getReader(), dec = new TextDecoder(); let buf='';
+      const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
       for(;;){
-        const {value,done} = await rd.read(); if(done) break;
-        buf = frames(buf + dec.decode(value,{stream:true}), (ev,d) => {
-          if(ev==='meta'){ bubble.t.innerHTML = '<div class="wait">' + esc(d.note || 'working…') + '</div>'; }
-          else if(ev==='delta'){ draft += d.text || '';
-            bubble.t.innerHTML = draft ? md(draft) : bubble.t.innerHTML; scroll(); }
-          else if(ev==='tool'){
-            if(!toolEl){ toolEl=document.createElement('div'); toolEl.className='tool'; bubble.d.insertBefore(toolEl, bubble.t); }
-            toolEl.innerHTML = '<span class="g">⚙</span> ' + esc((d.name||'step').replace(/_/g,' ')) + (d.preview?' · '+esc(String(d.preview).slice(0,50)):'');
-            setLed('busy');
-          }
-          else if(ev==='note'){
-            syncOn(d.text);
-            if(!draft){ bubble.t.innerHTML = '<div class="wait">' + esc(d.text || '') + '</div>'; }
-            else { addNote('<div class="tool"><span class="g">·</span> ' + esc(d.text || '') + '</div>'); }
-          }
-          else if(ev==='fail'){
-            failed = true;
-            boardDone(sThink, (d.reason||'failed'));
-            const e=document.createElement('div'); e.className='err';
-            e.textContent = 'could not answer · ' + (d.reason||'failed') + (d.detail ? ' — ' + String(d.detail).slice(0,220) : '');
-            bubble.t.innerHTML=''; bubble.t.appendChild(e);
-          }
-          else if(ev==='done'){
-            const final = d.text || draft;
-            if(final){ bubble.t.innerHTML = md(final); bubble.full = final;
-              bubble.setMeta((((d.ms||Date.now()-t0)/1000).toFixed(1)) + 's'
-                + (d.usage && d.usage.output_tokens ? ' · ' + d.usage.output_tokens + ' tok' : '')
-                + ' · ' + esc(String(d.sessionId||'').slice(0,14)) + '…');
-              boardDone(sThink, ((d.ms||Date.now()-t0)/1000).toFixed(1) + 's on the desk');
-              tiers(final, bubble);
-            } else if(!failed){
-              const e=document.createElement('div'); e.className='err'; e.textContent='the instance answered with nothing.';
-              bubble.t.innerHTML=''; bubble.t.appendChild(e);
-            }
-            if(failed && d.told) addNote('<div class="tool"><span class="g">✉</span> told Mom as well</div>');
-            setLed('on');
-          }
+        const {value, done} = await rd.read(); if(done) break;
+        buf = frames(buf + dec.decode(value, {stream:true}), (ev, d) => {
+          if(ev === 'delta'){ draft += d.text || ''; out.textContent = draft; out.scrollTop = out.scrollHeight; }
+          else if(ev === 'done'){ const final = d.text || draft; if(final) out.textContent = final; }
+          else if(ev === 'fail'){ out.innerHTML = '<span class="err">could not answer · ' + esc(d.reason || 'failed') + '</span>'; }
         });
       }
+      $('text').value = '';
     }catch(e){
-      const n=document.createElement('div'); n.className='err'; n.textContent=e.message;
-      bubble.t.innerHTML=''; bubble.t.appendChild(n); setLed('bad');
+      out.innerHTML = '<span class="err">' + esc(e.message) + '</span>';
     }finally{
-      if(toolEl && toolEl.parentNode && !draft) toolEl.remove();
-      state.busy=false; sendBtn.disabled=false; syncOff(); boardFinish(); stampBuild(); scroll(); refreshInstance(); loadPages();
+      state.busy = false; $('send').disabled = false; setLed('on'); loadInstance(); loadPages(); pollBridge();
     }
-  }
-
-  /* --------------------------------------------------------------------- mic */
-  let rec=null, chunks=[], recStart=0, level=null, recognition=null;
-
-  function recUI(on){ micBtn.classList.toggle('rec', on); if(!on) $('micStatus').textContent='mic idle'; }
-
-  async function startLocal(){
-    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      voiceLog('mic: no mediaDevices on ' + location.host + ' (insecure origin)');
-      addNote('<div class="err">no microphone on this page: Chrome gives a page the mic only on a secure origin, and '
-        + esc(location.host) + ' is plain http.</div>'
-        + '<div class="tool"><span class="g">→</span> <a class="relay" href="' + esc(relayHref) + '">Open the same page at '
-        + '127.0.0.1:8765</a> — that is the relay on this phone, a localhost origin, so the mic works there and the answer '
-        + 'still comes from this box.</div>'
-        + '<div class="tool"><span class="g">·</span> if the relay is not answering, open Termux once and run: '
-        + '<code>curl -s http://192.168.1.123:8888/termux.sh | sh</code></div>'
-        + '<div class="tool"><span class="g">·</span> or tap the keyboard’s own mic and let Android dictate — that types into '
-        + 'this box and the page never needs the API.</div>');
-      return;
-    }
-    let stream;
-    try{ stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}); }
-    catch(e){ voiceLog('mic: refused ' + String(e.name || e.message).slice(0,30));
-              addNote('<div class="err">microphone refused: '+esc(e.message)+'</div>'); return; }
-    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus'
-      : MediaRecorder.isTypeSupported('audio/mp4')?'audio/mp4':'';
-    rec = new MediaRecorder(stream, mime?{mimeType:mime}:undefined);
-    chunks=[];
-    rec.ondataavailable = e => { if(e.data.size) chunks.push(e.data); };
-    rec.onstop = async () => {
-      stream.getTracks().forEach(t=>t.stop());
-      if(level){ cancelAnimationFrame(level); level=null; }
-      recUI(false);
-      const blob = new Blob(chunks, {type: rec.mimeType || 'audio/webm'}); rec=null;
-      if(blob.size<1400){ voiceLog('mic: nothing recorded (' + blob.size + 'b)');
-                          addNote('<div class="err">nothing recorded — hold the mic a moment before pressing it again</div>'); return; }
-      voiceLog('mic: recorded ' + blob.size + 'b');
-      $('micStatus').textContent='transcribing…'; setLed('busy');
-      try{
-        const d = await (await fetch('api/stt',{method:'POST',headers:{'content-type':blob.type},body:blob})).json();
-        if(!d.ok){ addNote('<div class="err">could not transcribe · '+esc(d.why||'failed')+'</div>'); return; }
-        text.value = d.text || '';
-        addNote('<div class="tool"><span class="g">🎙</span> '+esc(d.engine)+' · '+((d.ms||0)/1000).toFixed(1)+'s'+(d.text?'':' · heard nothing')+'</div>');
-        if(d.text) ask(d.text);
-      }catch(e){ addNote('<div class="err">'+esc(e.message)+'</div>'); }
-      finally{ setLed('on'); $('micStatus').textContent='mic idle'; }
-    };
-    rec.start(250); recStart=Date.now(); recUI(true); setLed('busy');
-    $('micStatus').textContent='listening 0.0s';
-    try{
-      const ctx = new (window.AudioContext||window.webkitAudioContext)();
-      const src = ctx.createMediaStreamSource(stream);
-      const an = ctx.createAnalyser(); an.fftSize=512; src.connect(an);
-      const b = new Uint8Array(an.fftSize);
-      const tick = () => { an.getByteTimeDomainData(b); let p=0;
-        for(let i=0;i<b.length;i++) p=Math.max(p, Math.abs(b[i]-128)/128);
-        $('micStatus').textContent = 'listening ' + ((Date.now()-recStart)/1000).toFixed(1) + 's · ' + (p>0.05?'▮'.repeat(Math.min(6,Math.ceil(p*12))):'·');
-        level = requestAnimationFrame(tick); };
-      tick();
-    }catch{}
-  }
-
-  function startPhone(){
-    if(!trusted){ voiceLog('mic: recogniser skipped (insecure origin)');
-      addNote('<div class="tool"><span class="g">·</span> the handset recogniser also needs a secure origin, so it cannot work on '
-        + esc(location.host) + ' — <a class="relay" href="' + esc(relayHref) + '">use 127.0.0.1:8765</a>.</div>'); return; }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if(!SR){ addNote('<div class="err">no recogniser in this browser — switch the mic to local</div>'); return; }
-    recognition = new SR(); recognition.lang='en-US'; recognition.interimResults=true; recognition.continuous=false;
-    let finalText='';
-    recognition.onresult = e => {
-      let interim='';
-      for(let i=e.resultIndex;i<e.results.length;i++){
-        const r=e.results[i];
-        if(r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
-      }
-      text.value = finalText + interim;
-    };
-    recognition.onerror = e => { addNote('<div class="err">recogniser: '+esc(e.error)+'</div>'); recUI(false); setLed('on'); };
-    recognition.onend = () => { recUI(false); setLed('on'); recognition=null;
-      const said = text.value.trim(); text.value=''; if(said) ask(said); };
-    recognition.onerror = (ev) => { voiceLog('mic: recogniser ' + (ev.error || 'error')); recUI(false); setLed('on');
-      addNote('<div class="err">the phone\'s recogniser failed (' + esc(ev.error || 'error') + ') — switch the microphone to local</div>'); };
-    recognition.onend = () => {
-      const got = text.value.trim();
-      voiceLog('mic: recogniser ended ' + (got ? 'with ' + got.length + ' chars' : 'with nothing'));
-      if(!got) addNote('<div class="tool"><span class="g">·</span> the phone heard nothing — try the local microphone</div>');
-    };
-    recognition.start(); recUI(true); setLed('busy'); $('micStatus').textContent='listening (phone)…';
-  }
-
-  micBtn.onclick = () => {
-    if(state.busy) return;
-    if(state.mode==='phone'){ recognition ? recognition.stop() : startPhone(); return; }
-    rec ? rec.stop() : startLocal();
   };
+  $('text').addEventListener('keydown', e => { if(e.key === 'Enter' && !e.shiftKey) $('send').click(); });
 
-  /* ------------------------------------------------------------------ composer */
-  async function watchTurn(){
-    try{
-      const r = await fetch('health', {cache:'no-store'});
-      const d = await r.json();
-      const busy = d && ((d.desk && d.desk.busy) || d.turn === 'running');
-      if(!state.busy && busy) syncOn('the desk is mid-turn — this page holds until both screens match');
-      else if(!state.busy) syncOff();
-    }catch{}
-  }
-  setInterval(watchTurn, 4000); if(document.readyState !== 'loading') setTimeout(watchTurn, 800);
+  /* ---------------------------------------------------------------- boot */
 
-  sendBtn.onclick = () => { const v=text.value.trim(); if(v && !state.busy) ask(v); };
-
-  /* ---------------------------------------------------------- the phone's own microphone
-     Chrome refuses getUserMedia on a plain http origin and no wrapper that only embeds this page changes that. So the
-     phone broadcasts instead — IP Webcam in Audio Only mode serves http://<phone>:8080/audio.wav — and the door pulls
-     four seconds at a time and transcribes it. Nothing here asks the browser for a permission it cannot have. */
-  const streamBtn = $('streamBtn'), streamMode = $('streamMode');
-  let streamOn = false, streamTimer = null;
-  async function streamRead() {
-    try { const d = await (await fetch('api/mic', { cache: 'no-store' })).json();
-          state.micSource = d.source || ''; }
-    catch { state.micSource = ''; }
-    streamMode.textContent = streamOn ? 'on' : (state.micSource ? 'ready' : 'off');
-  }
-  function streamStop(why) {
-    streamOn = false; clearTimeout(streamTimer); streamTimer = null;
-    if (streamBtn) streamBtn.classList.remove('rec');
-    $('micStatus').textContent = why || 'mic idle';
-    streamMode.textContent = state.micSource ? 'ready' : 'off';
-  }
-  async function streamTick() {
-    if (!streamOn) return;
-    if (state.busy || speakingSrc) { streamTimer = setTimeout(streamTick, 1200); return; }
-    $('micStatus').textContent = 'listening to the phone…';
-    try {
-      const r = await fetch('api/mic/listen', { method: 'POST', headers: { 'content-type': 'application/json' },
-                                               body: JSON.stringify({ secs: 4 }) });
-      const d = await r.json();
-      if (!d.ok) {
-        if (d.why && /unreachable|timeout|source_|not_a_wav|stream_ended/.test(d.why)) {
-          streamStop('phone mic unreachable (' + d.why + ')');
-          addNote('<div class="err">the phone stream did not answer: ' + esc(d.why) + ' — is IP Webcam running and is the phone still awake?</div>');
-          return;
-        }
-      } else if (d.text && d.text.trim().length > 1) {
-        $('micStatus').textContent = 'heard: ' + d.text.slice(0, 40);
-        text.value = '';
-        ask(d.text.trim());
-        return;
-      }
-    } catch (e) { /* a dropped pull is not an error worth a note */ }
-    streamTimer = setTimeout(streamTick, 400);
-  }
-  if (streamBtn) streamBtn.ondblclick = async () => {   /* double-tap to change the phone */
-    const url = prompt('Phone microphone stream URL', state.micSource || 'http://192.168.1.138:8080/audio.wav');
-    if (!url) return;
-    const r = await fetch('api/mic/source', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
-    const d = await r.json();
-    if (d.ok) { state.micSource = d.source; streamStop('phone set: ' + d.source); }
-  };
-  if (streamBtn) streamBtn.onclick = async () => {
-    if (streamOn) { streamStop(); return; }
-    if (!state.micSource) {
-      const url = prompt('Phone microphone stream URL\n(IP Webcam → Audio Only → Start server)', 'http://192.168.1.138:8080/audio.wav');
-      if (!url) return;
-      const r = await fetch('api/mic/source', { method: 'POST', headers: { 'content-type': 'application/json' },
-                                                body: JSON.stringify({ url }) });
-      const d = await r.json();
-      if (!d.ok) { addNote('<div class="err">could not save the mic source: ' + esc(d.why || '?') + '</div>'); return; }
-      state.micSource = d.source;
-    }
-    streamOn = true; streamBtn.classList.add('rec');
-    streamMode.textContent = 'on';
-    $('micStatus').textContent = 'listening to the phone';
-    streamTick();
-  };
-  streamRead();
-  text.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); sendBtn.click(); } });
-
-  /* -------------------------------------------------------------------- sheet */
-  const sheet = $('sheet');
-  $('chip').onclick = async () => { sheet.classList.add('open'); await loadSessions(); };
-  $('closeSheet').onclick = () => sheet.classList.remove('open');
-  sheet.onclick = e => { if(e.target===sheet) sheet.classList.remove('open'); };
-
-  async function loadSessions(){
-    const box = $('sessions'); box.innerHTML = '<p>reading the instance…</p>';
-    try{
-      const d = await (await fetch('api/sessions', {cache:'no-store'})).json();
-      if(!d.ok || !d.sessions.length){ box.innerHTML='<p>the gateway lists no sessions.</p>'; return; }
-      const cur = state.instance && state.instance.sessionId;
-      box.innerHTML='';
-      for(const s of d.sessions){
-        const b = document.createElement('button');
-        b.className='opt' + (s.id===cur?' sel':'');
-        b.innerHTML='<b>'+esc(s.short||s.id)+'</b><small>'+esc(s.source||'?')+' · '+(s.messageCount??'?')+' turns · '+esc((s.title||'untitled').slice(0,40))+'</small>';
-        b.onclick = async () => {
-          await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId:s.id})});
-          sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
-        };
-        box.appendChild(b);
-      }
-    }catch(e){ box.innerHTML='<p>'+esc(e.message)+'</p>'; }
-  }
-  $('followOpt').onclick = async () => {
-    await fetch('api/instance/attach',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({follow:'newest-cli'})});
-    sheet.classList.remove('open'); await refreshInstance(); loadHistory(); loadPages();
-  };
-  for (const b of $('road').querySelectorAll('button')) {
-    b.classList.toggle('sel', b.dataset.r === state.persona);
-    b.addEventListener('click', () => {
-      state.persona = b.dataset.r;
-      localStorage.setItem('portal.persona', state.persona);
-      for (const x of $('road').querySelectorAll('button')) x.classList.toggle('sel', x === b);
-      addNote('<div class="tool"><span class="g">◉</span> ' + (state.persona === 'echidna'
-        ? 'echidna — the phone shows and speaks the condensed version, every time'
-        : 'agent — the phone shows the full answer, as the desk wrote it') + '</div>');
-      loadPages();
-      loadHistory();
-    });
-  }
-
-  $('tryVoice').onclick = async () => {
-    unlockAudio();
-    addNote('<div class="tool"><span class="g">🔊</span> testing the voice…</div>');
-    await speakAnswer('This is Echidna. The voice is working.', true);
-  };
-
-  $('micBtn').onclick = () => {
-    state.mode = state.mode==='local' ? 'phone' : 'local';
-    localStorage.setItem('portal.mic', state.mode);
-    $('micMode').textContent = state.mode;
-  };
-  $('micMode').textContent = state.mode;
-
-  /* --------------------------------------------------------------------- boot */
-  refreshInstance();
-  loadSource();
-  loadHistory();
-  loadPages();
-  setInterval(() => { if(!state.busy) { refreshInstance(); loadSource(); loadPages(); } }, 20000);
+  loadSource(); loadInstance(); loadPages();
+  setInterval(() => { if(!state.busy) loadInstance(); }, 10000);
 })();
 </script>
 </body>

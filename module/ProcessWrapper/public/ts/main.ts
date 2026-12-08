@@ -10,7 +10,7 @@
 
 import process from 'node:process';
 import path from 'node:path';
-import type { ProcessWrapperService } from './processWrapper.js';
+import type { ProcessWrapperService, ProcessRecord } from './processWrapper.js';
 import type { StreamHub } from './streamHub.js';
 import type { ApiServer } from './apiServer.js';
 import { createWrapper } from './processWrapper.js';
@@ -20,6 +20,7 @@ import { createConsoleEvents, type ConsoleEvents } from './consoleEvents.js';
 import { createSystemWatch, type SystemWatch } from './systemWatch.js';
 import { captureRootLife } from './rootLife.js';
 import { loadRegistry } from './registryStore.js';
+import { createChildTree } from './childTree.js';
 import { createStatePublisher, readNodeRef, type StatePublisher } from './statePublisher.js';
 
 // --- Interface Definitions ---
@@ -139,10 +140,19 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     logPath: path.join(path.dirname(full.streamDir), 'console-events.log'),
     defaultCwd: process.cwd(),
   });
+  // WHAT A ROW IS ACTUALLY RUNNING (qwen4 finding): a launch spec can be a shim — python, a .cmd, a launcher — and
+  // the process holding the card is its child. One OS read, shared by every listing, so the table can show it.
+  const childTree = createChildTree({ log: (line) => console.log(line) });
+  // The FIRST listing must not read `children: []`. The OS read is async, so a table asked in the seconds after a
+  // restart would show every row childless — which reads exactly like a row that runs nothing (the qwen4 finding).
+  // Bounded: a PowerShell that never answers must not hold the door shut.
+  const warmed = await Promise.race([childTree.refresh(), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
+  console.log(`[pw] child map warm: ${warmed ? `${childTree.size()} processes` : 'no OS answer yet — first listing may read children: []'}`);
   const api = await startApiServer({
     wrapper,
     hub,
     palette,
+    children: childTree,
     port: full.port,
     host: full.host,
     token: full.token,
@@ -177,6 +187,65 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
   wrapper.on('spawn', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
   wrapper.on('exit', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
   wrapper.on('removed', ({ id }) => { void stateBranch.pub?.dropProcess(id); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
+
+  // ── THE LOG (:8126) ────────────────────────────────────────────────────────────
+  // State says what is running NOW; the log says what happened. Two lines per life — started and ended — so a later
+  // reader can answer "what ran on this box, when, and how did it end" without opening a stream file. Declared once at
+  // boot, fired only from the wrapper's own events, fire-and-forget: a handler that is down never blocks a launch.
+  const eventsUrl = String(process.env.PW_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+  const pwRef = full.stateRef || readNodeRef();
+  const pwEmit = (name: string, payload: Record<string, unknown>) => {
+    void fetch(`${eventsUrl}/api/events/trigger`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, payload, source: 'process' }), signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  };
+  // A DECLARE THAT LANDS NOWHERE IS RETRIED. The wrapper starts before the shelf's doors (it launches them), so its
+  // first declaration almost always reaches a closed port — measured 2026-12-06: after a cold boot the palette held 7
+  // events and neither pw.* was among them, because :8126 was not listening when this line ran. Fire, and if the
+  // handler is not there yet, try again until it answers once.
+  const pwEvents = [
+    { name: 'pw.process.started', description: 'a launch spec produced a live child (id, name, pid, command, readyPort)' },
+    { name: 'pw.process.exited', description: 'a life ended (id, name, pid, life, exitCode, signal, ms)' },
+  ];
+  const declareOnce = async (): Promise<boolean> => {
+    let missing = 0;
+    for (const ev of pwEvents) {
+      try {
+        const r = await fetch(`${eventsUrl}/api/events/declare`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+        });
+        if (!r.ok) missing += 1;
+      } catch { missing += 1; }
+    }
+    return missing === 0;
+  };
+  void (async () => {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (await declareOnce()) {
+        if (attempt > 0) console.log(`[pw] declarations landed on ${eventsUrl} after ${attempt} retry(ies)`);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 10_000).unref());
+    }
+    console.log(`[pw] declarations never reached ${eventsUrl} — events fire unregistered (the handler refuses unknown names)`);
+  })();
+  const lifeLine = (rec: ProcessRecord) => ({
+    ref: pwRef, id: rec.id, name: rec.name, tag: rec.tag ?? null, pid: rec.pid ?? null,
+    command: rec.command, args: rec.args, cwd: rec.cwd ?? null, isolation: rec.isolation,
+    readyPort: (rec as unknown as { readyPort?: number | null }).readyPort ?? null,
+  });
+  wrapper.on('spawn', (rec) => pwEmit('pw.process.started', lifeLine(rec as ProcessRecord)));
+  wrapper.on('exit', (rec) => {
+    const r = rec as ProcessRecord;
+    pwEmit('pw.process.exited', {
+      ref: pwRef, id: r.id, name: r.name, tag: r.tag ?? null, pid: r.pid ?? null, life: r.life,
+      exitCode: r.exitCode ?? null, signal: r.signal ?? null,
+      ms: r.spawnedAt ? Date.now() - r.spawnedAt : null, error: r.error ?? null,
+      readyPort: (r as unknown as { readyPort?: number | null }).readyPort ?? null,
+    });
+  });
 
   let watch: SystemWatch | null = null;
   if (full.watch) {

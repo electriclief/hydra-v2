@@ -6,13 +6,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assemble, allNodes, bookedRows, displayName, serviceRows } from './src/assemble.js';
-import { lanJson, lanMarkdown, SCHEMA_VERSION } from './src/lan.js';
+import { applyVerdicts, lanJson, lanMarkdown, SCHEMA_VERSION } from './src/lan.js';
 import { candidatesFor, intentFor, loadRoster } from './src/roster.js';
-import { classify } from './src/verdict.js';
 import { createReader, mergeDelta } from './src/reader.js';
 import { makeGetJson } from './src/transport.js';
-import { classify as coreClassify } from '../StateResolver/src/verdict.js';
 
 let pass = 0;
 let fail = 0;
@@ -154,27 +153,45 @@ ok('a candidate carries the address to dial', ttsCandidates[0].endpoint === 'htt
 ok('an unknown capability finds nobody', candidatesFor(roster, lanWithIntent.nodes, 'quantum').length === 0);
 ok('no capability lists every declared row', candidatesFor(roster, lanWithIntent.nodes, null).length === 3);
 
-console.log('\nverdict copies agree with Core');
-const cases = [
-  [{}, { cycle: 5, reachable: true }],
-  [{ cycle: 5, misses: 0 }, { cycle: 6, reachable: true }],
-  [{ cycle: 5, misses: 2 }, { cycle: 5, reachable: true }],
-  [{ cycle: 9, misses: 0 }, { cycle: 2, reachable: true }],
-  [{ cycle: 5, misses: 11 }, { cycle: null, reachable: false }],
-  [{ cycle: 5, misses: 0 }, { cycle: null, reachable: false }],
-  [{ cycle: 5, misses: 11 }, { cycle: 6, reachable: true }],
-  [{ cycle: 5, misses: 3 }, { cycle: null, reachable: true }],
-];
-let agree = true;
-for (const [prev, seen] of cases) {
-  const a = classify(prev, seen, { stalledAfter: 3, goneAfter: 12 });
-  const b = coreClassify(prev, seen, { stalledAfter: 3, goneAfter: 12 });
-  if (a.verdict !== b.verdict || a.misses !== b.misses) {
-    agree = false;
-    console.log(`    disagree on ${JSON.stringify(prev)} / ${JSON.stringify(seen)}: ${a.verdict} vs ${b.verdict}`);
-  }
+console.log('\nno classifier in this module');
+{
+  const srcDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'src');
+  ok('verdict.js is gone', !fs.existsSync(path.join(srcDir, 'verdict.js')));
+  const offenders = fs.readdirSync(srcDir)
+    .filter((f) => f.endsWith('.js'))
+    .filter((f) => /\bclassify\s*\(/.test(fs.readFileSync(path.join(srcDir, f), 'utf8')));
+  ok('no source file calls classify()', offenders.length === 0, offenders.join(', '));
+
+  // what the judge said, laid over what this reader measured — verbatim, including 'unknown'
+  const judged = applyVerdicts(
+    [
+      { ref: 'jims', cycle: 9, reachable: true },
+      { ref: 'xpsw', cycle: null, reachable: true },
+      { ref: '1660', cycle: null, reachable: false },
+    ],
+    {
+      jims: { verdict: 'alive', cycle: 9, misses: 0, reason: 'advanced 8 -> 9' },
+      xpsw: { verdict: 'stalled', cycle: 41, misses: 4, reason: 'counter static for 4' },
+      '1660': { verdict: 'gone', cycle: null, misses: 48, reason: 'no answer for 1422s' },
+    },
+  );
+  ok('the judge\'s word is carried through', judged.map((p) => p.verdict).join(',') === 'alive,stalled,gone', judged.map((p) => p.verdict).join(','));
+  ok('the judge\'s reason is carried through', /no answer/.test(judged[2].reason || ''), judged[2].reason);
+  const unread = applyVerdicts([{ ref: 'newbox', cycle: 1, reachable: true }], {});
+  ok('a peer the judge has not read is unknown, not alive', unread[0].verdict === 'unknown', unread[0].verdict);
+  ok('unknown says why it is unknown', unread[0].reason === 'no judge reading yet', unread[0].reason);
+  ok('a measured cycle survives when the judge has none', applyVerdicts([{ ref: 'newbox', cycle: 7 }], { newbox: { verdict: 'stalled', cycle: null } })[0].cycle === 7);
+
+  // a judge that stopped beating: the word it left is not true any more, and the reader says so instead of repeating it
+  const stale = applyVerdicts(
+    [{ ref: 'jims', cycle: 9, reachable: true }],
+    { jims: { verdict: 'alive', cycle: 9, misses: 0, reason: 'advanced 8 -> 9' } },
+    { staleReason: 'judge reading is 900s old (lan.ping.verdict)' },
+  );
+  ok('a stale judge reading becomes unknown, not alive', stale[0].verdict === 'unknown', stale[0].verdict);
+  ok('the stale row says how old the reading is', /900s old/.test(stale[0].reason || ''), stale[0].reason);
+  ok('a fresh reading is untouched by the staleness rule', applyVerdicts([{ ref: 'jims', cycle: 9 }], { jims: { verdict: 'alive' } }, { staleReason: null })[0].verdict === 'alive');
 }
-ok('every case matches Core', agree);
 
 // ---- the reader: the requester carries the mark, and a peer that never answers cannot stretch the tick
 console.log('\nreader');
@@ -257,21 +274,17 @@ console.log('\nreader');
     const got = await r3.pullNode(tickBase, 'fake');
     return { reachable: got.reachable, cycle: got.entries[0]?.content?.cycle ?? null };
   };
-  let verdictState = { cycle: null, misses: 0 };
-  const step = async () => {
-    verdictState = classify(verdictState, await seen(), { stalledAfter: 3, goneAfter: 12 });
-    return verdictState.verdict;
-  };
-  ok('a peer whose counter advanced is alive', (await step()) === 'alive');
+  // Mirror's half is the MEASUREMENT; the three words are the judge's and are laid on top (see `applyVerdicts`).
+  const raw1 = await seen();
+  ok('the reader measures the raw facts: reachable + cycle', raw1.reachable === true && raw1.cycle === 10, JSON.stringify(raw1));
   cycle = 11;
-  ok('an advance keeps it alive', (await step()) === 'alive');
-  let staged = 'alive';
-  for (let i = 0; i < 4 && staged !== 'stalled'; i++) staged = await step();
-  ok('a static counter becomes stalled', staged === 'stalled');
+  const advanced = await seen();
+  ok('an advance is visible in the measurement, not in a verdict', advanced.cycle === 11);
   up = false;
-  let fallen = 'stalled';
-  for (let i = 0; i < 14 && fallen !== 'gone'; i++) fallen = await step();
-  ok('a peer that stops answering becomes gone', fallen === 'gone');
+  const silent = await seen();
+  ok('a peer that stops answering measures as unreachable', silent.reachable === false);
+  ok('the judge\'s three words pass through unchanged',
+    ['alive', 'stalled', 'gone'].map((v) => applyVerdicts([{ ref: 'fake', cycle: null }], { fake: { verdict: v } })[0].verdict).join(',') === 'alive,stalled,gone');
   await new Promise((r) => ticking.close(r));
   await new Promise((r) => door.close(r));
 }

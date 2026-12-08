@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-accent="teal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StateRelay — Hydra V2</title>
+<meta name="description" content="A module that owns its own data and publishes only metadata or a resolver into state. The worked example for one state object, rungs on a tree.">
+<style>
+  :root { color-scheme: dark; --bg:#0d0f11; --fg:#e8e6e1; --muted:#9a9a94; --line:#232629; --accent:#4fb3a4; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 62rem; margin: 0 auto; padding: 4rem 1.5rem 6rem; }
+  h1 { font-size: 1.9rem; font-weight: 620; letter-spacing: -0.01em; margin: 0 0 .35rem; }
+  .kicker { color: var(--accent); font-size:.78rem; letter-spacing:.14em; text-transform:uppercase; }
+  .lede { color: var(--muted); margin: 0 0 3rem; }
+  section { border-top: 1px solid var(--line); padding: 2rem 0; }
+  h2 { font-size:.8rem; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); font-weight:600; margin:0 0 1rem; }
+  p { margin: 0 0 1rem; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.86em; }
+  code { color: var(--accent); }
+  pre { background:#111417; border:1px solid var(--line); border-radius:8px; padding:1rem 1.1rem; overflow:auto; color:#cfd3d0; }
+  table { width:100%; border-collapse:collapse; font-size:.94rem; }
+  th, td { text-align:left; padding:.55rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  ul { margin:0 0 1rem; padding-left:1.2rem; }
+  li { margin:.3rem 0; }
+  .note { color:var(--muted); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">Hydra V2 · module</div>
+  <h1>StateRelay</h1>
+  <p class="lede">The module owns the data. State carries the address.</p>
+
+  <section id="summary">
+    <h2>Summary</h2>
+    <p>StateRelay is the worked example for train <code>6f458e35</code>: a module that does real work — it copies a
+    file from source to destination and reports progress — while publishing only <em>metadata</em> and a
+    <em>resolver</em> into state. It never copies its payload into state, because state is a metadata layer: the
+    connection layer that replaces a server. Two objects go up on the node rung
+    (<code>node_state.copy_via_module.Copy_meta_data_and_progress_resolver_object</code> and
+    <code>node_state.database.pointer_to_huge_db_file_or_resolver</code>), one Phoenix cycle entry
+    (<code>relay.fold</code>, every 10 minutes) scans that rung and folds it into
+    <code>lan_state.pc_node_&lt;ref&gt;.services</code> plus <code>.verdict</code>, and any reader resolves the same
+    path without asking a server for anything.</p>
+  </section>
+
+  <section id="concepts">
+    <h2>Concepts</h2>
+    <ul>
+      <li><strong>The rung is a relay.</strong> The module tracks its own data; the rung carries small metadata or a
+      resolver, never a copy of what the module can serve itself.</li>
+      <li><strong>One object, rungs on a tree.</strong> <code>Global_Root_node.cluster_node.lan_node.pc_node.pc_service_node</code>
+      — the same object seen from different heights. <code>lan_node</code> is Mirror.</li>
+      <li><strong>Channels, not only services.</strong> <code>copy_via_module</code> and <code>database</code> are
+      channels; <code>lan_state.errors</code> is a channel too.</li>
+      <li><strong>Every object carries <code>at</code> and <code>by</code>.</strong> Without <code>at</code> there is
+      no freshness, and a metadata layer without freshness is a rumour.</li>
+      <li><strong>Judgement is a Phoenix entry.</strong> The fold is <code>relay.fold</code> in the LAN book, not a
+      <code>classify()</code> inside a reader.</li>
+      <li><strong>A resolver is resolved on read.</strong> <code>file:///E:/…gguf</code> is stated, not loaded; a
+      reader that needs the bytes fetches them itself.</li>
+    </ul>
+  </section>
+
+  <section id="wiring">
+    <h2>Wiring</h2>
+    <table>
+      <tr><th>Needs</th><th>Gives</th></tr>
+      <tr>
+        <td>
+          <ul>
+            <li>a node State door (<code>:8127</code>) to publish into</li>
+            <li>a LAN State door (<code>:8148</code>) for the fold to write to</li>
+            <li>a filesystem path to copy, and a destination</li>
+          </ul>
+        </td>
+        <td>
+          <ul>
+            <li><code>node_state.copy_via_module.Copy_meta_data_and_progress_resolver_object</code></li>
+            <li><code>node_state.database.pointer_to_huge_db_file_or_resolver</code></li>
+            <li><code>lan_state.pc_node_&lt;ref&gt;.services</code> · <code>.verdict</code> · <code>lan_state.errors</code> (via the entry)</li>
+            <li><code>POST /api/fold</code> — the entry's action</li>
+            <li><code>GET /api/resolve?path=…&amp;door=node|lan</code> — a reader</li>
+          </ul>
+        </td>
+      </tr>
+    </table>
+    <pre>node server/main.js --state http://127.0.0.1:8127 --lan http://127.0.0.1:8148 --ref 123 --port 8159</pre>
+    <p class="note">The fold is registered in <code>module/Phoenix/data-lan/registry.json</code> as
+    <code>relay.fold</code> with <code>every: 10m</code>, so the cycle owns the behaviour and it appears as a row.</p>
+  </section>
+
+  <script type="application/json" id="contract">
+  {
+    "module": "StateRelay",
+    "needs": [
+      { "what": "node State door", "port": 8127, "why": "to publish the relay object" },
+      { "what": "LAN State door", "port": 8148, "why": "for the fold to write lan_state" },
+      { "what": "source and destination paths", "why": "the module does a real copy" }
+    ],
+    "gives": [
+      { "path": "node_state.copy_via_module.Copy_meta_data_and_progress_resolver_object", "kind": "metadata+resolver" },
+      { "path": "node_state.database.pointer_to_huge_db_file_or_resolver", "kind": "resolver" },
+      { "path": "lan_state.pc_node_<ref>.services", "kind": "array of channels", "via": "relay.fold" },
+      { "path": "lan_state.pc_node_<ref>.verdict", "kind": "judgement", "via": "relay.fold" },
+      { "path": "lan_state.errors", "kind": "error channel", "via": "relay.fold" },
+      { "route": "POST /api/fold", "kind": "entry action" },
+      { "route": "GET /api/resolve", "kind": "reader" }
+    ]
+  }
+  </script>
+</main>
+</body>
+</html>

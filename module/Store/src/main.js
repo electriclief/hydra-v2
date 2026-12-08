@@ -78,6 +78,31 @@ function tidyColl(coll, key) {
   if (!key || key.length > 200) throw new Error('key is required (200 chars max)');
 }
 
+/* ------------------------------------------------------- gate 2: events through the handler (:8126) */
+// A document write is durable and other modules read it, so it belongs in the log, not only in this door's
+// console. Fired from put()/forget() themselves so HTTP and MCP take the same path; a missing handler is a
+// typed absence — the write still lands and the failure is logged once.
+const EVENTS_URL = (process.env.STORE_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+const STORE_EVENTS = [
+  { name: 'store.doc.put', description: 'a document was written or replaced (rev incremented)' },
+  { name: 'store.doc.forgotten', description: 'a document was tombstoned' },
+];
+let emitFailures = 0;
+function emit(name, payload) {
+  void fetch(`${EVENTS_URL}/api/events/trigger`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, payload, source: 'process' }),
+    signal: AbortSignal.timeout(3000),
+  }).then((r) => { if (!r.ok) throw new Error(`http_${r.status}`); emitFailures = 0; })
+    .catch((e) => { emitFailures += 1; if (emitFailures === 1) log('event', name, `NOT delivered (${EVENTS_URL}): ${e.message}`); });
+}
+for (const ev of STORE_EVENTS) {
+  void fetch(`${EVENTS_URL}/api/events/declare`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+  }).catch(() => undefined);
+}
+
 function put(coll, key, doc, by) {
   tidyColl(coll, key);
   const at = nowS();
@@ -98,6 +123,7 @@ function put(coll, key, doc, by) {
               on conflict (name) do update set docs = (select count(*) from docs where coll = ? and deleted = 0),
                                                updated_at = excluded.updated_at`).run(coll, at, coll);
   puts += 1;
+  emit('store.doc.put', { coll, key, rev, by: String(by || '').slice(0, 60), bytes: Buffer.byteLength(json) });
   return { ok: true, coll, key, rev, created_at: created, updated_at: at, bytes: Buffer.byteLength(json) };
 }
 
@@ -119,6 +145,7 @@ function forget(coll, key, by) {
     .run(nowS(), String(by || '').slice(0, 60), coll, key);
   db.prepare('delete from docs_fts where rowid = (select rowid from docs where coll = ? and key = ?)').run(coll, key);
   db.prepare('update collections set docs = (select count(*) from docs where coll = ? and deleted = 0) where name = ?').run(coll, coll);
+  emit('store.doc.forgotten', { coll, key, by: String(by || '').slice(0, 60) });
   return { ok: true, coll, key, deleted: true };
 }
 

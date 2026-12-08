@@ -28,6 +28,14 @@ function gpuContent(reads, ref, declared = null, at = Date.now()) {
     }))
   };
 }
+function pressureOf(content) {
+  const rows = content.dies.filter((die) => typeof die.memUsedMb === "number" && typeof die.vramMb === "number" && (die.vramMb ?? 0) > 0);
+  if (!rows.length) return null;
+  const worst = rows.reduce((a, b) => (b.memUsedMb ?? 0) / (b.vramMb ?? 1) > (a.memUsedMb ?? 0) / (a.vramMb ?? 1) ? b : a);
+  const usedMb = Math.round(worst.memUsedMb ?? 0);
+  const vramMb = Math.round(worst.vramMb ?? 0);
+  return { usedPct: Math.round(usedMb / vramMb * 1e3) / 10, usedMb, vramMb, freeMb: Math.max(0, vramMb - usedMb), die: worst.name ?? null };
+}
 async function defaultSend(url, body) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) {
@@ -42,9 +50,37 @@ function createGpuPublisher(options) {
   const log = options.log ?? ((line) => console.log(line));
   const ref = refOf(options.ref);
   const name = `node.${ref}.gpus`;
+  const eventsUrl = String(options.eventsUrl ?? process.env.RM_EVENTS ?? "http://127.0.0.1:8126").replace(/\/+$/, "");
+  const highPct = Number.isFinite(options.highPct) ? options.highPct : Number(process.env.RM_GPU_HIGH ?? 85);
+  const clearPct = Number.isFinite(options.clearPct) ? options.clearPct : Number(process.env.RM_GPU_CLEAR ?? 75);
+  const fire = options.emit ?? ((event, payload) => {
+    if (!eventsUrl || typeof fetch !== "function") return;
+    void fetch(`${eventsUrl}/api/events/trigger`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: event, payload, source: "process" }),
+      signal: AbortSignal.timeout(3e3)
+    }).catch(() => void 0);
+  });
+  const forced = Boolean(options.emit);
+  let high = false;
   let timer = null;
   let healthy = false;
   let failing = false;
+  function declareEvents() {
+    if (!eventsUrl || forced || typeof fetch !== "function") return;
+    for (const ev of [
+      { name: "gpu.pressure.high", description: "VRAM on this node crossed the high threshold (usedPct, freeMb)" },
+      { name: "gpu.pressure.cleared", description: "VRAM fell back below the clear threshold, so the card has room again" }
+    ]) {
+      void fetch(`${eventsUrl}/api/events/declare`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(ev),
+        signal: AbortSignal.timeout(3e3)
+      }).catch(() => void 0);
+    }
+  }
   async function publishOnce() {
     if (!options.stateUrl) return false;
     try {
@@ -56,6 +92,18 @@ function createGpuPublisher(options) {
         log(`[gpus] ${name} publishing again \u2014 ${content.count} device(s), ${content.totalMb} MB`);
       }
       healthy = true;
+      const pressure = pressureOf(content);
+      if (pressure) {
+        if (!high && pressure.usedPct >= highPct) {
+          high = true;
+          log(`[gpus] pressure HIGH \u2014 ${pressure.usedMb}/${pressure.vramMb} MB (${pressure.usedPct}%) on ${pressure.die ?? ref}, ${pressure.freeMb} MB free`);
+          fire("gpu.pressure.high", { ref, ...pressure, threshold: highPct });
+        } else if (high && pressure.usedPct <= clearPct) {
+          high = false;
+          log(`[gpus] pressure CLEARED \u2014 ${pressure.usedMb}/${pressure.vramMb} MB (${pressure.usedPct}%), ${pressure.freeMb} MB free`);
+          fire("gpu.pressure.cleared", { ref, ...pressure, threshold: clearPct });
+        }
+      }
       return true;
     } catch (err) {
       healthy = false;
@@ -71,6 +119,7 @@ function createGpuPublisher(options) {
     publishOnce,
     start() {
       if (timer) return;
+      declareEvents();
       if (!options.stateUrl) {
         log("[gpus] no state URL configured \u2014 the register reads, but publishes no node.<ref>.gpus branch");
         return;
@@ -118,6 +167,11 @@ async function runTests() {
   ok("publish: the ref is State-safe", refOf(" 123 ") === "123" && refOf("") === "node" && refOf("D4-C7") === "d4-c7");
   const partial = gpuContent({ ...reads, gpuTotal: void 0, gpus: [{ name: "mystery", vramMb: null, vramSource: "unknown", memUsedMb: null }] }, "x");
   ok("publish: an unknown card is counted, not summed", partial.count === 1 && partial.totalMb === 0 && partial.known === 0);
+  const press = gpuContent({ ...reads, gpuTotal: { count: 1, totalMb: 16e3, known: 1 }, gpus: [{ id: "p", index: 0, name: "RX", vramMb: 16e3, vramSource: "registry", memUsedMb: 14e3 }] }, "123");
+  const pressure = pressureOf(press);
+  ok("pressure: used over total becomes a percentage and a free figure", pressure?.usedPct === 87.5 && pressure?.freeMb === 2e3 && pressure?.die === "RX");
+  const noUsed = gpuContent({ ...reads, gpus: [{ id: "q", index: 0, name: "RX", vramMb: 16e3, vramSource: "registry", memUsedMb: null }] }, "123");
+  ok("pressure: no used figure is null, never 0%", pressureOf(noUsed) === null);
   const http = await import("node:http");
   const got = [];
   const server = http.createServer((req, res) => {
@@ -156,6 +210,7 @@ async function runTests() {
 export {
   createGpuPublisher,
   gpuContent,
+  pressureOf,
   refOf,
   runTests
 };

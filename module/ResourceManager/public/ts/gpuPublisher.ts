@@ -54,7 +54,23 @@ export interface GpuPublisherOptions {
   declared?: string | null;
   /** Test seam: how to post a registration. Default: POST <stateUrl>/api/state/register. */
   send?: (url: string, body: unknown) => Promise<void>;
+  /** Event_Handler's base URL for a threshold crossing (default http://127.0.0.1:8126, env RM_EVENTS). Empty = no events. */
+  eventsUrl?: string;
+  /** VRAM pressure thresholds in percent of the card's own total (defaults 85 high / 75 cleared, env RM_GPU_HIGH/CLEAR). */
+  highPct?: number;
+  clearPct?: number;
+  /** Test seam: how to fire an event. Default: POST <eventsUrl>/api/events/trigger. */
+  emit?: (name: string, payload: Record<string, unknown>) => void;
   log?: (line: string) => void;
+}
+
+/** The one number a scheduler asks before it loads a model: how much of the card is already spoken for. */
+export interface GpuPressure {
+  usedPct: number;
+  usedMb: number;
+  vramMb: number;
+  freeMb: number;
+  die: string | null;
 }
 
 export interface GpuPublisher {
@@ -103,6 +119,19 @@ export function gpuContent(reads: ResourceReads, ref: string, declared: string |
   };
 }
 
+// --- pressure: the crossing, not the judgement ---
+// A CROSSING is an event (something happened at a moment); whether the card *should* be shed is a Phoenix decision
+// (train 6f458e35 / sweep STEP 5) and stays out of this module. Hysteresis (high at 85%, cleared at 75%) is what
+// stops a card sitting on the line from firing a pair every poll.
+export function pressureOf(content: GpuPublishContent): GpuPressure | null {
+  const rows = content.dies.filter((die) => typeof die.memUsedMb === 'number' && typeof die.vramMb === 'number' && (die.vramMb ?? 0) > 0);
+  if (!rows.length) return null;
+  const worst = rows.reduce((a, b) => ((b.memUsedMb ?? 0) / (b.vramMb ?? 1) > (a.memUsedMb ?? 0) / (a.vramMb ?? 1) ? b : a));
+  const usedMb = Math.round(worst.memUsedMb ?? 0);
+  const vramMb = Math.round(worst.vramMb ?? 0);
+  return { usedPct: Math.round((usedMb / vramMb) * 1000) / 10, usedMb, vramMb, freeMb: Math.max(0, vramMb - usedMb), die: worst.name ?? null };
+}
+
 async function defaultSend(url: string, body: unknown): Promise<void> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) {
@@ -118,9 +147,34 @@ export function createGpuPublisher(options: GpuPublisherOptions): GpuPublisher {
   const log = options.log ?? ((line: string) => console.log(line));
   const ref = refOf(options.ref);
   const name = `node.${ref}.gpus`;
+  const eventsUrl = String(options.eventsUrl ?? process.env.RM_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+  const highPct = Number.isFinite(options.highPct) ? (options.highPct as number) : Number(process.env.RM_GPU_HIGH ?? 85);
+  const clearPct = Number.isFinite(options.clearPct) ? (options.clearPct as number) : Number(process.env.RM_GPU_CLEAR ?? 75);
+  const fire = options.emit ?? ((event: string, payload: Record<string, unknown>) => {
+    if (!eventsUrl || typeof fetch !== 'function') return;
+    void fetch(`${eventsUrl}/api/events/trigger`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: event, payload, source: 'process' }), signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  });
+  const forced = Boolean(options.emit);
+  let high = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let healthy = false;
   let failing = false;
+
+  function declareEvents(): void {
+    if (!eventsUrl || forced || typeof fetch !== 'function') return;
+    for (const ev of [
+      { name: 'gpu.pressure.high', description: 'VRAM on this node crossed the high threshold (usedPct, freeMb)' },
+      { name: 'gpu.pressure.cleared', description: 'VRAM fell back below the clear threshold, so the card has room again' },
+    ]) {
+      void fetch(`${eventsUrl}/api/events/declare`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+      }).catch(() => undefined);
+    }
+  }
 
   async function publishOnce(): Promise<boolean> {
     if (!options.stateUrl) return false;
@@ -133,6 +187,19 @@ export function createGpuPublisher(options: GpuPublisherOptions): GpuPublisher {
         log(`[gpus] ${name} publishing again — ${content.count} device(s), ${content.totalMb} MB`);
       }
       healthy = true;
+      // a crossing is a fact about a moment; hysteresis keeps a card sitting on the line from firing every poll
+      const pressure = pressureOf(content);
+      if (pressure) {
+        if (!high && pressure.usedPct >= highPct) {
+          high = true;
+          log(`[gpus] pressure HIGH — ${pressure.usedMb}/${pressure.vramMb} MB (${pressure.usedPct}%) on ${pressure.die ?? ref}, ${pressure.freeMb} MB free`);
+          fire('gpu.pressure.high', { ref, ...pressure, threshold: highPct });
+        } else if (high && pressure.usedPct <= clearPct) {
+          high = false;
+          log(`[gpus] pressure CLEARED — ${pressure.usedMb}/${pressure.vramMb} MB (${pressure.usedPct}%), ${pressure.freeMb} MB free`);
+          fire('gpu.pressure.cleared', { ref, ...pressure, threshold: clearPct });
+        }
+      }
       return true;
     } catch (err) {
       healthy = false;
@@ -150,6 +217,7 @@ export function createGpuPublisher(options: GpuPublisherOptions): GpuPublisher {
     publishOnce,
     start(): void {
       if (timer) return;
+      declareEvents();
       if (!options.stateUrl) {
         log('[gpus] no state URL configured — the register reads, but publishes no node.<ref>.gpus branch');
         return;
@@ -204,6 +272,12 @@ export async function runTests(): Promise<void> {
 
   const partial = gpuContent({ ...reads, gpuTotal: undefined, gpus: [{ name: 'mystery', vramMb: null, vramSource: 'unknown', memUsedMb: null }] }, 'x');
   ok('publish: an unknown card is counted, not summed', partial.count === 1 && partial.totalMb === 0 && partial.known === 0);
+
+  const press = gpuContent({ ...reads, gpuTotal: { count: 1, totalMb: 16000, known: 1 }, gpus: [{ id: 'p', index: 0, name: 'RX', vramMb: 16000, vramSource: 'registry', memUsedMb: 14000 }] }, '123');
+  const pressure = pressureOf(press);
+  ok('pressure: used over total becomes a percentage and a free figure', pressure?.usedPct === 87.5 && pressure?.freeMb === 2000 && pressure?.die === 'RX');
+  const noUsed = gpuContent({ ...reads, gpus: [{ id: 'q', index: 0, name: 'RX', vramMb: 16000, vramSource: 'registry', memUsedMb: null }] }, '123');
+  ok('pressure: no used figure is null, never 0%', pressureOf(noUsed) === null);
 
   // a real post against a stub State, so the wire shape is proven rather than assumed
   const http = await import('node:http');

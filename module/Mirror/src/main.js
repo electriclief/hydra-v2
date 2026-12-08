@@ -10,6 +10,7 @@
  *   GET /health            { ok, nodes, peers, at }
  *   GET /api/lan.json      the machine view
  *   GET /api/lan.md        the brief
+ *   GET /api/observe       RAW facts per peer {ref, reachable, cycle} - judged by the LAN Phoenix entry, not here
  *   GET /api/node/<ref>    one node, assembled
  *
  * Env:
@@ -23,11 +24,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assemble, displayName } from './assemble.js';
-import { lanJson, lanMarkdown } from './lan.js';
+import { applyVerdicts, lanJson, lanMarkdown } from './lan.js';
 import { createReader } from './reader.js';
 import { makeGetJson } from './transport.js';
 import { candidatesFor, fleetSummary, ipOf, loadRoster, matchRow } from './roster.js';
-import { classify } from './verdict.js';
 
 const argPort = (() => {
   const i = process.argv.indexOf('--port');
@@ -116,25 +116,47 @@ async function refresh() {
   log('local done');
   const list = [...(await members()), ...parsePeersEnv()].filter((p) => p.ref !== REF);
   log('members done', list.length);
-  const prevByRef = new Map(state.peers.map((p) => [p.ref, p]));
-
   const peers = await Promise.all(
     list.map(async (peer) => {
       const got = await pullNode(peer.url, peer.ref);
       const node = got.reachable ? assemble(got.entries, peer.ref) : null;
-      return { peer, got, node, prev: prevByRef.get(peer.ref) };
+      return { peer, got, node };
     }),
   );
 
-  state.peers = peers.map(({ peer, got, node, prev }) => {
-    const cycle = typeof node?.cycle?.cycle === 'number' ? node.cycle.cycle : null;
-    const verdict = classify(
-      { cycle: prev?.cycle ?? null, misses: prev?.misses ?? 0 },
-      { cycle, reachable: got.reachable },
-      { stalledAfter: 3, goneAfter: 12 },
-    );
-    return { ref: peer.ref, url: peer.url, ip: ipOf(peer.url), node, cycle: verdict.cycle, misses: verdict.misses, verdict: verdict.verdict, reason: verdict.reason };
-  });
+  // THE VERDICT IS NOT OURS. lan.verdicts is published every 15 s by the LAN Phoenix entry `lan.ping.verdict`;
+  // Mirror measures {ref, reachable, cycle} and repeats that word. A peer the judge has not read yet is 'unknown',
+  // because a reader that guesses 'alive' is exactly the second source of truth this cutover removed.
+  let judgedByRef = {};
+  let judgeStale = null;
+  const judgeStaleS = Number(process.env.MIRROR_JUDGE_STALE_S || 60);
+  try {
+    const v = await getJson(`${LAN_STATE}/api/state/pull?name=lan.verdicts`, 1500);
+    const content = v.ok ? (v.body?.content ?? null) : null;
+    judgedByRef = content?.byRef ?? {};
+    // the judge publishes WHEN it judged; a reading older than a minute is not a verdict any more, and saying so is
+    // the whole difference between a reader and a rumour with a timestamp
+    const judgedAt = content && typeof content.at === 'string' ? Date.parse(content.at) : NaN;
+    if (Number.isFinite(judgedAt)) {
+      const ageS = Math.round((Date.now() - judgedAt) / 1000);
+      if (ageS > judgeStaleS) judgeStale = `judge reading is ${ageS}s old (lan.ping.verdict)`;
+    } else if (Object.keys(judgedByRef).length === 0) {
+      judgeStale = null; // nothing published at all: the per-peer 'no judge reading yet' is the honest sentence
+    }
+  } catch { judgedByRef = {}; }
+
+  state.peers = applyVerdicts(
+    peers.map(({ peer, got, node }) => ({
+      ref: peer.ref,
+      url: peer.url,
+      ip: ipOf(peer.url),
+      node,
+      cycle: typeof node?.cycle?.cycle === 'number' ? node.cycle.cycle : null,
+      reachable: got.reachable === true,
+    })),
+    judgedByRef,
+    { staleReason: judgeStale },
+  );
 
   // ── miner-only peers: a box with no State door is not automatically an absent box ──────────────────────
   // ReX answers only through its miner (89 MH/s, 618 shares, 36 h uptime) yet it sat in declaredAbsent, drawn as a
@@ -159,7 +181,7 @@ async function refresh() {
       seenRefs.add(ref);
       state.peers.push({
         ref, url: null, ip: row.ip || null, node: null, cycle: null, misses: 0,
-        verdict: 'alive', reason: 'no state door - measured on its miner api', minerOnly: true,
+        verdict: 'alive', reason: 'no state door - measured on its miner api', minerOnly: true, witness: 'miner-api', reachable: true,
         minerProbe: {
           at: new Date().toISOString(),
           algo: a.name ?? null,
@@ -234,7 +256,7 @@ async function refresh() {
       if (existing) { existing.shim = shim; if (!existing.minerProbe) existing.minerProbe = probe; return; }
       state.peers.push({
         ref, url: null, ip: row.ip || null, node: null, cycle: null, misses: 0,
-        verdict: 'alive', reason: 'ssh-monitored - measured by a shim, it has no state door',
+        verdict: 'alive', reason: 'ssh-monitored - measured by a shim, it has no state door', witness: 'ssh', reachable: true,
         shim, minerProbe: probe,
       });
     }));
@@ -431,6 +453,37 @@ const server = http.createServer(async (req, res) => {
       for: want || null,
       candidates: candidatesFor(roster, nodes, want),
       fleet: fleetSummary(roster, nodes),
+    });
+  }
+  /**
+   * GET /api/observe — THE RAW FACTS, NO OPINION.
+   *
+   * A reader reports what it measured. Whether a peer that has not advanced is "stalled" or "gone" is a JUDGEMENT,
+   * and in Hydra a judgement is a Phoenix cycle entry (lan.ping.verdict on the LAN book), not a loop inside a reader.
+   * So this answers three things per peer — did it answer, what cycle did it publish, is there a witness that is not
+   * a counter (miner api, ssh shim) — and says nothing about what that means. It sits beside /api/lan.json rather
+   * than replacing anything: the LAN view keeps working while the judge is proven against the same inputs.
+   */
+  if (url.pathname === '/api/observe') {
+    const peers = state.peers.map((p) => ({
+      ref: p.ref,
+      reachable: p.reachable === true,
+      cycle: typeof p.cycle === 'number' ? p.cycle : null,
+      ...(p.witness ? { witness: p.witness } : {}),
+      ...(p.minerOnly ? { minerOnly: true } : {}),
+    }));
+    const selfCycle = typeof state.self?.cycle?.cycle === 'number' ? state.self.cycle.cycle : null;
+    if (state.self) {
+      // the box answering this request is, by that fact, up - witness, not a counter, when it publishes no cycle
+      peers.unshift({ ref: REF, reachable: true, cycle: selfCycle, self: true, ...(selfCycle === null ? { witness: 'self' } : {}) });
+    }
+    return send(200, {
+      ok: true,
+      at: state.lan?.at ?? null,
+      ref: REF,
+      peerCount: peers.length,
+      peers,
+      note: 'raw facts only - the verdict is judged by the LAN Phoenix entry, not here',
     });
   }
   if (url.pathname.startsWith('/api/node/')) {

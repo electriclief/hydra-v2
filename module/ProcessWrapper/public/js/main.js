@@ -7,6 +7,7 @@ import { createConsoleEvents } from "./consoleEvents.js";
 import { createSystemWatch } from "./systemWatch.js";
 import { captureRootLife } from "./rootLife.js";
 import { loadRegistry } from "./registryStore.js";
+import { createChildTree } from "./childTree.js";
 import { createStatePublisher, readNodeRef } from "./statePublisher.js";
 function parseArgs(argv, env = process.env) {
   const get = (names) => {
@@ -76,10 +77,14 @@ async function startWrapper(options = {}) {
     logPath: path.join(path.dirname(full.streamDir), "console-events.log"),
     defaultCwd: process.cwd()
   });
+  const childTree = createChildTree({ log: (line) => console.log(line) });
+  const warmed = await Promise.race([childTree.refresh(), new Promise((r) => setTimeout(() => r(false), 5e3))]);
+  console.log(`[pw] child map warm: ${warmed ? `${childTree.size()} processes` : "no OS answer yet \u2014 first listing may read children: []"}`);
   const api = await startApiServer({
     wrapper,
     hub,
     palette,
+    children: childTree,
     port: full.port,
     host: full.host,
     token: full.token,
@@ -118,6 +123,76 @@ async function startWrapper(options = {}) {
   wrapper.on("removed", ({ id }) => {
     void stateBranch.pub?.dropProcess(id);
     void stateBranch.pub?.summary(wrapper.list(), bootedAt);
+  });
+  const eventsUrl = String(process.env.PW_EVENTS ?? "http://127.0.0.1:8126").replace(/\/+$/, "");
+  const pwRef = full.stateRef || readNodeRef();
+  const pwEmit = (name, payload) => {
+    void fetch(`${eventsUrl}/api/events/trigger`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, payload, source: "process" }),
+      signal: AbortSignal.timeout(3e3)
+    }).catch(() => void 0);
+  };
+  const pwEvents = [
+    { name: "pw.process.started", description: "a launch spec produced a live child (id, name, pid, command, readyPort)" },
+    { name: "pw.process.exited", description: "a life ended (id, name, pid, life, exitCode, signal, ms)" }
+  ];
+  const declareOnce = async () => {
+    let missing = 0;
+    for (const ev of pwEvents) {
+      try {
+        const r = await fetch(`${eventsUrl}/api/events/declare`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(ev),
+          signal: AbortSignal.timeout(3e3)
+        });
+        if (!r.ok) missing += 1;
+      } catch {
+        missing += 1;
+      }
+    }
+    return missing === 0;
+  };
+  void (async () => {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (await declareOnce()) {
+        if (attempt > 0) console.log(`[pw] declarations landed on ${eventsUrl} after ${attempt} retry(ies)`);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1e4).unref());
+    }
+    console.log(`[pw] declarations never reached ${eventsUrl} \u2014 events fire unregistered (the handler refuses unknown names)`);
+  })();
+  const lifeLine = (rec) => ({
+    ref: pwRef,
+    id: rec.id,
+    name: rec.name,
+    tag: rec.tag ?? null,
+    pid: rec.pid ?? null,
+    command: rec.command,
+    args: rec.args,
+    cwd: rec.cwd ?? null,
+    isolation: rec.isolation,
+    readyPort: rec.readyPort ?? null
+  });
+  wrapper.on("spawn", (rec) => pwEmit("pw.process.started", lifeLine(rec)));
+  wrapper.on("exit", (rec) => {
+    const r = rec;
+    pwEmit("pw.process.exited", {
+      ref: pwRef,
+      id: r.id,
+      name: r.name,
+      tag: r.tag ?? null,
+      pid: r.pid ?? null,
+      life: r.life,
+      exitCode: r.exitCode ?? null,
+      signal: r.signal ?? null,
+      ms: r.spawnedAt ? Date.now() - r.spawnedAt : null,
+      error: r.error ?? null,
+      readyPort: r.readyPort ?? null
+    });
   });
   let watch = null;
   if (full.watch) {

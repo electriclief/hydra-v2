@@ -45,6 +45,20 @@ if not errorlevel 1 (
   call :note "doors are down - the window will raise them"
 )
 
+REM Arm the watchdog for THIS boot: from now until the next reboot, if a tabled door dies the 5-minute
+REM check raises it again. A clean reboot leaves the box quiet - nothing Hydra starts by itself - until
+REM somebody clicks this icon. The state lives in data\watchdog-arm.json (armed + boot time).
+set "ARM=%USERPROFILE%\AppData\Local\hermes\skills\devops\hydra-always-on\scripts\hydra-up.mjs"
+set "NODE=C:\Users\User\AppData\Local\hermes\node\node.exe"
+if exist "%ARM%" (
+  pushd "%ROOT%\logs"
+  "%NODE%" "%ARM%" --arm >> relaunch.log 2>&1
+  popd
+  call :note "watchdog armed for this boot"
+) else (
+  call :note "WARNING: watchdog script missing at %ARM% - this boot will not self-heal"
+)
+
 cd /d "%ROOT%\module\Basic_App"
 start "" /b cmd /c ""%ELECTRON%" "%APP%" >> "%ROOT%\logs\electron.log" 2>&1"
 call :note "window launched"

@@ -79,6 +79,9 @@ export interface ApiServerOptions {
   rootRecord?: RootRecord | null;
   /** Called with the registry after load and after every save — the host publishes it. */
   onRegistry?: (registry: RegistryState) => void;
+  /** WHAT A ROW IS ACTUALLY RUNNING: a launch spec can be a shim and the real process its child. When present,
+   *  every GET /api/processes row carries `children: [{pid, name}]`, so a visible row means the model is visible. */
+  children?: { descendants(pid: number | null | undefined, maxDepth?: number, maxRows?: number): Array<{ pid: number; name: string }> } | null;
 }
 
 export interface ApiServer {
@@ -147,6 +150,8 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
   const palette = options.palette ?? null;
   /** THE ROOT'S OWN ROW — captured by the boot, published beside the children. */
   const rootRecord: RootRecord | null = options.rootRecord ?? null;
+  /** The OS's parent/child map, when the host supplied one (a row may be a shim over the real process). */
+  const children = options.children ?? null;
 
   const saveRegistryIfNeeded = () => {
     if (persist) saveRegistry(registryFile, registry);
@@ -362,7 +367,10 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
       if (method === 'GET' && !id) {
         const life = url.searchParams.get('life') as ProcessLife | null;
         const tag = url.searchParams.get('tag');
-        const list = wrapper.list({ life: life ?? undefined, tag: tag ?? undefined });
+        // `children` is what the row is REALLY running: a launch spec can be a python shim or a .cmd and the process
+        // that holds the card is its child. Without this column a healthy row can hide the model (qwen4 finding).
+        const rows = wrapper.list({ life: life ?? undefined, tag: tag ?? undefined });
+        const list = children ? rows.map((r) => ({ ...r, children: children.descendants(r.pid) })) : rows;
         // THE ROOT'S OWN ROW. The table lists the children; the root was the one process
         // its own law did not cover — no name, no pid, no life file. It is published here
         // alongside them so "nothing hidden" is total rather than almost-total: the trunk

@@ -28,7 +28,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cycleEntry, doorsEntry, entryNames, idEntry, linkEntry, refOf, serviceEntries } from './self.js';
-import { classify, observation, standbyOf } from './verdict.js';
+import { observationOf, standbyOf } from './standby.js';
 import { minimal } from './broadcast.js';
 import { decide, claimEntry, isLive } from './claim.js';
 import { activeSet, drop, getJson, pull, register } from './stateClient.js';
@@ -98,7 +98,7 @@ const state = {
   sessions: null,
   doors: [],
   services: new Map(), // slug -> content, the broker's payload
-  peers: new Map(), // ref -> { cycle, misses, verdict, reason, seenAt, id }
+  peers: new Map(), // ref -> { ref, reachable, cycle, seenAt, standby, url } - facts, never an opinion
   links: new Map(), // ref -> the State url its node.<ref> link points at (so a link is written once, not every tick)
   lastRegisterError: null,
   lastTickAt: null,
@@ -198,13 +198,13 @@ async function members() {
 }
 
 /**
- * One peer, one pull of its cycle entry, one opinion. The pull asks for the peer's own name inside the peer's
+ * One peer, one pull of its cycle entry, one MEASUREMENT. The pull asks for the peer's own name inside the peer's
  * own registry; if that misses (older node, different ref), fall back to its active set and take the first
- * `node.*.cycle` it holds.
+ * `node.*.cycle` it holds. No verdict is formed here: the judge is `lan.ping.verdict` on the LAN book.
  */
 async function observePeer(peer) {
-  const prev = state.peers.get(peer.ref) || { cycle: null, misses: 0, verdict: 'stalled', seenAt: 0 };
   let cycle = null;
+
   let reachable = false;
   // what the peer is DOING is a separate, cheap entry: the cycle answers "are you alive", the standby answers
   // "and what are you busy with". A row that only knows the first reads "no report" for a box that is mining.
@@ -240,12 +240,12 @@ async function observePeer(peer) {
     if (entry) standby = standbyOf(entry.content, Date.now());
   }
 
-  const verdict = classify(prev, { cycle, reachable }, { stalledAfter: 3, goneAfter: 12 });
-  const record = { ...verdict, seenAt: Date.now(), standby };
+  const seenAt = Date.now();
+  const record = { ref: peer.ref, reachable, cycle, seenAt, standby };
   state.peers.set(peer.ref, { ...record, url: peer.url });
 
-  // the observation lives under THIS node's branch - never inside the peer's
-  await register(STATE, N.observed(peer.ref), observation(verdict, record.seenAt, standby), {}, 600);
+  // the observation lives under THIS node's branch - never inside the peer's - and it carries raw facts only
+  await register(STATE, N.observed(peer.ref), observationOf(record, seenAt), {}, 600);
   return record;
 }
 
@@ -397,10 +397,9 @@ function tree() {
     peers: [...state.peers.entries()].map(([peerRef, v]) => ({
       ref: peerRef,
       url: v.url,
-      verdict: v.verdict,
+      // raw measurement only — the verdict is published by the LAN Phoenix entry `lan.ping.verdict`
+      reachable: v.reachable === true,
       cycle: v.cycle,
-      misses: v.misses,
-      reason: v.reason,
       // what it said it was doing when we last looked - null is "no report", not "idle"
       standby: v.standby || null,
       seenAt: v.seenAt ? new Date(v.seenAt).toISOString() : null,
@@ -455,4 +454,6 @@ server.listen(PORT, HOST, async () => {
   }, TICK_MS);
 });
 
-export { classify, observation };
+// The raw shapes are exported so a gate can assert them without starting the door. There is deliberately no
+// `classify` here: judgement lives in module/Phoenix/server/judge.js and is walked by the lan.ping.verdict entry.
+export { observationOf, standbyOf };

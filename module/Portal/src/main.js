@@ -71,6 +71,34 @@ const WHISPER_BIN = process.env.PORTAL_WHISPER || 'C:/AI/speech/stage/whisper/Re
 const WHISPER_MODEL = process.env.PORTAL_WHISPER_MODEL || 'C:/AI/speech/models/ggml-tiny.en.bin';
 const FFMPEG = process.env.PORTAL_FFMPEG || 'ffmpeg';
 const TURN_TIMEOUT_MS = Number(process.env.PORTAL_TURN_TIMEOUT_MS || 20 * 60 * 1000);
+
+/* ------------------------------------------------------- gate 2: events through the handler (:8126) */
+// A message in and an answer out are the two facts this door produces that the rest of the shelf watches. Both are
+// fired from the TURN, not from the SSE writer: a stream reconnecting must not look like a new question, and a turn
+// that is retried behind the door is still one message. Fire-and-forget with a 3 s timeout - the handler being down
+// must never fail a conversation.
+const EVENTS_URL = String(process.env.PORTAL_EVENTS || 'http://127.0.0.1:8126').replace(/\/+$/, '');
+const PORTAL_EVENTS = [
+  { name: 'portal.message.in', description: 'a person sent a message to the portal (text, channel, chars)' },
+  { name: 'portal.message.answered', description: 'the desk finished a portal message: ok, reason, chars, ms' },
+];
+let emitFailures = 0;
+function emit(name, payload) {
+  if (typeof fetch !== 'function') return;
+  void fetch(`${EVENTS_URL}/api/events/trigger`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, payload, source: 'process' }),
+    signal: AbortSignal.timeout(3000),
+  }).then((r) => { if (!r.ok) throw new Error(`http_${r.status}`); emitFailures = 0; })
+    .catch((e) => { emitFailures += 1; if (emitFailures === 1) log('event', name, `NOT delivered (${EVENTS_URL}): ${e.message}`); });
+}
+for (const ev of PORTAL_EVENTS) {
+  if (typeof fetch !== 'function') break;
+  void fetch(`${EVENTS_URL}/api/events/declare`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+  }).catch(() => undefined);
+}
 const CFG_FILE = path.join(DATA, 'portal.json');
 const MAX_AUDIO_BYTES = 30 * 1024 * 1024;
 
@@ -335,6 +363,20 @@ const NOT_WORTH_TELLING = new Set(['desk_busy', 'door_busy', 'desk_paused']);
  *    phone while the agent is working. Wait up to two minutes, then say so.
  */
 async function turnWithPolicy(text, onDelta, note) {
+  const t0 = Date.now();
+  emit('portal.message.in', { text: String(text || '').slice(0, 300), channel: onDelta ? 'stream' : 'say', chars: String(text || '').length });
+  const r = await turnWithPolicyOnce(text, onDelta, note);
+  emit('portal.message.answered', {
+    ok: Boolean(r && r.ok),
+    reason: (r && r.reason) || null,
+    chars: String((r && r.text) || '').length,
+    ms: (r && r.ms) || (Date.now() - t0),
+    sessionId: (r && (r.sessionId || (r.inst && r.inst.sessionId))) || null,
+    told: Boolean(r && r.told),
+  });
+  return r;
+}
+async function turnWithPolicyOnce(text, onDelta, note) {
   let inst = await resolveInstance(true);
   const deadline = Date.now() + 120000;
   let skipped = 0;
@@ -649,7 +691,7 @@ function setDisplay(title, text, voice, extra = {}, user = '') {
     if (lines.length >= 3) break;
   }
   if (cur.trim() && lines.length < 3) lines.push(cur.trim());
-  DISPLAYS.set(displayKey(user), { title: title || 'Echidna', lines, at: new Date().toISOString(), voice: voice || 'session',
+  DISPLAYS.set(displayKey(user), { title: title || 'Echidna · tier 3', lines, at: new Date().toISOString(), voice: voice || 'session',
               bite: extra.bite || null, icon: extra.icon || null, audio: extra.audio || null });
 }
 
@@ -669,7 +711,7 @@ function standingDisplay(counts, rows) {
   if (counts) lines.push(`${counts.alive}/${counts.nodes} nodes answering · ${counts.ready}/${counts.services} services ready.`);
   lines.push('Choose one, or start a new task.');
   /* Even at rest the page is a bite: one emoji and a sentence, the way she would say it. The detail is on page 3. */
-  return { title: 'Echidna', lines, at: new Date().toISOString(), voice: 'standing',
+  return { title: 'Echidna · tier 3', lines, at: new Date().toISOString(), voice: 'standing',
            bite: `${active} active, ${waiting} waiting — the desk is free, so choose one or start a new task`, icon: '🐍' };
 }
 

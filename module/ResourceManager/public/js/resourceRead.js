@@ -21,6 +21,7 @@ function buildPowerShellScript() {
     "$out.reg=@(Get-ChildItem $reg | ForEach-Object { $p=Get-ItemProperty $_.PSPath; if($p.'HardwareInformation.qwMemorySize'){ @{ name=$p.DriverDesc; vramMb=[math]::Round(([uint64]$p.'HardwareInformation.qwMemorySize')/1MB) } } })",
     "$rx='^(llama-server|llama-cli|llama|sd|sd-cli|stable-diffusion|comfyui|lolminer|srbminer-multi|xmrig|python|pythonw)(\\.exe)?$'",
     "$out.procs=@(Get-CimInstance Win32_Process | Where-Object { $_.Name -match $rx } | ForEach-Object { @{ name=$_.Name; pid=$_.ProcessId; cmd=$_.CommandLine; wsMb=[math]::Round($_.WorkingSetSize/1MB) } })",
+    "$out.gpuMem=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | ForEach-Object { @{ luid=$_.Name; usedMb=[math]::Round($_.DedicatedUsage/1MB) } })",
     "$out | ConvertTo-Json -Compress -Depth 5"
   ].join("; ");
 }
@@ -157,6 +158,18 @@ async function collectReads(options = {}) {
           gpus.push({ id: `wmi:${position}`, index: position, name: gpu.name, vramMb: resolved.vramMb, vramSource: resolved.source, memUsedMb: resolved.memUsedMb });
         });
         observed = classifyObserved(procs);
+        const gpuMem = (Array.isArray(parsed.gpuMem) ? parsed.gpuMem : []).map((entry) => {
+          const item = entry;
+          const luid = typeof item.luid === "string" ? item.luid : null;
+          const usedMb = num(item.usedMb);
+          return luid && usedMb !== null ? { luid, usedMb } : null;
+        }).filter((entry) => entry !== null);
+        if (gpuMem.length && gpus.length === 1 && gpus[0].memUsedMb === null) {
+          const biggest = gpuMem.reduce((a, b) => b.usedMb > a.usedMb ? b : a);
+          if (biggest.usedMb > 0) gpus[0] = { ...gpus[0], memUsedMb: biggest.usedMb };
+        } else if (gpuMem.length && gpus.length > 1) {
+          notes.push(`GPU used-memory is reported per LUID (${gpuMem.length} adapter(s)) and this box has ${gpus.length} dies \u2014 left null rather than mis-attributed`);
+        }
       }
     } catch {
       notes.push("the powershell read failed \u2014 disks/gpus/observed are partial this poll");

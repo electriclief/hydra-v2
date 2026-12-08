@@ -658,20 +658,32 @@ export class ProcessWrapperService extends EventEmitter {
     this.killed.add(id);
     const pid = rec.pid;
     let forced = false;
-    try {
-      child.kill(force ? undefined : 'SIGTERM');
-    } catch {
-      /* already gone — the exit handler settles the record */
-    }
-    if (!force) {
+    if (force) {
+      // TREE FIRST. `taskkill /T` walks the LIVE parent->child links, so it has to run before the parent is terminated:
+      // killing the parent with child.kill() first makes the tree unenumerable and leaves the real process alive.
+      // Measured 2026-12-06: a `cmd /c node` row force-killed this way reported killed while node.exe kept running —
+      // i.e. the model behind a shim would keep the card. Fall back to the direct kill only when the tree kill missed.
+      forced = true;
+      this.forceKill(pid);
+      const done = await this.raceExit(id, 4000);
+      if (!done) {
+        try {
+          child.kill();
+        } catch {
+          /* already gone — the exit handler settles the record */
+        }
+      }
+    } else {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* already gone — the exit handler settles the record */
+      }
       const ended = await this.raceExit(id, grace);
       if (!ended) {
         forced = true;
         this.forceKill(pid);
       }
-    } else {
-      forced = true;
-      this.forceKill(pid);
     }
     if (forced) await this.raceExit(id, 5000);
     const after = this.get(id);

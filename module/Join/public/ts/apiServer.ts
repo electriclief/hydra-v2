@@ -11,6 +11,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,7 @@ import { createShelf } from './shelf.js';
 import { createJoinMcpRegistry } from './mcpTools.js';
 import type { RawMember } from './members.js';
 import { loadRoster, resolveDeclared } from './roster.js';
+import { startJoinStatePublisher, statePathFor, type JoinSnapshot } from './joinState.js';
 
 // --- Interface Definitions ---
 
@@ -30,6 +32,15 @@ export interface ApiOptions {
   token?: string;
   /** Where the page lives. */
   publicRoot?: string;
+  /**
+   * Gate 3 (train 8a98beec): publish the membership at the node rung so a reader scans state.
+   * Absent = the branch is not published and the module says so on GET /api/state.
+   */
+  state?: { stateUrl?: string; ref: string; intervalMs?: number };
+  /** Instance-layer overrides for the version check; main.ts passes the state rung through `state` instead. */
+  ref?: string;
+  stateUrl?: string;
+  schedulerUrl?: string;
 }
 
 // --- Function Definitions ---
@@ -73,10 +84,177 @@ async function readJsonBody(req: http.IncomingMessage, limit = 64 * 1024): Promi
 }
 
 /** Start the door. Returns the server and the port it actually bound. */
+/** A version fact, as this node reports it: local HEAD, origin/main, how far behind, and whether the tree is dirty. */
+interface VersionFact {
+  local: string | null;
+  remote: string | null;
+  behind: number | null;
+  dirty: boolean | null;
+  error: string | null;
+  repo: string;
+  checkedAt: string;
+}
+
+/**
+ * WHAT VERSION IS THIS, AND IS THERE A NEWER ONE ON GITHUB?
+ *
+ * The node answers this itself. Pushing to five machines over ssh is not a version check, it is a chore with a
+ * receipt: each box can ask origin what the latest is, say how far behind it is, and pull when told. Join owns the
+ * shelf, so it owns the question "is my shelf current". (Reconstructed into the source after a build proved this
+ * lived ONLY in public/js — see train 8a98beec STEP 3; the built file must never be the only copy.)
+ */
+function gitRun(root: string, args: string[], timeout = 20000): string {
+  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout, windowsHide: true }).trim();
+}
+
+function versionOf(root: string): VersionFact {
+  const out: VersionFact = { local: null, remote: null, behind: null, dirty: null, error: null, repo: root, checkedAt: new Date().toISOString() };
+  try {
+    out.local = gitRun(root, ['rev-parse', '--short', 'HEAD']);
+    out.dirty = gitRun(root, ['status', '--porcelain', '--untracked-files=no']).length > 0;
+  } catch (e) {
+    out.error = 'not a git checkout: ' + (e instanceof Error ? e.message : String(e)).split('\n')[0];
+    return out;
+  }
+  try {
+    gitRun(root, ['fetch', '--quiet', 'origin']);
+  } catch (e) {
+    // a box with no network is not a box with no version: local is known, remote is not, and that is said out loud
+    out.error = 'fetch failed: ' + (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  }
+  try { out.remote = gitRun(root, ['rev-parse', '--short', 'origin/main']); } catch { /* no remote */ }
+  try { out.behind = Number(gitRun(root, ['rev-list', '--count', 'HEAD..origin/main'])); } catch { /* no remote */ }
+  return out;
+}
+
+async function publishVersion(stateUrl: string | null | undefined, ref: string | null, body: unknown): Promise<number | null> {
+  if (!stateUrl || !ref) return null;
+  try {
+    const r = await fetch(stateUrl + '/api/state/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `node.${ref}.version`, content: body }),
+      signal: AbortSignal.timeout(2000),
+    });
+    return r.status;
+  } catch { return null; }
+}
+
+/**
+ * IS ANYTHING WORKING RIGHT NOW?
+ *
+ * An update may not stop a job. A render, a transcription or a mining run in progress is work someone waited for;
+ * a pull that restarts the door underneath it turns finished work into lost work. So the node is asked two
+ * questions before it is allowed to move: has a job declared itself busy, and does the Scheduler have anything
+ * running. Both are ordinary state, so anything at all can raise or lower the flag.
+ */
+async function busyNow(stateUrl: string | null | undefined, ref: string | null, schedulerUrl: string): Promise<string[]> {
+  const reasons: string[] = [];
+  if (stateUrl && ref) {
+    try {
+      const r = await fetch(`${stateUrl}/api/state/pull?name=node.${ref}.busy`, { signal: AbortSignal.timeout(1500) });
+      const j = (await r.json().catch(() => null)) as { content?: { busy?: boolean; what?: string; reason?: string } } | null;
+      const c = j?.content ?? null;
+      if (c && c.busy === true) reasons.push(String(c.what || c.reason || 'a job declared itself busy'));
+    } catch { /* a state door that cannot be asked is not evidence of work */ }
+  }
+  try {
+    const r = await fetch(`${schedulerUrl}/health`, { signal: AbortSignal.timeout(1500) });
+    const j = (await r.json().catch(() => null)) as { stats?: { running?: number } } | null;
+    const running = Number(j?.stats?.running ?? 0);
+    if (running > 0) reasons.push(`${running} scheduler job(s) running`);
+  } catch { /* no scheduler here: nothing to wait for */ }
+  return reasons;
+}
+
+async function publishUpdate(stateUrl: string | null | undefined, ref: string | null, body: unknown): Promise<number | null> {
+  if (!stateUrl || !ref) return null;
+  try {
+    const r = await fetch(stateUrl + '/api/state/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `node.${ref}.update`, content: body }),
+      signal: AbortSignal.timeout(2000),
+    });
+    return r.status;
+  } catch { return null; }
+}
+
+function repoOf(root: string): string {
+  return path.resolve(root, '..');
+}
+
+function refOf(options: ApiOptions): string | null {
+  if (options.ref) return String(options.ref);
+  if (process.env.JOIN_REF) return String(process.env.JOIN_REF);
+  // node.json lives in the shelf's own tree (module/Menu/data), not at the repo root: getting this wrong made the
+  // version fact unpublishable while the check itself looked healthy.
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(options.shelf.options.shelfRoot, 'Menu', 'data', 'node.json'), 'utf8')) as { ref?: string; name?: string };
+    return String(j.ref || j.name || '').trim() || null;
+  } catch { return null; }
+}
+
 export async function startApi(options: ApiOptions): Promise<{ server: http.Server; port: number }> {
   const host = options.host ?? '127.0.0.1';
   const publicRoot = options.publicRoot ?? path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
   const registry = createJoinMcpRegistry(options.shelf);
+
+  // --- the state branch: the module's data, relayed at the node rung (gate 3) ---
+  const snapshot = (): JoinSnapshot => {
+    const members = options.shelf.members.list().map((m) => ({
+      name: m.name,
+      kind: m.kind,
+      port: m.port,
+      url: m.url,
+      deps: m.deps ?? [],
+      tags: m.tags ?? [],
+    }));
+    const roster = loadRoster();
+    const attached = new Set(members.map((m) => m.name.toLowerCase()));
+    return {
+      members,
+      declared: roster.ok ? roster.rows.length : 0,
+      attached: roster.ok ? roster.rows.filter((r) => attached.has(r.name.toLowerCase())).length : 0,
+    };
+  };
+  const publisher = options.state
+    ? startJoinStatePublisher({ ...options.state, getSnapshot: snapshot })
+    : null;
+
+  // ---- gate 2 (train 8a98beec, STEP 3d): a member joining or leaving goes THROUGH the handler ------------
+  // Membership IS this door's event: a peer that arrives or leaves changes what every reader can resolve, and
+  // :8127 only holds the latest list, not the moment it changed. Fired from the two write verbs (POST, DELETE),
+  // fire-and-forget so a dead handler cannot refuse a join.
+  const EVENTS_URL = (process.env.JOIN_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+  const JOIN_EVENTS = [
+    { name: 'join.member.changed', description: 'a member was registered on this shelf or removed from it' },
+  ];
+  let emitFailures = 0;
+  const emitMember = (action: 'joined' | 'left', name: string): void => {
+    void fetch(`${EVENTS_URL}/api/events/trigger`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'join.member.changed', payload: { ref: name, action, count: options.shelf.members.list().length }, source: 'process' }),
+      signal: AbortSignal.timeout(3000),
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error(`http_${r.status}`);
+        emitFailures = 0;
+      })
+      .catch((e: unknown) => {
+        emitFailures += 1;
+        if (emitFailures === 1) console.log(`[join] event join.member.changed NOT delivered (${EVENTS_URL}): ${e instanceof Error ? e.message : String(e)}`);
+      });
+  };
+  for (const ev of JOIN_EVENTS) {
+    void fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(ev),
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  }
 
   const server = http.createServer((req, res) => {
     void (async () => {
@@ -106,12 +284,67 @@ export async function startApi(options: ApiOptions): Promise<{ server: http.Serv
           return sendJson(res, 200, { ok: true, ...(await options.shelf.all()) });
         }
 
+        // --- is this shelf current? The node asks origin itself, and every check publishes a fact ──
+        if (m === 'GET' && p === '/api/version') {
+          const repo = repoOf(options.shelf.options.shelfRoot);
+          const v = versionOf(repo);
+          const ref = refOf(options);
+          // publish every check: a version nobody asked about is still the answer to "is this box current"
+          const status = await publishVersion(options.stateUrl ?? options.state?.stateUrl ?? process.env.JOIN_STATE_URL ?? 'http://127.0.0.1:8127', ref, v);
+          return sendJson(res, 200, { ok: !v.error, ref, published: status, ...v });
+        }
+        if (m === 'POST' && p === '/api/version/pull') {
+          const repo = repoOf(options.shelf.options.shelfRoot);
+          const ref = refOf(options);
+          const stateUrl = options.stateUrl ?? options.state?.stateUrl ?? process.env.JOIN_STATE_URL ?? 'http://127.0.0.1:8127';
+          let body0: { force?: boolean } = {};
+          try { body0 = (await readJsonBody(req)) as { force?: boolean }; } catch { body0 = {}; }
+          const busy = await busyNow(stateUrl, ref, options.schedulerUrl ?? process.env.JOIN_SCHEDULER_URL ?? 'http://127.0.0.1:8132');
+          if (busy.length && body0.force !== true) {
+            // NOT A FAILURE: a job is running and the update waits its turn. It says so out loud, with the reason, so
+            // the cycle can leave it alone instead of retrying into a render every ten minutes.
+            const deferred = { state: 'deferred', rev: null, busy, at: new Date().toISOString(),
+              why: 'work in progress - the update waits for the gap between jobs' };
+            const published = await publishUpdate(stateUrl, ref, deferred);
+            return sendJson(res, 409, { ok: false, deferred: true, ref, published, ...deferred });
+          }
+          const before = versionOf(repo);
+          let pulled: string | null = null;
+          let error: string | null = null;
+          try {
+            pulled = gitRun(repo, ['pull', '--ff-only'], 120000);
+          } catch (e) {
+            error = 'pull refused: ' + (e instanceof Error ? e.message : String(e)).split('\n')[0];
+          }
+          const after = versionOf(repo);
+          const body = { ...after, before: before.local, pulled: pulled ? true : false, error: error ?? after.error,
+            pulledAt: error ? null : new Date().toISOString() };
+          const status = await publishVersion(stateUrl, ref, body);
+          const out = await publishUpdate(stateUrl, ref, { state: error ? 'failed' : 'pulled', from: before.local, to: after.local,
+            rev: after.local, pulled: !error, error: error ?? null, at: new Date().toISOString(),
+            restart: error ? null : 'pending - the running doors are still the old code until they restart in a gap or at boot' });
+          return sendJson(res, error ? 409 : 200, { ok: !error, ref, published: status, update: out, from: before.local, to: after.local, output: pulled, ...body });
+        }
+
         // --- the vocabulary, as data: what KINDS of thing may be joined here ──
         if (m === 'GET' && p === '/api/kinds') {
           return sendJson(res, 200, {
             ok: true,
             kinds: options.shelf.kinds,
             note: 'add a kind by writing Join/data/kinds.json — no code change, no restart of the shelf',
+          });
+        }
+
+        // --- gate 3: the branch this door owns, read back without guessing ---
+        if (m === 'GET' && p === '/api/state') {
+          return sendJson(res, 200, {
+            ok: true,
+            publishing: publisher !== null,
+            path: statePathFor(),
+            last: publisher ? publisher.last() : null,
+            note: publisher
+              ? 'the node rung carries this door\'s membership; a reader scans state instead of asking :8131'
+              : 'not published: startApi was called without a state option',
           });
         }
 
@@ -133,6 +366,8 @@ export async function startApi(options: ApiOptions): Promise<{ server: http.Serv
             }
             try {
               const saved = options.shelf.members.upsert(body as RawMember);
+              void publisher?.publishNow();
+              emitMember('joined', String((saved as { name?: string }).name ?? ''));
               return sendJson(res, 201, { ok: true, member: saved });
             } catch (e) {
               const msg = e instanceof Error ? e.message : String(e);
@@ -146,6 +381,8 @@ export async function startApi(options: ApiOptions): Promise<{ server: http.Serv
           const name = p.slice('/api/members/'.length);
           if (!name) return sendJson(res, 400, { error: { code: 'no_name', message: 'which member? /api/members/<name>' } });
           const gone = options.shelf.members.remove(name);
+          if (gone) void publisher?.publishNow();
+          if (gone) emitMember('left', name);
           return sendJson(res, gone ? 200 : 404, gone
             ? { ok: true, removed: name }
             : { error: { code: 'no_such_member', message: `nothing registered as ${name}` } });

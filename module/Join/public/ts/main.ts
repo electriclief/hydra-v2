@@ -7,6 +7,7 @@
  *              different on purpose, and neither is a second implementation.
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createShelf } from './shelf.js';
@@ -23,6 +24,9 @@ export interface MainOptions {
   host?: string;
   token?: string;
   dry?: boolean;
+  /** The node's State door — gate 3 publishes the membership there. */
+  stateUrl?: string;
+  nodeRef?: string;
 }
 
 // --- Function Definitions ---
@@ -40,6 +44,19 @@ function flag(argv: readonly string[], key: string): string | undefined {
 /** Where this module sits, and therefore the shelf it describes by default. */
 const HERE = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
+/** The node's own ref, read from the instance layer (never from the repo). */
+function nodeRefFromDisk(): string {
+  for (const p of ['C:/AI/hydra-local/module/Menu/data/node.json', 'C:/AI/hydra-local/module/Core/data/node.json']) {
+    try {
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')) as { ref?: string };
+      if (j.ref) return String(j.ref).toLowerCase();
+    } catch {
+      /* try the next */
+    }
+  }
+  return 'local';
+}
+
 export async function main(argv: readonly string[] = process.argv.slice(2), env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const opts: Required<Omit<MainOptions, 'token'>> & { token: string | undefined } = {
     shelfRoot: flag(argv, 'shelf') ?? env.JOIN_SHELF_ROOT ?? path.resolve(HERE, '..'),
@@ -47,6 +64,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
     host: flag(argv, 'host') ?? env.JOIN_HOST ?? DEFAULT_HOST,
     token: flag(argv, 'token') ?? env.JOIN_TOKEN,
     dry: (flag(argv, 'dry') ?? '') === 'true' || env.JOIN_DRY === '1',
+    stateUrl: flag(argv, 'state') ?? env.JOIN_STATE_URL ?? 'http://127.0.0.1:8127',
+    nodeRef: flag(argv, 'node-ref') ?? env.HYDRA_REF ?? nodeRefFromDisk(),
   };
 
   const shelf = createShelf({
@@ -62,6 +81,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
     host: opts.host ?? DEFAULT_HOST,
     ...(opts.token ? { token: opts.token } : {}),
     publicRoot: path.join(HERE, 'public'),
+    // gate 3: the membership is published at the node rung, so readers scan state
+    state: { stateUrl: opts.stateUrl, ref: opts.nodeRef },
   });
 
   const decls = shelf.declarations();
@@ -72,6 +93,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
   console.log(`  door        http://${opts.host}:${port}/`);
   console.log(`  agent door  POST http://${opts.host}:${port}/mcp`);
   console.log(`  resolve     http://${opts.host}:${port}/api/resolve/State`);
+  console.log(`  state       node_state.join.members -> ${opts.stateUrl} (ref ${opts.nodeRef})`);
   if (opts.dry) console.log('  DRY         Join will not start anything (--dry)');
   console.log('  close this window to stop it.');
 

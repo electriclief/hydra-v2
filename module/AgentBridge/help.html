@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentBridge</title>
+<style>
+  :root{--bg:#0d1117;--panel:#141b22;--line:#243039;--ink:#dbe6e2;--muted:#8aa0a8;--accent:#7fc6b2}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,Segoe UI,Roboto,sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:32px 22px 72px}
+  h1{font:600 26px/1.2 Georgia,serif;margin:0 0 6px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 28px}
+  h2{font:600 13px/1 var(--mono,monospace);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);
+     margin:34px 0 10px;border-bottom:1px solid var(--line);padding-bottom:7px}
+  p{margin:0 0 12px;color:#c3d2cd}
+  code{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1116;border:1px solid var(--line);
+       border-radius:4px;padding:1px 5px;color:#a8ded0}
+  table{width:100%;border-collapse:collapse;margin:10px 0 4px;font-size:13px}
+  th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font:600 10px/1 var(--mono,monospace);letter-spacing:.1em;text-transform:uppercase}
+  td code{white-space:nowrap}
+  .law{border-left:3px solid var(--accent);background:#101820;padding:10px 14px;margin:14px 0;border-radius:0 6px 6px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>AgentBridge</h1>
+<p class="sub">port 8155 · the publisher side of the terminal mirror · door, wired at boot</p>
+
+<h2 id="summary">Summary</h2>
+<div class="law">If, and only if, <code>:8888</code> has a listener, then a completed response fires Tier 2
+(what will Echidna say, as a summary — shown, then spoken) and Tier 3 (a page for the top display). While the
+turn is written it streams too, so the phone's bottom div can be the desk's terminal rather than a copy of it.
+No listener, no work: nothing publishes, nothing speaks, nothing draws.</div>
+<p>Hermes' <code>agent-bridge</code> plugin is the only caller. It reports what the runtime knows and is allowed to
+forget — <code>on_stream_delta</code> while the turn writes, <code>post_llm_call</code> when it ends — and this door
+decides whether that becomes anything at all.</p>
+
+<h2 id="concepts">Concepts</h2>
+<table>
+<tr><th>term</th><th>meaning here</th></tr>
+<tr><td><b>the gate</b></td><td>A TCP connect to <code>127.0.0.1:8888</code>, cached 1.5 s. It is the whole policy:
+the phone being open is what makes a turn worth publishing. It is re-checked per request, never decided at boot.</td></tr>
+<tr><td><b>short</b></td><td>The session's own key — <code>local-174fa544…</code> becomes <code>174fa544</code>. Every
+State name is keyed by it: <code>agent.&lt;short&gt;.live</code>, <code>.last</code>, <code>agent.&lt;short&gt;.page</code>,
+<code>echidna.&lt;short&gt;.last</code>.</td></tr>
+<tr><td><b>Tier 1 · during</b></td><td>Text deltas accumulate in the door and publish every ~8th delta as
+<code>agent.&lt;short&gt;.live</code> (tail 4000 chars). The phone polls, so the bottom div fills while the answer
+is still being written.</td></tr>
+<tr><td><b>Tier 2 · end</b></td><td>The completion is published as fact (<code>.last</code>), then Echidna is asked
+one question — <i>in one breath, what did the desk just finish and why does it matter</i> — and her answer becomes
+<code>echidna.&lt;short&gt;.last</code> and her voice. Order is fixed: publish, then speak, so what is heard equals
+what is shown.</td></tr>
+<tr><td><b>Tier 3 · after</b></td><td>The same completion is reduced to a page (title + up to six lines) and published
+as <code>agent.&lt;short&gt;.page</code>. The portal's top pane draws it with a graphic slot.</td></tr>
+</table>
+
+<h2 id="wiring">Wiring</h2>
+<table>
+<tr><th>direction</th><th>what</th></tr>
+<tr><td>in</td><td><code>POST /api/agent/delta</code> <code>{session,seq,text}</code> — from the plugin, while writing</td></tr>
+<tr><td>in</td><td><code>POST /api/agent/complete</code> <code>{session,turn,user,text,model}</code> — once per turn, at the end</td></tr>
+<tr><td>out</td><td>State <code>:8127</code> <code>POST /api/state/register</code> — <code>agent.&lt;short&gt;.live|last|page</code>, <code>echidna.&lt;short&gt;.last</code></td></tr>
+<tr><td>out</td><td>Echidna <code>:8138</code> <code>POST /api/say</code> (the summary question) then <code>POST /api/speak</code></td></tr>
+<tr><td>read by</td><td>Portal <code>:8888</code> — <code>mirror.js</code> polls <code>GET /api/live</code> every 1.5 s</td></tr>
+<tr><td>gate</td><td>TCP <code>127.0.0.1:8888</code> — the listener that permits all of the above</td></tr>
+</table>
+<p><code>GET /health</code> reports the gate, the counters (deltas, completes, published, dropped_no_listener, tier2,
+tier3) and the sizes of what is held. <code>GET /api/live</code> is the phone's read.
+<code>GET /api/history</code> is the same without the gate check. <code>POST /api/agent/tier3-now</code> rebuilds the
+page by hand.</p>
+
+</div>
+</body>
+</html>

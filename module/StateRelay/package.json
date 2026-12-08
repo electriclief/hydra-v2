@@ -1,0 +1,10 @@
+{
+  "name": "staterelay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Worked example for train 6f458e35: a module that owns its data and publishes a relay object into state.",
+  "scripts": {
+    "start": "node server/main.js"
+  }
+}

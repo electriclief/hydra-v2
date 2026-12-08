@@ -51,6 +51,37 @@ function createServer(options) {
   const easyFile = path.join(options.dataDir, "easy.json");
   const sessionFile = path.join(options.dataDir, "agent.json");
   let busy = false;
+  const EVENTS_URL = (process.env.ECHIDNA_EVENTS ?? "http://127.0.0.1:8126").replace(/\/+$/, "");
+  const ECHIDNA_EVENTS = [
+    { name: "echidna.say.completed", description: "an ask was answered (or failed) and the turn was published" }
+  ];
+  let emitFailures = 0;
+  function emitSayCompleted(sessionId, ok, ms) {
+    void fetch(`${EVENTS_URL}/api/events/trigger`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "echidna.say.completed", payload: { sessionId, ok, ms }, source: "process" }),
+      signal: AbortSignal.timeout(3e3)
+    }).then((res) => {
+      if (!res.ok) throw new Error(`http_${res.status}`);
+      emitFailures = 0;
+    }).catch((error) => {
+      emitFailures += 1;
+      if (emitFailures === 1) {
+        console.log(
+          `[echidna] event echidna.say.completed NOT delivered (${EVENTS_URL}): ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    });
+  }
+  for (const event of ECHIDNA_EVENTS) {
+    void fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(3e3)
+    }).catch(() => void 0);
+  }
   const readSession = () => {
     try {
       const j = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
@@ -99,20 +130,6 @@ function createServer(options) {
     monitor.index = monitor.stack.length - 1;
     saveMonitor();
   };
-
-  /** How much of her window is she holding? Published, so a beat can act on it instead of guessing. */
-  const publishSession = async (facts) => {
-    if (options.readOnly || !options.stateUrl || !options.nodeRef) return;
-    try {
-      await fetch(`${options.stateUrl.replace(/\/$/, "")}/api/state/register`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: `node.${options.nodeRef}.session`, content: { ...facts, at: (/* @__PURE__ */ new Date()).toISOString() } }),
-        signal: AbortSignal.timeout(2000)
-      });
-    } catch { /* a session fact that cannot be published must never break the answer someone is waiting for */ }
-  };
-
   const publish = async () => {
     if (options.readOnly) return;
     try {
@@ -139,10 +156,9 @@ function createServer(options) {
     }
   };
   void publish();
-  /* State boots blank, so a publisher that only writes on CHANGE disappears with a State restart and the board
-     reads as an empty conversation. The board republishes what it already holds every 60 s — the same heartbeat
-     ProcessWrapper keeps for pm.*, for the same reason. It is unref'd so it never holds the door open. */
-  setInterval(() => { void publish(); }, 60e3).unref?.();
+  setInterval(() => {
+    void publish();
+  }, 6e4).unref?.();
   return http.createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
@@ -456,11 +472,17 @@ function createServer(options) {
           let done = NaN;
           let total = NaN;
           if (typeof raw === "number") {
-            if (raw > 0 && raw <= 1) { done = raw; total = 1; }
-            else if (raw > 1 && raw <= 100) { done = raw; total = 100; }
+            if (raw > 0 && raw <= 1) {
+              done = raw;
+              total = 1;
+            } else if (raw > 1 && raw <= 100) {
+              done = raw;
+              total = 100;
+            }
           } else if (raw && typeof raw === "object") {
-            done = Number(raw.done);
-            total = Number(raw.total);
+            const o = raw;
+            done = Number(o.done);
+            total = Number(o.total);
           }
           if (Number.isFinite(done) && Number.isFinite(total) && total > 0) {
             progress = { done, total, pct: Math.max(0, Math.min(100, Math.round(done / total * 100))) };
@@ -601,12 +623,7 @@ ${run.text}`.trim(),
             pushCard({ kind: "output", title: "Echidna", text: run.text.slice(0, 900), at: (/* @__PURE__ */ new Date()).toISOString() });
           }
           await publish();
-          // THE SESSION CYCLE NEEDS A MEASUREMENT, NOT A FEELING. Her context fills turn by turn, and the only way a
-          // Phoenix beat can know she is near the end of the window is if she says how much of it she is holding.
-          // node.<ref>.session is that number: one entry, cheap, and impossible to infer from the thread.
-          await publishSession({ sessionId: run.sessionId ?? null, tokens: run.tokens ?? null,
-            turns: (() => { try { return thread.read(1000).length; } catch { return null; } })(),
-            lastAt: (/* @__PURE__ */ new Date()).toISOString() });
+          emitSayCompleted(run.sessionId, run.ok, run.ms);
           frame("done", { turn: reply, ms: run.ms, sessionId: run.sessionId, tokens: run.tokens ?? null, ok: run.ok });
         } catch (error) {
           frame("fail", { error: String(error?.message ?? error) });
@@ -664,6 +681,7 @@ ${run.text}`.trim(),
             pushCard({ kind: "output", title: "Echidna", text: run.text.slice(0, 900), at: (/* @__PURE__ */ new Date()).toISOString() });
           }
           await publish();
+          emitSayCompleted(run.sessionId, run.ok, run.ms);
           sendJson(res, run.ok ? 200 : 502, { ok: run.ok, turns: [you, reply] });
         } finally {
           busy = false;

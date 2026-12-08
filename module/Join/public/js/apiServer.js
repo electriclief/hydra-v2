@@ -1,12 +1,13 @@
 import http from "node:http";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
 import { createShelf } from "./shelf.js";
 import { createJoinMcpRegistry } from "./mcpTools.js";
 import { loadRoster, resolveDeclared } from "./roster.js";
+import { startJoinStatePublisher, statePathFor } from "./joinState.js";
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -40,21 +41,9 @@ async function readJsonBody(req, limit = 64 * 1024) {
   if (!text) return {};
   return JSON.parse(text);
 }
-async function startApi(options) {
-  const host = options.host ?? "127.0.0.1";
-  const publicRoot = options.publicRoot ?? path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
-
-/**
- * WHAT VERSION IS THIS, AND IS THERE A NEWER ONE ON GITHUB?
- *
- * The node answers this itself. Pushing to five machines over ssh is not a version check, it is a chore with a receipt:
- * each box can ask origin what the latest is, say how far behind it is, and pull when told. Join owns the shelf, so it
- * owns the question "is my shelf current".
- */
-function gitRun(root, args, timeout = 20000) {
+function gitRun(root, args, timeout = 2e4) {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", timeout, windowsHide: true }).trim();
 }
-
 function versionOf(root) {
   const out = { local: null, remote: null, behind: null, dirty: null, error: null, repo: root, checkedAt: (/* @__PURE__ */ new Date()).toISOString() };
   try {
@@ -64,15 +53,21 @@ function versionOf(root) {
     out.error = "not a git checkout: " + (e instanceof Error ? e.message : String(e)).split("\n")[0];
     return out;
   }
-  try { gitRun(root, ["fetch", "--quiet", "origin"]); } catch (e) {
-    // a box with no network is not a box with no version: local is known, remote is not, and that is said out loud
+  try {
+    gitRun(root, ["fetch", "--quiet", "origin"]);
+  } catch (e) {
     out.error = "fetch failed: " + (e instanceof Error ? e.message : String(e)).split("\n")[0];
   }
-  try { out.remote = gitRun(root, ["rev-parse", "--short", "origin/main"]); } catch { }
-  try { out.behind = Number(gitRun(root, ["rev-list", "--count", "HEAD..origin/main"])); } catch { }
+  try {
+    out.remote = gitRun(root, ["rev-parse", "--short", "origin/main"]);
+  } catch {
+  }
+  try {
+    out.behind = Number(gitRun(root, ["rev-list", "--count", "HEAD..origin/main"]));
+  } catch {
+  }
   return out;
 }
-
 async function publishVersion(stateUrl, ref, body) {
   if (!stateUrl || !ref) return null;
   try {
@@ -80,20 +75,13 @@ async function publishVersion(stateUrl, ref, body) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: `node.${ref}.version`, content: body }),
-      signal: AbortSignal.timeout(2000)
+      signal: AbortSignal.timeout(2e3)
     });
     return r.status;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
-
-/**
- * IS ANYTHING WORKING RIGHT NOW?
- *
- * An update may not stop a job. A render, a transcription or a mining run in progress is work someone waited for; a
- * pull that restarts the door underneath it turns finished work into lost work. So the node is asked two questions
- * before it is allowed to move: has a job declared itself busy, and does the Scheduler have anything running.
- * Both are ordinary state, so anything at all - a script, a service, Echidna - can raise or lower the flag.
- */
 async function busyNow(stateUrl, ref, schedulerUrl) {
   const reasons = [];
   if (stateUrl && ref) {
@@ -101,47 +89,95 @@ async function busyNow(stateUrl, ref, schedulerUrl) {
       const r = await fetch(`${stateUrl}/api/state/pull?name=node.${ref}.busy`, { signal: AbortSignal.timeout(1500) });
       const j = await r.json().catch(() => null);
       const c = j?.content ?? null;
-      if (c && c.busy === true) reasons.push(String(c.what || c.reason || 'a job declared itself busy'));
-    } catch { /* a state door that cannot be asked is not evidence of work */ }
+      if (c && c.busy === true) reasons.push(String(c.what || c.reason || "a job declared itself busy"));
+    } catch {
+    }
   }
   try {
     const r = await fetch(`${schedulerUrl}/health`, { signal: AbortSignal.timeout(1500) });
     const j = await r.json().catch(() => null);
     const running = Number(j?.stats?.running ?? 0);
     if (running > 0) reasons.push(`${running} scheduler job(s) running`);
-  } catch { /* no scheduler here: nothing to wait for */ }
+  } catch {
+  }
   return reasons;
 }
-
 async function publishUpdate(stateUrl, ref, body) {
   if (!stateUrl || !ref) return null;
   try {
     const r = await fetch(stateUrl + "/api/state/register", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: `node.${ref}.update`, content: body }), signal: AbortSignal.timeout(2000)
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: `node.${ref}.update`, content: body }),
+      signal: AbortSignal.timeout(2e3)
     });
     return r.status;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
-
 function repoOf(root) {
   return path.resolve(root, "..");
 }
-
 function refOf(options) {
   if (options.ref) return String(options.ref);
   if (process.env.JOIN_REF) return String(process.env.JOIN_REF);
-  // node.json lives in the Shelf's own tree (module/Menu/data), not at the repo root: getting this wrong made the
-  // version fact unpublishable while the check itself looked healthy.
   try {
     const j = JSON.parse(fs.readFileSync(path.join(options.shelf.options.shelfRoot, "Menu", "data", "node.json"), "utf8"));
     return String(j.ref || j.name || "").trim() || null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
-function root2() {
-  return path.resolve(options.shelf.options.shelfRoot, "..");
-}
+async function startApi(options) {
+  const host = options.host ?? "127.0.0.1";
+  const publicRoot = options.publicRoot ?? path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
   const registry = createJoinMcpRegistry(options.shelf);
+  const snapshot = () => {
+    const members = options.shelf.members.list().map((m) => ({
+      name: m.name,
+      kind: m.kind,
+      port: m.port,
+      url: m.url,
+      deps: m.deps ?? [],
+      tags: m.tags ?? []
+    }));
+    const roster = loadRoster();
+    const attached = new Set(members.map((m) => m.name.toLowerCase()));
+    return {
+      members,
+      declared: roster.ok ? roster.rows.length : 0,
+      attached: roster.ok ? roster.rows.filter((r) => attached.has(r.name.toLowerCase())).length : 0
+    };
+  };
+  const publisher = options.state ? startJoinStatePublisher({ ...options.state, getSnapshot: snapshot }) : null;
+  const EVENTS_URL = (process.env.JOIN_EVENTS ?? "http://127.0.0.1:8126").replace(/\/+$/, "");
+  const JOIN_EVENTS = [
+    { name: "join.member.changed", description: "a member was registered on this shelf or removed from it" }
+  ];
+  let emitFailures = 0;
+  const emitMember = (action, name) => {
+    void fetch(`${EVENTS_URL}/api/events/trigger`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "join.member.changed", payload: { ref: name, action, count: options.shelf.members.list().length }, source: "process" }),
+      signal: AbortSignal.timeout(3e3)
+    }).then((r) => {
+      if (!r.ok) throw new Error(`http_${r.status}`);
+      emitFailures = 0;
+    }).catch((e) => {
+      emitFailures += 1;
+      if (emitFailures === 1) console.log(`[join] event join.member.changed NOT delivered (${EVENTS_URL}): ${e instanceof Error ? e.message : String(e)}`);
+    });
+  };
+  for (const ev of JOIN_EVENTS) {
+    void fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(ev),
+      signal: AbortSignal.timeout(3e3)
+    }).catch(() => void 0);
+  }
   const server = http.createServer((req, res) => {
     void (async () => {
       const m = req.method ?? "GET";
@@ -170,39 +206,58 @@ function root2() {
           const repo = repoOf(options.shelf.options.shelfRoot);
           const v = versionOf(repo);
           const ref = refOf(options);
-          // publish every check: a version nobody asked about is still the answer to "is this box current"
-          const status = await publishVersion(options.stateUrl ?? process.env.JOIN_STATE_URL ?? "http://127.0.0.1:8127", ref, v);
+          const status = await publishVersion(options.stateUrl ?? options.state?.stateUrl ?? process.env.JOIN_STATE_URL ?? "http://127.0.0.1:8127", ref, v);
           return sendJson(res, 200, { ok: !v.error, ref, published: status, ...v });
         }
         if (m === "POST" && p === "/api/version/pull") {
           const repo = repoOf(options.shelf.options.shelfRoot);
           const ref = refOf(options);
-          const stateUrl = options.stateUrl ?? process.env.JOIN_STATE_URL ?? "http://127.0.0.1:8127";
+          const stateUrl = options.stateUrl ?? options.state?.stateUrl ?? process.env.JOIN_STATE_URL ?? "http://127.0.0.1:8127";
           let body0 = {};
-          try { body0 = await readJsonBody(req); } catch { body0 = {}; }
+          try {
+            body0 = await readJsonBody(req);
+          } catch {
+            body0 = {};
+          }
           const busy = await busyNow(stateUrl, ref, options.schedulerUrl ?? process.env.JOIN_SCHEDULER_URL ?? "http://127.0.0.1:8132");
           if (busy.length && body0.force !== true) {
-            // NOT A FAILURE: a job is running and the update waits its turn. It says so out loud, with the reason, so the
-            // cycle can leave it alone instead of retrying into a render every ten minutes.
-            const deferred = { state: 'deferred', rev: null, busy, at: (/* @__PURE__ */ new Date()).toISOString(),
-              why: 'work in progress - the update waits for the gap between jobs' };
+            const deferred = {
+              state: "deferred",
+              rev: null,
+              busy,
+              at: (/* @__PURE__ */ new Date()).toISOString(),
+              why: "work in progress - the update waits for the gap between jobs"
+            };
             const published = await publishUpdate(stateUrl, ref, deferred);
             return sendJson(res, 409, { ok: false, deferred: true, ref, published, ...deferred });
           }
           const before = versionOf(repo);
-          let pulled = null, error = null;
+          let pulled = null;
+          let error = null;
           try {
-            pulled = gitRun(repo, ["pull", "--ff-only"], 120000);
+            pulled = gitRun(repo, ["pull", "--ff-only"], 12e4);
           } catch (e) {
             error = "pull refused: " + (e instanceof Error ? e.message : String(e)).split("\n")[0];
           }
           const after = versionOf(repo);
-          const body = { ...after, before: before.local, pulled: pulled ? true : false, error: error ?? after.error,
-            pulledAt: error ? null : (/* @__PURE__ */ new Date()).toISOString() };
+          const body = {
+            ...after,
+            before: before.local,
+            pulled: pulled ? true : false,
+            error: error ?? after.error,
+            pulledAt: error ? null : (/* @__PURE__ */ new Date()).toISOString()
+          };
           const status = await publishVersion(stateUrl, ref, body);
-          const out = await publishUpdate(stateUrl, ref, { state: error ? 'failed' : 'pulled', from: before.local, to: after.local,
-            rev: after.local, pulled: !error, error: error ?? null, at: (/* @__PURE__ */ new Date()).toISOString(),
-            restart: error ? null : 'pending - the running doors are still the old code until they restart in a gap or at boot' });
+          const out = await publishUpdate(stateUrl, ref, {
+            state: error ? "failed" : "pulled",
+            from: before.local,
+            to: after.local,
+            rev: after.local,
+            pulled: !error,
+            error: error ?? null,
+            at: (/* @__PURE__ */ new Date()).toISOString(),
+            restart: error ? null : "pending - the running doors are still the old code until they restart in a gap or at boot"
+          });
           return sendJson(res, error ? 409 : 200, { ok: !error, ref, published: status, update: out, from: before.local, to: after.local, output: pulled, ...body });
         }
         if (m === "GET" && p === "/api/kinds") {
@@ -210,6 +265,15 @@ function root2() {
             ok: true,
             kinds: options.shelf.kinds,
             note: "add a kind by writing Join/data/kinds.json \u2014 no code change, no restart of the shelf"
+          });
+        }
+        if (m === "GET" && p === "/api/state") {
+          return sendJson(res, 200, {
+            ok: true,
+            publishing: publisher !== null,
+            path: statePathFor(),
+            last: publisher ? publisher.last() : null,
+            note: publisher ? "the node rung carries this door's membership; a reader scans state instead of asking :8131" : "not published: startApi was called without a state option"
           });
         }
         if (p === "/api/members") {
@@ -229,6 +293,8 @@ function root2() {
             }
             try {
               const saved = options.shelf.members.upsert(body);
+              void publisher?.publishNow();
+              emitMember("joined", String(saved.name ?? ""));
               return sendJson(res, 201, { ok: true, member: saved });
             } catch (e) {
               const msg = e instanceof Error ? e.message : String(e);
@@ -241,6 +307,8 @@ function root2() {
           const name = p.slice("/api/members/".length);
           if (!name) return sendJson(res, 400, { error: { code: "no_name", message: "which member? /api/members/<name>" } });
           const gone = options.shelf.members.remove(name);
+          if (gone) void publisher?.publishNow();
+          if (gone) emitMember("left", name);
           return sendJson(res, gone ? 200 : 404, gone ? { ok: true, removed: name } : { error: { code: "no_such_member", message: `nothing registered as ${name}` } });
         }
         if (m === "GET" && (p === "/api/roster" || p.startsWith("/api/roster/"))) {

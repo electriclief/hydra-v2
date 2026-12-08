@@ -1,0 +1,10 @@
+{
+  "name": "hydra-agentbridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Publish the Hermes terminal into Hydra on completion: gate on :8888, Tier 2 Echidna summary + voice, Tier 3 page.",
+  "main": "server/main.js",
+  "scripts": {
+    "start": "node server/main.js --port 8155 --host 0.0.0.0"
+  }
+}

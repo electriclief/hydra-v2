@@ -1,4 +1,3 @@
-import { findStrangers } from "./strangers.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -55,6 +54,7 @@ function createApiServer(options) {
   const streams = /* @__PURE__ */ new Set();
   const palette = options.palette ?? null;
   const rootRecord = options.rootRecord ?? null;
+  const children = options.children ?? null;
   const saveRegistryIfNeeded = () => {
     if (persist) saveRegistry(registryFile, registry);
     options.onRegistry?.(registry);
@@ -256,7 +256,8 @@ function createApiServer(options) {
       if (method === "GET" && !id) {
         const life = url.searchParams.get("life");
         const tag = url.searchParams.get("tag");
-        const list = wrapper.list({ life: life ?? void 0, tag: tag ?? void 0 });
+        const rows = wrapper.list({ life: life ?? void 0, tag: tag ?? void 0 });
+        const list = children ? rows.map((r) => ({ ...r, children: children.descendants(r.pid) })) : rows;
         const root = rootRecord ? { ...rootRecord } : null;
         sendJson(res, 200, { processes: list, count: list.length, root });
         return;
@@ -310,53 +311,6 @@ function createApiServer(options) {
           sendJson(res, 201, { process: rec2 });
         } catch (err) {
           sendError(res, 400, "launch_failed", err.message);
-        }
-        return;
-      }
-      if (method === "GET" && id === "timings") {
-        /* HOW LONG EACH ROW TOOK TO BECOME USABLE — spawn to first answer on its own port. The wrapper holds both ends of
-           that gap because it spawned the process and it watched the port; nothing else on the node does. */
-        const list = wrapper.list ? wrapper.list() : [];
-        const all = Array.isArray(list) ? list : [];
-        /* HOW MANY ROWS WERE SPAWNED WITHIN 3 s OF THIS ONE — the difference between "this door takes 30 s" and "this door
-           took 30 s while eighteen others were starting on a cold cache". Without it the table reads as a property of the
-           doors and invites exactly the wrong fix. */
-        const waveOf = (r) => all.filter((o) => Math.abs(o.spawnedAt - r.spawnedAt) < 3000).length;
-        const rows = all
-          .filter((r) => r.readyPort)
-          .map((r) => ({
-            wave: waveOf(r),
-            id: r.id,
-            name: r.name,
-            pid: r.pid,
-            port: r.readyPort,
-            life: r.life,
-            startedAt: r.spawnedAt,
-            readyAt: r.readyAt,
-            startupMs: r.startupMs,
-            stillStartingMs: r.startupMs === null ? Date.now() - r.spawnedAt : null
-          }))
-          .sort((x, y) => (y.startupMs ?? y.stillStartingMs ?? 0) - (x.startupMs ?? x.stillStartingMs ?? 0));
-        sendJson(res, 200, {
-          ok: true,
-          rows,
-          slowest: rows.length ? rows[0].name : null,
-          measured: rows.filter((r) => r.startupMs !== null).length
-        });
-        return;
-      }
-      if (method === "GET" && id === "strangers") {
-        /* WHAT IS RUNNING THAT HYDRA DID NOT START — a report, not a policy. A scheduled task or a WMI create can put a
-           service on this box with no row here; this names it, with the port it holds and the parent that started it. */
-        try {
-          const raw = wrapper.list ? wrapper.list()
-            : wrapper.processes instanceof Map ? [...wrapper.processes.values()]
-            : wrapper.processes || [];
-          const rows = Array.isArray(raw) ? raw : [];
-          const report = await findStrangers(rows, { ownPid: process.pid });
-          sendJson(res, 200, report);
-        } catch (err) {
-          sendError(res, 500, "strangers_failed", err instanceof Error ? err.message : String(err));
         }
         return;
       }

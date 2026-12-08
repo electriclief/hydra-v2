@@ -131,6 +131,44 @@ export function createServer(options: ServerOptions): http.Server {
   const sessionFile = path.join(options.dataDir, 'agent.json');
   let busy = false;
 
+  // ---- gate 2 (train 8a98beec, STEP 3a): this door's events go THROUGH the handler -------------------------
+  // One name for a completed ask. The reply still travels as its own SSE frame / turn; the event is what makes
+  // the handler's log answer "what did Echidna just do" with a receipt. A missing handler is a typed absence: the
+  // say still lands, and the failure is logged once rather than becoming a per-request error.
+  const EVENTS_URL = (process.env.ECHIDNA_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+  const ECHIDNA_EVENTS: Array<{ name: string; description: string }> = [
+    { name: 'echidna.say.completed', description: 'an ask was answered (or failed) and the turn was published' },
+  ];
+  let emitFailures = 0;
+  function emitSayCompleted(sessionId: string | null, ok: boolean, ms: number): void {
+    void fetch(`${EVENTS_URL}/api/events/trigger`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'echidna.say.completed', payload: { sessionId, ok, ms }, source: 'process' }),
+      signal: AbortSignal.timeout(3000),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`http_${res.status}`);
+        emitFailures = 0;
+      })
+      .catch((error: unknown) => {
+        emitFailures += 1;
+        if (emitFailures === 1) {
+          console.log(
+            `[echidna] event echidna.say.completed NOT delivered (${EVENTS_URL}): ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      });
+  }
+  for (const event of ECHIDNA_EVENTS) {
+    void fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  }
+
   const readSession = (): string | null => {
     try {
       const j = JSON.parse(fs.readFileSync(sessionFile, 'utf8')) as { session?: string };
@@ -199,7 +237,6 @@ export function createServer(options: ServerOptions): http.Server {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           name: `node.${options.nodeRef}.echidna`,
-          owner: "echidna",
           owner: "echidna",
           content: {
             at: new Date().toISOString(),
@@ -739,6 +776,7 @@ ${run.text}`.trim(),
             pushCard({ kind: 'output', title: 'Echidna', text: run.text.slice(0, 900), at: new Date().toISOString() });
           }
           await publish();
+          emitSayCompleted(run.sessionId, run.ok, run.ms);
           frame('done', { turn: reply, ms: run.ms, sessionId: run.sessionId, tokens: run.tokens ?? null, ok: run.ok });
         } catch (error) {
           frame('fail', { error: String((error as Error)?.message ?? error) });
@@ -794,6 +832,7 @@ ${run.text}`.trim(),
             pushCard({ kind: 'output', title: 'Echidna', text: run.text.slice(0, 900), at: new Date().toISOString() });
           }
           await publish();
+          emitSayCompleted(run.sessionId, run.ok, run.ms);
           sendJson(res, run.ok ? 200 : 502, { ok: run.ok, turns: [you, reply] });
         } finally {
           busy = false;

@@ -74,3 +74,15 @@ module/CommsNode/data/
 # State writes its board here at runtime (one file per writer)
 module/State/data/board.json
 module/State/data/board.json.tmp
+
+# runtime folders that were still dirty on the tree at 2026-12-08 (never code)
+/data/comms/
+/data/task-backups-*/
+/data/task-disable-result.txt
+/data/watchdog-arm.json
+module/AgentBridge/data/
+module/StateRelay/data/
+
+# python bytecode (the agent-bridge plugin is a python package)
+__pycache__/
+*.pyc

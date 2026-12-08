@@ -53,6 +53,33 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const nowIso = () => new Date().toISOString();
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 12);
 
+/* ------------------------------------ gate 2: the WRITE verbs also go through the handler (:8126) */
+// `phoenix.entry.failed` was already routed (see fireFailure). What was missing is a receipt for a behaviour
+// CHANGE: entries are the only way this shelf's behaviour is edited, so "who changed the book, and when" has to be
+// in the log and not only in data/changes.jsonl. Fired from the verb functions themselves, so HTTP and MCP share
+// one path; a missing handler is a typed absence — the write still lands and the failure is logged once.
+const CYCLE_EVENTS = [
+  { name: 'phoenix.entry.put', description: 'an entry was created or replaced in desired state' },
+  { name: 'phoenix.entry.removed', description: 'an entry was removed from desired state and the engine' },
+  { name: 'phoenix.entry.enabled', description: 'an entry was enabled or disabled' },
+  { name: 'phoenix.reconciled', description: 'desired state was pushed onto the engine' },
+];
+let emitFailures = 0;
+function emitEvent(name, payload) {
+  fetch(`${EVENTS}/api/events/trigger`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, payload, source: 'process' }),
+    signal: AbortSignal.timeout(3000),
+  }).then((r) => { if (!r.ok) throw new Error(`http_${r.status}`); emitFailures = 0; })
+    .catch((e) => { emitFailures += 1; if (emitFailures === 1) log('event', name, `NOT delivered (${EVENTS}): ${e.message}`); });
+}
+for (const ev of CYCLE_EVENTS) {
+  fetch(`${EVENTS}/api/events/declare`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+  }).catch(() => undefined);
+}
+
 /* ------------------------------------------------------------------ desired state */
 
 function readReg() {
@@ -183,6 +210,7 @@ async function putEntry(id, body, by) {
   writeReg(reg);
   const pushed = await engine('POST', '/api/register', entry);
   writeChange({ at: rec.updated_at, by: rec.by, verb: prior ? 'update' : 'create', id: entry.id, rev: rec.rev, engine: pushed.ok ? 'accepted' : pushed.error || pushed.body });
+  emitEvent('phoenix.entry.put', { id: entry.id, rev: rec.rev, by: rec.by, engine: pushed.ok ? 'accepted' : 'refused' });
   if (!pushed.ok) {
     return { ok: false, stored: true, id: entry.id, rev: rec.rev, engine: pushed.error || pushed.body,
              note: 'the desired state holds it; the engine refused it — fix the entry, then POST /reconcile' };
@@ -198,6 +226,7 @@ async function removeEntry(id, by, why) {
   writeReg(reg);
   const gone = await engine('POST', '/api/unregister', { id });
   writeChange({ at: nowIso(), by: String(by || 'unknown').slice(0, 60), verb: 'remove', id, why: String(why || '').slice(0, 200), engine: gone.ok ? 'removed' : gone.error || gone.body });
+  emitEvent('phoenix.entry.removed', { id, by: String(by || 'unknown').slice(0, 60), why: String(why || '').slice(0, 200), engine: gone.ok ? 'removed' : 'refused' });
   return { ok: true, id, removed_from_engine: gone.ok, engine: gone.ok ? undefined : gone.error || gone.body };
 }
 
@@ -213,6 +242,7 @@ async function enableEntry(id, enabled, by) {
   writeReg(reg);
   const r = await engine('POST', '/api/enable', { id, enabled: rec.enabled });
   writeChange({ at: rec.updated_at, by: rec.by, verb: rec.enabled ? 'enable' : 'disable', id, engine: r.ok ? 'ok' : r.error });
+  emitEvent('phoenix.entry.enabled', { id, enabled: rec.enabled, by: rec.by, engine: r.ok ? 'ok' : 'refused' });
   return { ok: r.ok, id, enabled: rec.enabled, engine: r.ok ? undefined : r.error || r.body };
 }
 
@@ -226,6 +256,7 @@ async function reconcile(by) {
   }
   const landed = out.filter((o) => o.ok).length;
   writeChange({ at: nowIso(), by: String(by || 'unknown').slice(0, 60), verb: 'reconcile', entries: out.length, landed });
+  emitEvent('phoenix.reconciled', { entries: out.length, landed, by: String(by || 'unknown').slice(0, 60) });
   log('reconcile', `${landed}/${out.length}`, 'landed');
   return { ok: landed === out.length, door: 'phoenix-cycle', entries: out.length, landed, rows: out };
 }

@@ -15,9 +15,14 @@
  * any device that pings gets welcomed, nothing is private, no auth).
  */
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+// "Answering" is not "owned" — see scripts/door-ownership.mjs. A port that answers with no live ProcessWrapper row
+// is a stranger (a door typed by hand, a leftover, a model nobody booked) and is ADOPTED into the table, never
+// launched: a second launch on a bound port dies EADDRINUSE while the door keeps answering, which reads as a crash.
+import { ensureOwned, readListeners } from './scripts/door-ownership.mjs';
 
 const MODULE = process.env.HYDRA_MODULE_ROOT || 'C:/AI/hydra-local/module';
 const NODE = process.env.HYDRA_NODE || process.execPath;
@@ -41,6 +46,10 @@ const DOOR_TABLE = [
   // The node publishes its own root at boot and keeps one board file per writer, replayed before the port opens: a
   // reader that pulls this box the second it answers gets the tree, not a window where every door is still waking.
   { key: 'state', dir: 'State', port: 8127, args: ['--node', 'data/node.json', '--file', 'data/board.json', '--replay'] },
+  // THE LOG, SECOND. Every other door declares its palette entries at boot, and a declare that reaches a closed port
+  // is silently lost: measured 2026-12-06 after a cold boot, the handler was launched 41 s after the first doors and
+  // the palette held 7 events instead of 61. Launching the handler first is what makes every later declaration land.
+  { key: 'events', dir: 'Event_Handler', port: 8126, script: 'public/js/main.js' },
   { key: 'services', dir: 'Services', port: 8128 },
   { key: 'rm', dir: 'ResourceManager', port: 8129 },
   { key: 'join', dir: 'Join', port: 8131 },
@@ -83,6 +92,29 @@ const DOOR_TABLE = [
   { key: 'videoin', dir: 'VideoIn', port: 8162, script: 'src/main.js' },
   { key: 'audioout', dir: 'AudioOut', port: 8163, script: 'src/main.js' },
   { key: 'wakeword', dir: 'WakeWord', port: 8164, script: 'src/main.js' },
+  // THE FOUR THE SWEEP NEEDED. All four were built and none was on either launch table, so a cold boot answered
+  // 19 of 23 doors: the event handler that gate 2 routes every module's events through, the intention store the
+  // operator actually reads (its frontier is what "continue ToT" opens), the LAN reader (Mirror, :8137), and the
+  // remote-run door (Access, :8143). Measured 2026-12-06 03:02Z. A door absent at its port is indistinguishable
+  // from a crash, and "events go through the handler" cannot be proved against a handler that never starts.
+  { key: 'tot', dir: 'TrainOfThought', port: 8135, script: 'public/js/main.js' },
+  { key: 'mirror', dir: 'Mirror', port: 8137, script: 'src/main.js' },
+  { key: 'access', dir: 'Access', port: 8143, script: 'server/main.js' },
+  // THE NINE THAT WERE ONLY EVER HAND-STARTED. Each was running on a port with a ProcessWrapper row, so the shelf
+  // looked complete — but none was on a launch table, which means a bounce (the only way to load new ProcessWrapper
+  // code) leaves them dark, and a door absent at its port is indistinguishable from a crash. Measured 2026-12-06:
+  // 8134 8139 8144 8147 8150 8151 8165 8888 all answering with a pw row, none tabled.
+  // Echidna :8138 stays OFF this table on purpose — the header of this file says one Echidna per LAN and this node is
+  // a service node. It runs here by hand; whether 123 hosts the LAN's Echidna is the operator's call, not a launcher
+  // default (filed on 8a98beec).
+  { key: 'sessiondiary', dir: 'SessionDiary', port: 8134, args: ['--scan', '120'] },
+  { key: 'tellmom', dir: 'TellMom', port: 8139, script: 'public/js/main.js' },
+  { key: 'tts', dir: 'TTS', port: 8144, script: 'server/main.js' },
+  { key: 'minerstate', dir: 'MinerState', port: 8147, script: 'server/main.js' },
+  { key: 'litegraph', dir: 'LiteGraph', port: 8150, script: 'server/main.js' },
+  { key: 'hermes', dir: 'HermesService', port: 8151, script: 'server/main.js' },
+  { key: 'audioin', dir: 'AudioIn', port: 8165, script: 'src/main.js' },
+  { key: 'portal', dir: 'Portal', port: 8888, script: 'src/main.js', args: ['--cycle-auto'] },
 ];
 
 const LOG_FILE = process.env.HYDRA_LOG || 'C:/AI/hydra-local/logs/shelf.log';
@@ -95,6 +127,20 @@ const log = (...a) => {
   try { appendFileSync(LOG_FILE, line + '\n'); } catch { /* logging must never kill the shelf */ }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// READY IS A BOUND PORT, NOT AN HTTP 200. `up()` asks GET / with a 1.5 s budget, which is right for "is this door
+// serving" and wrong for "has it started": AgentBridge binds in ~1 s and then spends ~35 s loading, and SessionDiary
+// binds and then regenerates 4,000 pages (59 s). Measured 2026-12-08T00:48Z: both were reported "not answering after
+// 40 s" by the wave while their own streams said "up on :8155"/":8134" a second in and /health answered 200 a minute
+// later. A TCP connect is the honest readiness signal - the door has the port - and it cannot be delayed by work the
+// door does after binding.
+const bound = (port, ms = 1200) => new Promise((resolve) => {
+  const s = net.connect({ host: '127.0.0.1', port });
+  const done = (v) => { try { s.destroy(); } catch { /* already gone */ } resolve(v); };
+  s.setTimeout(ms);
+  s.once('connect', () => done(true));
+  s.once('timeout', () => done(false));
+  s.once('error', () => done(false));
+});
 // A door's entry file is not one convention: the TypeScript modules build to public/js/main.js, a module written as
 // ESM runs src/main.js as it sits. Picking the wrong one is a door that fails at boot with MODULE_NOT_FOUND while
 // every other door on the node looks healthy (that is exactly how the resolver went missing on a fresh node).
@@ -197,13 +243,21 @@ async function ensureMiningPublisher() {
 }
 
 async function main() {
-  log(`[shelf] host=${HOST} node=${NODE}`);
+  // --repair: a shelf is already serving and one or more doors died. Launch only the missing ones through
+  // ProcessWrapper, then exit - do NOT hold a second shelf and do NOT bind Basic_App (8130 is taken).
+  // Without this, a single dead door was unrepairable by any script: the supervisor's own guard answered
+  // "a shelf is already serving" and left the hole (measured 2026-12-06: state :8127 died with no PW row).
+  const REPAIR = process.argv.includes('--repair');
+  log(`[shelf] host=${HOST} node=${NODE}${REPAIR ? '  (repair)' : ''}`);
 
   // One shelf per box. A second one would adopt half the doors, rebind the rest, and split the record between
   // two owners - worse than not starting at all. The Menu door is the signature of a shelf that is already serving.
   if (await up(8133, '/api/menu')) {
-    log('[shelf] a shelf is already serving on this box - leaving it alone and exiting');
-    process.exit(0);
+    if (!REPAIR) {
+      log('[shelf] a shelf is already serving on this box - leaving it alone and exiting');
+      process.exit(0);
+    }
+    log('[shelf] a shelf is serving - repairing missing doors only');
   }
 
   if (await up(8125, '/api/processes')) {
@@ -215,19 +269,101 @@ async function main() {
     log('[shelf] ProcessWrapper up on 8125');
   }
 
+  // WHO IS LISTENING, once per pass. One OS read for every port on the box, so the ownership check below costs a
+  // lookup instead of a PowerShell per door. Unreadable is a finding, not a crash: the boot still raises doors, it
+  // just cannot say whether the ones that answered are owned.
+  let listeners = null;
+  try {
+    listeners = await readListeners();
+    log(`[shelf] listener table: ${listeners.size} ports`);
+  } catch (e) {
+    log(`[shelf] WARNING listener table unreadable (${e.message}) — ownership of answering doors unproven this pass`);
+  }
+
+  // TWO PHASES, NOT A TRICKLE. This loop used to launch a door and then WAIT for it (up to 30 s) before starting the
+  // next, so ONE slow door serialised the whole wave. Measured 2026-12-08T00:45Z on six doors: 45.4 s wall, of which
+  // 30.9 s was AgentBridge's wait while five healthy doors sat unstarted. A reboot is a WAVE — launch every door, then
+  // wait ONCE — and the pass records a per-door time (launch stamp -> first answer) so "the boot took N s" can always
+  // name the door that took them.
+  const waveStart = Date.now();
+  const launched = new Map(); // key -> { d, at, how }
+  let adoptedCount = 0;
   for (const d of DOOR_TABLE) {
-    if (await up(d.port)) {
-      log(`[shelf] ${d.key} already up on ${d.port}`);
+    // ADOPT A BOUND PORT. A door that has the port but is still working (SessionDiary rebuilding its pages) answers no
+    // HTTP yet; launching a second copy of it would die EADDRINUSE while the first one keeps serving — a self-inflicted
+    // "crash" that reads like the door is broken.
+    const answering = await up(d.port);
+    const taken = answering || (await bound(d.port));
+    if (taken) {
+      // Answering is not owned. A door the table launched has a live row; a stranger has none and gets adopted.
+      const own = listeners
+        ? await ensureOwned({ key: d.key, port: d.port, cwd: path.join(MODULE, d.dir), pwUrl: DOORS.pwUrl, listeners, log })
+        : { owned: false, how: 'no-listener-table' };
+      if (own.owned && own.how === 'row') log(`[shelf] ${d.key} already up on ${d.port} — row ${own.id}`);
+      else if (!own.owned) log(`[shelf] WARNING ${d.key} answers on ${d.port} but NO row owns it (${own.how})`);
+      if (!answering) log(`[shelf] ${d.key} holds ${d.port} but does not answer yet — adopted, not relaunched`);
+      adoptedCount += 1;
       continue;
     }
+    const at = Date.now();
     try {
       const rec = await pwLaunch(d.dir, d.port, `${d.key}-${d.port}`, d.args || [], d.env || null, d.script || null);
+      launched.set(d.key, { d, at, how: rec?.id || 'launched' });
       log(`[shelf] ${d.key} -> ProcessWrapper tab (${rec?.id || 'launched'})`);
     } catch (e) {
       log(`[shelf] ${d.key} via PW failed (${e.message}) — hidden fallback`);
       spawnHidden(d.dir, d.port, d.args || [], d.script || null);
+      launched.set(d.key, { d, at, how: 'hidden-fallback' });
     }
-    if (!(await waitDoor(d.port))) log(`[shelf] WARNING ${d.key} not answering on ${d.port}`);
+  }
+
+  // ONE WAIT PASS, every launched door polled in the same tick. The deadline is the pass's, not each door's: a door
+  // that needs 35 s no longer costs the other doors their start, and a door that never comes up is named with its time.
+  const deadline = Date.now() + 40000;
+  const ready = [];
+  while (launched.size && Date.now() < deadline) {
+    for (const [key, v] of [...launched]) {
+      if (await bound(v.d.port)) {
+        const ms = Date.now() - v.at;
+        ready.push({ key, port: v.d.port, ms, how: v.how });
+        launched.delete(key);
+        log(`[shelf] ${key} ready in ${ms}ms on ${v.d.port} (${v.how})`);
+      }
+    }
+    if (launched.size) await sleep(250);
+  }
+  for (const [key, v] of launched) {
+    log(`[shelf] WARNING ${key} not answering on ${v.d.port} after ${Date.now() - v.at}ms (${v.how})`);
+  }
+  const wave = {
+    at: new Date().toISOString(), tabled: DOOR_TABLE.length, adopted: adoptedCount,
+    launched: ready.length, stillDown: [...launched.keys()], totalMs: Date.now() - waveStart, doors: ready,
+  };
+  log(`[shelf] wave: ${wave.tabled} tabled, ${wave.adopted} adopted, ${wave.launched} launched+ready, ${wave.stillDown.length} still down in ${wave.totalMs}ms`);
+  // THE NUMBER HAS TO SURVIVE THE WINDOW. A boot's per-door times are evidence, not console noise: publish them so the
+  // next session reads the last wave from State instead of grepping a log. The name carries the node's own ref.
+  try {
+    let ref = '123';
+    try {
+      const nodeRaw = JSON.parse(readFileSync(path.join('C:/AI/hydra-local/module/Menu/data/node.json'), 'utf8').replace(/^\uFEFF/, ''));
+      if (nodeRaw?.ref) ref = String(nodeRaw.ref);
+    } catch { /* the shelf's own ref is a nicety, not a boot step */ }
+    const pr = await fetch(`${DOORS.stateUrl}/api/state/register`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: `node.${ref}.boot.wave`, owner: 'shelf', content: wave }),
+    });
+    log(`[shelf] wave published as node.${ref}.boot.wave (${pr.status})`);
+  } catch (e) {
+    log(`[shelf] wave not published: ${e.message}`);
+  }
+
+  if (REPAIR) {
+    // The repair pass is done once every tabled door has had its chance; do not start Basic_App (8130 is taken).
+    const stillDown = [];
+    for (const d of DOOR_TABLE) if (!(await up(d.port))) stillDown.push(`${d.key}:${d.port}`);
+    log(`[shelf] repair done - ${DOOR_TABLE.length - stillDown.length}/${DOOR_TABLE.length} tabled doors answering`
+      + (stillDown.length ? ` (still down: ${stillDown.join(', ')})` : ''));
+    process.exit(0);
   }
 
   // the monitor carries the mining line because the node says it mines — not because someone deployed a script here

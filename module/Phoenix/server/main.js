@@ -27,6 +27,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { runJudge, RULES } from './judge.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODULE = path.resolve(HERE, '..');
@@ -172,7 +173,23 @@ function validate(entry) {
   if (keys[0] === 'boot' && entry.kind !== 'code') bad('a boot chunk must be kind "code" - it does something, it is not a reminder');
   if (entry.kind === 'code') {
     const action = entry.action || {};
-    if (!action.http && !action.func && !action.tell) bad('a code entry needs action.http, action.func or action.tell');
+    if (!action.http && !action.func && !action.tell && !action.judge) bad('a code entry needs action.http, action.func, action.tell or action.judge');
+    // The fourth verb: judge DECIDES (http probes, tell says, func would compute). A judgement — "this box is gone" —
+    // used to live inside whichever reader happened to notice it. Registered here it is declared, scheduled,
+    // clickable and receipted like any other upkeep.
+    if (action.judge) {
+      const j = action.judge;
+      if (typeof j !== 'object') bad('action.judge must be an object');
+      const rule = j.rule === undefined ? 'cycle-advance' : String(j.rule);
+      if (!RULES.includes(rule)) bad(`action.judge.rule '${rule}' is not implemented in this build - refused, not skipped`);
+      for (const key of ['stalledAfterS', 'goneAfterS']) {
+        if (j[key] !== undefined && !(Number.isFinite(Number(j[key])) && Number(j[key]) > 0)) bad(`action.judge.${key} must be a positive number of seconds`);
+      }
+      if (Number(j.goneAfterS ?? 60) < Number(j.stalledAfterS ?? 15)) bad('action.judge.goneAfterS must not be shorter than stalledAfterS');
+      for (const key of ['observe', 'publish']) {
+        if (j[key] !== undefined && !/^https?:\/\//.test(String(j[key]))) bad(`action.judge.${key} must be an http(s) URL`);
+      }
+    }
   }
   if (entry.kind === 'nag' && !entry.title) bad('a nag entry needs a title to show a person');
   // a repair is only ever a declared kind: an entry that cannot say HOW is escalated, not improvised at
@@ -199,7 +216,16 @@ function intervalMs(spec) {
 function receiptPath(id) { return path.join(RECEIPTS, `${id}.jsonl`); }
 
 function appendReceipt(receipt) {
-  fs.appendFileSync(receiptPath(receipt.id), JSON.stringify(receipt) + '\n');
+  const file = receiptPath(receipt.id);
+  fs.appendFileSync(file, JSON.stringify(receipt) + '\n');
+  // A fast entry writes a receipt every few seconds, so the record needs a bound. The tail IS the memory (the next
+  // beat reads the last line), so trimming keeps the newest runs and drops history nobody will ask about.
+  try {
+    if (fs.statSync(file).size > 2 * 1024 * 1024) {
+      const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+      fs.writeFileSync(file, lines.slice(-1000).join('\n') + '\n');
+    }
+  } catch { /* trimming is housekeeping - failing to trim must never fail a run */ }
 }
 
 function lastReceipt(id) {
@@ -225,8 +251,27 @@ async function withLease(entry, fn) {
   }
 }
 
+/** The one door that owns a transport. Phoenix names the sender; TellMom decides whether a person hears it. */
+async function tellMom(payload, signal) {
+  const res = await fetch(`${TELLMOM}/api/tell`, {
+    method: 'POST',
+    signal,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return `tellmom ${res.status}`;
+}
+
 async function runCode(entry, signal) {
   const action = entry.action || {};
+  if (action.judge) {
+    // A JUDGEMENT ABOUT THE LAN IS A LAN FACT, so it belongs on the LAN book. Registered on a node book it is refused
+    // and told where to go, rather than quietly deciding about nine machines from one node's schedule.
+    if (SCOPE !== 'lan') {
+      return { outcome: 'refused', detail: { scope: SCOPE, wanted: 'lan' }, error: 'a judge belongs on the LAN book (:8149) - this is a node cycle' };
+    }
+    return runJudge(entry, lastReceipt(entry.id), { tell: (payload) => tellMom(payload, signal) });
+  }
   if (action.tell) {
     // A declared TELL: the entry says what to say, Tell Mom decides whether the operator hears it. Phoenix holds no
     // transport and no token — it sends the sender's name and lets the policy door do the throttling.
@@ -694,6 +739,15 @@ async function tickPeers(beat) {
   }
 }
 
+/**
+ * THE FAST LANE. `every: "15s"` used to be a quiet lie: `due()` honoured the interval, but the only caller was the
+ * minutely beat, so a sub-minute row ran once a minute and its SECONDS thresholds (stalledAfterS / goneAfterS) meant
+ * nothing. A row that declares an interval shorter than the book's own beat now keeps its OWN timer — one per such row,
+ * armed from the registry and re-armed when the registry changes. The ceiling is the number of sub-minute rows in the
+ * book: a fixed table, not a pool.
+ */
+const fastIds = new Set();
+
 async function beat(reason = 'timer', opts = {}) {
   // A click and a beat never race: while a manual run holds the door, the beat stands down and says so.
   if (manualRun) {
@@ -717,6 +771,8 @@ async function beat(reason = 'timer', opts = {}) {
       continue;
     }
     if (!due(clean, clock, now)) continue;
+    // its own timer owns it; running it here too would double-fire every sub-minute row
+    if (fastIds.has(clean.id)) continue;
     const receipt = await runEntry(clean);
     clock[clean.id] = receipt.ended;
     writeClock(clock);
@@ -929,6 +985,8 @@ const server = http.createServer(async (req, res) => {
       const at = raw.entries.findIndex((e) => e.id === entry.id);
       if (at >= 0) raw.entries[at] = entry; else raw.entries.push(entry);
       fs.writeFileSync(REGISTRY, JSON.stringify(raw, null, 2));
+      // a sub-minute row arms its own timer the moment it is registered, not at the next restart
+      armFastLane();
       sendJson(res, 200, { ok: true, entry, replaced: at >= 0 });
       return;
     }
@@ -1283,12 +1341,77 @@ async function publishBuild() {
   } catch (e) { log(`build publish failed: ${e.message}`); }
 }
 
+/* ── the fast lane: a sub-minute row keeps its own timer ────────────────────────────────────────────────────────
+ * Armed at door start and re-armed on every /api/register. A row whose interval is >= the book's beat stays with the
+ * beat; a row whose interval is shorter gets a timer of its own at that interval (floor 5 s, so a typo cannot spin).
+ */
+const FAST_FLOOR_MS = 5000;
+const fastTimers = new Map(); // id -> { timer, everyMs }
+
+function fastLaneWant() {
+  const want = new Map();
+  let entries = [];
+  try { entries = loadRegistry(); } catch { entries = []; }
+  const beatMs = EVERY_MIN * 60000;
+  for (const entry of entries) {
+    const trigger = entry.trigger || {};
+    if (entry.enabled === false || trigger.boot === true || trigger.on) continue;
+    const everyMs = intervalMs(trigger.every);
+    if (!everyMs || everyMs >= beatMs) continue;
+    want.set(entry.id, Math.max(FAST_FLOOR_MS, everyMs));
+  }
+  return want;
+}
+
+function armFastLane() {
+  const want = fastLaneWant();
+  for (const [id, cur] of [...fastTimers]) {
+    if (!want.has(id)) {
+      clearInterval(cur.timer);
+      fastTimers.delete(id);
+      fastIds.delete(id);
+      log(`fast lane: ${id} disarmed (no longer sub-minute)`);
+    }
+  }
+  for (const [id, everyMs] of want) {
+    const cur = fastTimers.get(id);
+    if (cur && cur.everyMs === everyMs) continue;
+    if (cur) clearInterval(cur.timer);
+    // FIRE JUST AFTER THE DUE POINT. A timer set to exactly the threshold races the clock it compares against:
+    // the tick lands at 14 997 ms of a 15 000 ms interval, `due()` says no, and the row runs every SECOND tick — a
+    // cadence silently halved (measured: 30 s gaps on a declared 15 s row before this offset).
+    const timer = setInterval(async () => {
+      if (manualRun) return;                       // a click holds the door; that run covers this tick
+      const entry = loadRegistry().find((e) => e.id === id);
+      if (!entry || entry.enabled === false) return;
+      let clean;
+      try { clean = validate(entry); } catch (error) { return log(`fast lane ${id}: refused - ${error.message}`); }
+      if (!due(clean, readClock(), Date.now())) return;
+      try {
+        const receipt = await runEntry(clean);
+        const clock = readClock();
+        clock[clean.id] = receipt.ended;
+        writeClock(clock);
+        if (receipt.outcome !== 'ok') log(`fast lane ${id}: ${receipt.outcome}${receipt.error ? ` - ${receipt.error}` : ''}`);
+      } catch (error) {
+        log(`fast lane ${id} failed: ${error.message}`);
+      }
+    }, everyMs + 500);
+    timer.unref?.();
+    fastTimers.set(id, { timer, everyMs });
+    fastIds.add(id);
+    log(`fast lane: ${id} every ${everyMs / 1000}s (book beat is ${EVERY_MIN}m)`);
+  }
+}
+
 server.listen(PORT, HOST, () => {
   const entries = loadRegistry();
   log(`door up: http://${HOST}:${PORT}`);
   log(`registry: ${REGISTRY} (${entries.length} entries)`);
   log(`heartbeat: every ${EVERY_MIN}m`);
   publishBuild();
+  // sub-minute rows do not wait for the beat, and they say which ones they are at door start
+  armFastLane();
   // THE BOOT SEQUENCE RUNS FIRST: chunks with trigger {boot:true} execute in `order` before any beat, and the startup
   // beat waits for them, so nothing checks a door before the chunk that starts it has had its turn.
   bootReady = bootPass().catch((e) => log(`boot pass failed: ${e.message}`));

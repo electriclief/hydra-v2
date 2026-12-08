@@ -1,0 +1,8 @@
+{
+  "name": "AgentBridge",
+  "kind": "door",
+  "port": 8155,
+  "start": "\"%LOCALAPPDATA%\\hermes\\node\\node.exe\" server/main.js --port 8155 --host 0.0.0.0",
+  "wiredAtBoot": true,
+  "what": "The publisher side of the terminal mirror. Hermes' agent-bridge plugin posts text deltas while a turn writes and the completion when it ends; this door gates on :8888 having a listener, publishes agent.<short>.live / .last into State, fires Tier 2 (ask Echidna for a one-breath summary -> echidna.<short>.last -> her voice) and then Tier 3 (agent.<short>.page for the top display). No listener, no work: nothing publishes, nothing speaks, nothing draws."
+}

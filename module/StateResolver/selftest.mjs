@@ -2,13 +2,16 @@
 /**
  * The gate for Core. No HTTP, no network: the rules that can be wrong are pure, so they are tested pure.
  *
- * The verdict table is the part most likely to rot quietly - a single missed pull reporting "gone" would turn
- * every closed laptop lid into an outage, and a counter that RESETS would look alive if the test only checked
- * inequality in one direction.
+ * The verdict table is NOT here any more: judging a peer (alive / stalled / gone) is the LAN Phoenix entry
+ * `lan.ping.verdict`, and its thresholds are seconds in module/Phoenix/server/judge.js. What this gate proves is the
+ * subtraction — no classifier in src/, and the observation this module publishes carries facts and no opinion.
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cycleEntry, doorsEntry, entryNames, idEntry, linkEntry, linkRefOf, refOf, serviceEntries, slugOf } from './src/self.js';
 import { leaks, minimal } from './src/broadcast.js';
-import { classify, observation, standbyOf } from './src/verdict.js';
+import { observationOf, standbyOf } from './src/standby.js';
 import { claimEntry, decide, isLive, lowerRef } from './src/claim.js';
 
 let pass = 0;
@@ -41,22 +44,29 @@ const doors = doorsEntry([{ name: 'a', port: 1, up: true }, { name: 'b', port: 2
 ok('doors counts what is up', doors.count === 2 && doors.up === 1);
 ok('observation names are under the observer', entryNames('x').observed('y') === 'node.x.observed.y');
 
-console.log('\nverdict hysteresis');
-const T = { stalledAfter: 3, goneAfter: 12 };
-ok('first sight is alive', classify({}, { cycle: 5, reachable: true }, T).verdict === 'alive');
-ok('advanced counter is alive', classify({ cycle: 5, misses: 4 }, { cycle: 6, reachable: true }, T).verdict === 'alive');
-ok('advanced counter clears the miss count', classify({ cycle: 5, misses: 4 }, { cycle: 6, reachable: true }, T).misses === 0);
-ok('one static read is stalled, not gone', classify({ cycle: 5, misses: 0 }, { cycle: 5, reachable: true }, T).verdict === 'stalled');
-ok('a reset counter is not alive', classify({ cycle: 9, misses: 0 }, { cycle: 2, reachable: true }, T).verdict === 'stalled');
-ok('unreachable counts up', classify({ cycle: 5, misses: 1 }, { cycle: null, reachable: false }, T).misses === 2);
-ok('unreachable long enough is gone', classify({ cycle: 5, misses: 11 }, { cycle: null, reachable: false }, T).verdict === 'gone');
-ok('a single miss is never gone', classify({ cycle: 5, misses: 0 }, { cycle: null, reachable: false }, T).verdict === 'stalled');
-ok('answering again after misses is alive', classify({ cycle: 5, misses: 11 }, { cycle: 6, reachable: true }, T).verdict === 'alive');
+console.log('\nno classifier in this module');
+{
+  // The judgement moved to the LAN Phoenix entry `lan.ping.verdict` (module/Phoenix/server/judge.js). A resolver that
+  // still classified would be a second source of truth, and the two would drift the day one threshold changed.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const srcDir = path.join(here, 'src');
+  ok('verdict.js is gone', !fs.existsSync(path.join(srcDir, 'verdict.js')));
+  const offenders = fs.readdirSync(srcDir)
+    .filter((f) => f.endsWith('.js'))
+    .filter((f) => /\bclassify\s*\(/.test(fs.readFileSync(path.join(srcDir, f), 'utf8')));
+  ok('no source file calls classify()', offenders.length === 0, offenders.join(', '));
+}
 
-console.log('\nobservation record');
-const obs = observation({ verdict: 'alive', cycle: 6, misses: 0, reason: 'first sight' }, 1234);
-ok('observation keeps the verdict', obs.verdict === 'alive');
-ok('observation is stamped', obs.seenAt === new Date(1234).toISOString());
+console.log('\nobservation is raw facts');
+const obsAlive = observationOf({ ref: 'jims', reachable: true, cycle: 6, standby: null }, 1234);
+ok('observation names the peer', obsAlive.ref === 'jims');
+ok('observation carries reachable', obsAlive.reachable === true);
+ok('observation carries the cycle', obsAlive.cycle === 6);
+ok('observation is stamped', obsAlive.seenAt === new Date(1234).toISOString());
+ok('observation carries NO verdict', !('verdict' in obsAlive) && !('misses' in obsAlive) && !('reason' in obsAlive), JSON.stringify(obsAlive));
+const obsGone = observationOf({ ref: 'xpsw', reachable: false, cycle: 'n/a' }, 2000);
+ok('an unreachable peer is reported as not reachable', obsGone.reachable === false);
+ok('a non-numeric cycle is null, never a string', obsGone.cycle === null);
 
 console.log('\nbroadcast projection');
 const svcList = [{ name: 'llama-chat', what: 'chat', provider: 'llama.cpp', modes: ['chat'], karma: 1, ok: true, output: 'text' }];
@@ -98,9 +108,9 @@ ok('leaks catches a stray service field', leaks({ ...proj, services: { a: { name
   ok('an ai report names the process', ai.mode === 'ai' && ai.ai.includes('llama-server'));
   ok('a fresh report is not stale', ai.stale === false && ai.ageS === 0);
   ok('nothing published is null, never "idle"', standbyOf(null) === null);
-  const obs = observation({ verdict: 'alive', cycle: 4, misses: 0, reason: 'advanced' }, 5000, mining);
+  const obs = observationOf({ ref: 'jims', reachable: true, cycle: 4, standby: mining }, 5000);
   ok('the observation carries what the peer was doing', obs.standby.mode === 'mining');
-  ok('an observation without a report still says null', observation({ verdict: 'alive', cycle: 4, misses: 0 }, 5000).standby === null);
+  ok('an observation without a report still says null', observationOf({ ref: 'jims', reachable: true, cycle: 4 }, 5000).standby === null);
 }
 
 // ── the root role: who holds the pointer table ──

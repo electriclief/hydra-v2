@@ -126,6 +126,30 @@ async function record(entry) {
   } catch { }
 }
 
+/* ------------------------------------------------------- gate 2: events through the handler (:8126) */
+// A command that ran on a node is a fact about the LAN, so it belongs in the log, not only in data/runs.jsonl.
+// Declared once at boot, fired from the verb itself (both the answered and the refused path), fire-and-forget:
+// an unavailable handler must never fail a command that already succeeded on the node.
+const EVENTS_URL = (process.env.ACCESS_EVENTS ?? 'http://127.0.0.1:8126').replace(/\/+$/, '');
+const ACCESS_EVENTS = [
+  { name: 'access.run.executed', description: 'a command line was run on a node through this door, with its outcome and wall time' },
+];
+let emitFailures = 0;
+function emit(name, payload) {
+  void fetch(`${EVENTS_URL}/api/events/trigger`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, payload, source: 'process' }),
+    signal: AbortSignal.timeout(3000),
+  }).then((r) => { if (!r.ok) throw new Error(`http_${r.status}`); emitFailures = 0; })
+    .catch((e) => { emitFailures += 1; if (emitFailures === 1) console.log('event', name, `NOT delivered (${EVENTS_URL}): ${e.message}`); });
+}
+for (const ev of ACCESS_EVENTS) {
+  void fetch(`${EVENTS_URL}/api/events/declare`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(ev), signal: AbortSignal.timeout(3000),
+  }).catch(() => undefined);
+}
+
 function send(res, code, obj, type = 'application/json; charset=utf-8') {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
   res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
@@ -195,6 +219,7 @@ async function publishRun(entry) {
       const out = r.json || { ok: false, error: `HTTP ${r.status}: ${r.text.slice(0, 300)}` };
       await record({ at: new Date().toISOString(), node: node.ref, ip: node.ip, cmd: String(b.cmd).slice(0, 2000), exitCode: out.exitCode ?? null, ms: out.ms ?? null, roundTrip: Date.now() - t0, ok: Boolean(out.ok) });
       publishRun({ at: new Date().toISOString(), node: node.ref, cmd: String(b.cmd).slice(0, 300), ok: Boolean(out.ok), exitCode: out.exitCode ?? null, ms: out.ms ?? null }).catch(() => {});
+      emit('access.run.executed', { node: node.ref, ip: node.ip, cmd: String(b.cmd).slice(0, 300), ok: Boolean(out.ok), exitCode: out.exitCode ?? null, ms: out.ms ?? null, roundTrip: Date.now() - t0 });
       return send(res, 200, { ok: Boolean(out.ok), node: node.ref, ip: node.ip, ...out, roundTrip: Date.now() - t0 });
     } catch (err) {
       // A slow box (ReX answers a CIM query in ~38 s) can outlive this door's patience while the command still runs to
@@ -205,6 +230,7 @@ async function publishRun(entry) {
         : String(err.message || err);
       await record({ at: new Date().toISOString(), node: node.ref, ip: node.ip, cmd: String(b.cmd).slice(0, 2000), error, ok: false });
       publishRun({ at: new Date().toISOString(), node: node.ref, cmd: String(b.cmd).slice(0, 300), ok: false, error }).catch(() => {});
+      emit('access.run.executed', { node: node.ref, ip: node.ip, cmd: String(b.cmd).slice(0, 300), ok: false, error: String(error).slice(0, 300), stillRunning: slow });
       return send(res, slow ? 504 : 502, { ok: false, node: node.ref, ip: node.ip, error, stillRunning: slow });
     }
   }

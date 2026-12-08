@@ -14,6 +14,41 @@ import { fleetSummary, intentFor, matchRow } from './roster.js';
 
 export const SCHEMA_VERSION = 1;
 
+/**
+ * Take the verdicts the JUDGE published (`lan.verdicts.byRef`, written every 15 s by the LAN Phoenix entry
+ * `lan.ping.verdict`) and lay them over the facts this reader measured.
+ *
+ * Mirror no longer classifies. It says what it saw — {ref, reachable, cycle} — and repeats the judge's word; a peer
+ * the judge has not read yet is 'unknown' and says so, because a reader that guesses 'alive' is the second source of
+ * truth this cutover exists to delete. `cycle`/`misses`/`reason` come from the judge when it has them, because the
+ * judge is the one that knows how long a counter has stood still.
+ */
+export function applyVerdicts(peers = [], byRef = {}, opts = {}) {
+  // A judge that stopped beating leaves a word behind that is no longer true. A reader that repeats it forever is
+  // worse than a reader that says nothing, so staleness is turned into the SAME typed absence as 'never judged'.
+  const staleReason = opts.staleReason || null;
+  return peers.map((peer) => {
+    if (staleReason) {
+      return { ...peer, verdict: 'unknown', misses: null, reason: staleReason, since: null };
+    }
+    const judged = byRef[String(peer.ref)] || null;
+    if (!judged) {
+      return { ...peer, verdict: 'unknown', misses: null, reason: 'no judge reading yet', since: null };
+    }
+    return {
+      ...peer,
+      verdict: judged.verdict || 'unknown',
+      // the judge's cycle is the one it judged; ours is what we just measured — keep ours when the judge has none
+      cycle: typeof judged.cycle === 'number' ? judged.cycle : peer.cycle ?? null,
+      misses: typeof judged.misses === 'number' ? judged.misses : null,
+      reason: judged.reason ?? null,
+      since: judged.since ?? null,
+      lastAdvance: judged.lastAdvance ?? null,
+    };
+  });
+}
+
+
 export function lanJson({ self, peers = [], at = Date.now(), cycleOf = () => null, roster = null, selfIp = null, serverCycle = null }) {
   const nodes = [];
   if (self) nodes.push(view(self, 'self', at, cycleOf(self.ref), { roster, ip: selfIp }));
