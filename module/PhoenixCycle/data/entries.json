@@ -1,7 +1,30 @@
 {
   "version": 1,
-  "rev": 12,
+  "rev": 13,
   "entries": {
+    "doors.repair": {
+      "id": "doors.repair",
+      "owner": "PhoenixCycle",
+      "kind": "code",
+      "title": "re-raise any tabled door that died",
+      "trigger": {
+        "every": "5m"
+      },
+      "action": {
+        "http": "http://127.0.0.1:8125/api/repair",
+        "method": "POST",
+        "body": {
+          "graceMs": 180000,
+          "hourlyMs": 3600000
+        },
+        "timeoutMs": 120000
+      },
+      "lease_s": 150,
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-12-10T13:12:00.000Z",
+      "by": "operator"
+    },
     "session.debt": {
       "id": "session.debt",
       "owner": "operator",
