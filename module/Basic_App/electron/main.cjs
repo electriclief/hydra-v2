@@ -161,12 +161,28 @@ const POWERSHELL = process.env.HYDRA_POWERSHELL
   || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 // SHELF is <shelf>\module, so the shelf's own scripts live one level up.
 const SHELF_SCRIPTS = path.resolve(SHELF, '..', 'scripts');
+// THE REPAIR BEAT, AS A ROW (2026-12-10). It used to be a Hermes cron job every 5 minutes plus the
+// FleetWatchdog scheduled task — both invisible, both running while the window was closed. Measured: each
+// hidden raise booted a 31-door wave, Phoenix's TIC entries fired before their siblings listened, the wave
+// died inside a minute, and Tell Mom rang the phone 6-10 s later about failures it had itself caused. The
+// rule this row honours is in the comment above, and the check it runs is scripts/hydra-watchdog.mjs.
+const WATCH_NODE = process.env.HYDRA_NODE
+  || (fs.existsSync(path.join(process.env.LOCALAPPDATA || 'C:\\', 'hermes', 'node', 'node.exe'))
+    ? path.join(process.env.LOCALAPPDATA, 'hermes', 'node', 'node.exe')
+    : NODE);
 const WATCHDOG_TABLE = [
   {
     name: 'standby-guard',
     tag: 'watch',
     command: POWERSHELL,
     args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(SHELF_SCRIPTS, 'standby-guard.ps1')],
+    cwd: SHELF_SCRIPTS,
+  },
+  {
+    name: 'hydra-watchdog',
+    tag: 'watch',
+    command: WATCH_NODE,
+    args: [path.join(SHELF_SCRIPTS, 'hydra-watchdog.mjs')],
     cwd: SHELF_SCRIPTS,
   },
 ];

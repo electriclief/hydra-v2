@@ -42,6 +42,24 @@ const HOST = String(argOf('host', process.env.HOST || '0.0.0.0'));
 const GATE_PORT = Number(argOf('gate', process.env.AGENTBRIDGE_GATE_PORT || 8888));
 const STATE = String(process.env.AGENTBRIDGE_STATE || 'http://127.0.0.1:8127').replace(/\/$/, '');
 const ECHIDNA = String(process.env.AGENTBRIDGE_ECHIDNA || 'http://127.0.0.1:8138').replace(/\/$/, '');
+/* THE LOOP GUARD. Tier 2 asks Echidna a question, and her answer is itself an agent turn — which fires
+   post_llm_call, which posts /api/agent/complete, which asks her again. Measured 2026-12-07T18:03Z to
+   2026-12-10T06:47Z: 1,401 completes -> 3,798 tier-2 asks -> 1,401 tier-3 pages in ONE day's log, and the
+   session Echidna answers in (agent.json) had 33,760 messages, 9,411 OpenRouter calls and 875M cache-read
+   tokens. A question the door asked is not news, so a turn from HER OWN session publishes and stops there. */
+const ECHIDNA_SESSION_FILE = String(process.env.AGENTBRIDGE_ECHIDNA_SESSION
+  || path.join(__dirname, '..', '..', 'Echidna', 'data', 'agent.json'));
+let echidnaSessionCache = { at: 0, session: null };
+function echidnaSession() {
+  const now = Date.now();
+  if (now - echidnaSessionCache.at < 5000) return echidnaSessionCache.session;
+  let session = null;
+  try {
+    session = JSON.parse(fs.readFileSync(ECHIDNA_SESSION_FILE, 'utf8')).session || null;
+  } catch { /* no Echidna on this box: the guard is inert, not broken */ }
+  echidnaSessionCache = { at: now, session };
+  return session;
+}
 const DATA = path.join(__dirname, '..', 'data');
 const LOG = path.join(DATA, 'bridge.log');
 const CONSOLE_MAX = 400;
@@ -417,7 +435,14 @@ const server = http.createServer(async (req, res) => {
       user: String(body.user || '').slice(0, 2000),
     });
     log('complete', r.short, text.length, 'chars', 'turn', body.turn || '-', pub.ok ? 'published' : ('publish ' + (pub.error || pub.status)));
-    /* Tier 2 then Tier 3, in that order, after the completion is a fact. Not awaited: the turn is already over. */
+    /* Tier 2 then Tier 3, in that order, after the completion is a fact. Not awaited: the turn is already over.
+       A turn from Echidna's own session is the ANSWER to a tier-2 question, never a new thing to ask her about —
+       asking again is the feedback loop this guard exists to break (see ECHIDNA_SESSION_FILE above). */
+    const herOwnTurn = Boolean(body.session) && String(body.session) === echidnaSession();
+    if (herOwnTurn) {
+      log('complete', r.short, 'echidna own turn — tiers held (a question is not news)');
+      return sendJson(res, 200, { ok: true, gated: false, short: r.short, tier2: 'held_echidna', tier3: 'held_echidna', published: pub.ok });
+    }
     (async () => {
       try { await tier2(r, text); } catch (e) { log('tier2', r.short, 'failed', String(e && e.message || e)); }
       try { await tier3(r, text, body.model); } catch (e) { log('tier3', r.short, 'failed', String(e && e.message || e)); }
