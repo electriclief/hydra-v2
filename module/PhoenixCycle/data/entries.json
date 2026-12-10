@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rev": 13,
+  "rev": 14,
   "entries": {
     "doors.repair": {
       "id": "doors.repair",
@@ -23,6 +23,54 @@
       "enabled": true,
       "rev": 1,
       "updated_at": "2026-12-10T13:12:00.000Z",
+      "by": "operator"
+    },
+    "fleet.sweep.daily": {
+      "id": "fleet.sweep.daily",
+      "owner": "PhoenixCycle",
+      "kind": "code",
+      "title": "daily fleet sweep",
+      "trigger": {
+        "every": "24h"
+      },
+      "action": {
+        "tell": {
+          "severity": "note",
+          "subject": "Daily fleet sweep",
+          "body": "Sweep the fleet: every tabled door on 123, every node the LAN book knows about, and the provider the agent is pointed at. Report what answered and what did not, with numbers, then file anything broken as a ToT node. Do not start a door by hand and do not spend an agent turn per door.",
+          "wants": "run the sweep and report",
+          "dedupeKey": "phoenix:fleet.sweep.daily",
+          "by": "phoenix"
+        }
+      },
+      "lease_s": 120,
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-12-10T13:40:00.000Z",
+      "by": "operator"
+    },
+    "tot.worker": {
+      "id": "tot.worker",
+      "owner": "PhoenixCycle",
+      "kind": "code",
+      "title": "work the next train-of-thought node",
+      "trigger": {
+        "every": "30m"
+      },
+      "action": {
+        "tell": {
+          "severity": "note",
+          "subject": "ToT: one node",
+          "body": "The frontier is module/TrainOfThought/data/frontier.md. Take ONE node, work it in the session you are already in, and close it with a trail line. Never two in one run.",
+          "wants": "work one node",
+          "dedupeKey": "phoenix:tot.worker",
+          "by": "phoenix"
+        }
+      },
+      "lease_s": 120,
+      "enabled": true,
+      "rev": 1,
+      "updated_at": "2026-12-10T13:40:00.000Z",
       "by": "operator"
     },
     "session.debt": {
