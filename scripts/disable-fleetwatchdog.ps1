@@ -1,16 +1,20 @@
-# disable-fleetwatchdog.ps1 — one UAC prompt to retire the last invisible raiser.
+# disable-fleetwatchdog.ps1 -- one UAC prompt to retire the last invisible raiser.
 #
 # WHY: FleetWatchdog ran wscript.exe (window style 0) -> fleet-watchdog.cmd -> fleet_watchdog.py ->
 # phoenix_cycle.Phoenix().cycle() every 10 minutes, from logon, whether or not the Hydra window was open.
-# The operator's rule (2026-11-05, restated 2026-12-10) is that nothing runs while the app is closed and every
-# long-running thing is a ProcessWrapper row. The repair beat now lives in module/Basic_App/electron/main.cjs
-# as the `hydra-watchdog` row, which exists only while the window exists.
+# Operator rule (2026-11-05, restated 2026-12-10): nothing runs while the app is closed, and every long-running
+# thing is a ProcessWrapper row. Door repair is now the Phoenix Cycle entry doors.repair -> POST :8125/api/repair,
+# which ticks only while PhoenixCycle :8161 exists, and PhoenixCycle exists only while the window exists.
 #
 # The task carries a non-administrator principal, but its XML was written by an elevated context, so
 # Disable-ScheduledTask answers "Access is denied" unelevated. This script is the elevation.
 #
-# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\disable-fleetwatchdog.ps1
-# Or approve one prompt:  Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\AI\hydra-local\scripts\disable-fleetwatchdog.ps1'
+# ASCII ONLY ON PURPOSE. Windows PowerShell 5.1 decodes a BOM-less file as cp1252, so a UTF-8 em dash
+# (E2 80 94) becomes three characters and 0x94 is a curly closing quote. Inside a double-quoted string that
+# terminates the string early and the whole script fails to parse -- measured 2026-12-10: "The string is
+# missing the terminator" reported on the last line, with the real damage a Note two dozen lines above.
+#
+# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File C:\AI\hydra-local\scripts\disable-fleetwatchdog.ps1
 
 $ErrorActionPreference = 'Stop'
 $log = 'C:\AI\hydra-local\logs\autostart-retire.log'
@@ -24,7 +28,7 @@ $task = 'FleetWatchdog'
 try {
   $t = Get-ScheduledTask -TaskName $task -ErrorAction Stop
 } catch {
-  Note "$task not found — nothing to retire"
+  Note ($task + ' not found - nothing to retire')
   exit 0
 }
 
