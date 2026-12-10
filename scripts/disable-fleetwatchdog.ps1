@@ -50,4 +50,6 @@ foreach ($p in $strays) {
 }
 if (-not $strays) { Note 'no in-flight tick' }
 
-Note "verify: (Get-ScheduledTask -TaskName $task).State  ->  Disabled"
+$after = (Get-ScheduledTask -TaskName $task).State
+Note ('verify: ' + $task + ' state is ' + $after)
+if ($after -ne 'Disabled') { Note 'NOT DISABLED - the task is still armed'; exit 1 }
