@@ -290,6 +290,12 @@ async function errors(since) {
 /** One event per NEW failure — Echidna subscribes; the entry's declared fix rides along. */
 const seen = new Set();
 async function notifyFailures() {
+  // THE CONTROLLER HAS ITS OWN 60 s POLL. Pausing the engine's beat is not enough: this door reads old receipts and
+  // would keep posting cards/events for failures the operator has already paused. Read the engine's gate first.
+  const gate = await engine('GET', '/health');
+  if (gate.ok && gate.body && gate.body.paused === true) {
+    return { ok: true, skipped: 'engine paused', count: 0 };
+  }
   const e = await errors(null);
   for (const row of e.errors) {
     const key = sha(`${row.id}|${row.at}|${row.outcome}|${row.detail}`);

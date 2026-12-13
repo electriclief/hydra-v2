@@ -51,12 +51,23 @@
   .err{color:var(--bad)}
   .empty{color:var(--dim);padding:24px 6px;text-align:center}
   .foot{color:var(--faint);font-size:11px;padding:6px 2px 0}
+  /* THE OPERATOR GATE. Boot chunks still run while paused; the 10-minute ticks and their failure tells do not. */
+  .pausebar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:7px;font-size:12.5px}
+  .pausebar label{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink);white-space:nowrap}
+  .pausebar input{accent-color:var(--warn);width:15px;height:15px;margin:0}
+  .pauseState{color:var(--dim);font-size:11.5px;overflow-wrap:anywhere}
+  .pauseState.paused{color:var(--warn);font-weight:600}
+  .pauseState.live{color:var(--ok)}
 </style>
 </head>
 <body>
 <header>
   <h1>Phoenix Cycle <span class="tier" id="tier">—</span></h1>
   <div class="sub" id="sub">reading the registry…</div>
+  <div class="pausebar">
+    <label><input type="checkbox" id="pauseToggle" aria-label="Pause the ten-minute cycle"> Pause 10-minute cycle</label>
+    <span class="pauseState" id="pauseState">reading pause state…</span>
+  </div>
 </header>
 <main>
   <ul id="rows"><li class="empty">loading…</li></ul>
@@ -68,6 +79,7 @@
   var subEl = document.getElementById('sub');
   var footEl = document.getElementById('foot');
   var busy = null;           // the id whose run is in flight, so the list does not redraw over the receipt
+  var pauseBusy = false;     // a pause request is in flight; never let the 10 s poll fight the checkbox
   var receipts = {};         // id -> the last receipt this page printed, kept across refreshes
   var timer = null;
 
@@ -105,12 +117,26 @@
 
   function draw(data) {
     var rows = data.rows || [];
+    var paused = data.paused === true;
+    var pauseEl = document.getElementById('pauseToggle');
+    if (pauseEl && !pauseBusy) {
+      pauseEl.checked = paused;
+      pauseEl.disabled = false;
+    }
+    var stateEl = document.getElementById('pauseState');
+    if (stateEl) {
+      stateEl.textContent = paused
+        ? 'PAUSED — boot still runs; ticks and tick notifications are off'
+        : 'running — tick every ' + (data.everyMin || 10) + ' min';
+      stateEl.className = 'pauseState ' + (paused ? 'paused' : 'live');
+    }
+    document.body.classList.toggle('paused', paused);
     // WHICH CYCLE THIS IS, in the header, from the door's own answer - never a hardcoded word in the page: the same file
     // is served by the node book (:8146) and the LAN book (:8149), so a fixed label would be wrong on one of them.
     var scope = data.scope === 'lan' ? 'LAN LEVEL' : 'NODE LEVEL';
     var tierEl = document.getElementById('tier');
     if (tierEl) tierEl.textContent = '— ' + scope;
-    document.title = 'Phoenix Cycle — ' + scope;
+    document.title = 'Phoenix Cycle — ' + scope + (paused ? ' — PAUSED' : '');
     var boots = rows.filter(function (r) { return r.runs === 'boot'; }).length;
     var tics = rows.filter(function (r) { return r.runs === 'tic'; }).length;
     subEl.innerHTML = '<b>' + esc(scope) + '</b>' +
@@ -118,6 +144,7 @@
       ' · <b>' + rows.length + '</b> entr' + (rows.length === 1 ? 'y' : 'ies') +
       ' · <b>' + (data.enabled != null ? data.enabled : rows.filter(function (r) { return r.enabled; }).length) + '</b> on the clock' +
       ' · <b>' + boots + '</b> boot · <b>' + tics + '</b> tic' +
+      (paused ? ' · <b class="err">PAUSED</b>' : '') +
       (data.running ? ' · <b>running ' + esc(data.running.id) + '</b>' : '');
     if (!rows.length) {
       rowsEl.innerHTML = '<li class="empty">no entries registered in the ' + esc(scope) + ' book — a fresh install has no upkeep, and that is correct</li>';
@@ -173,6 +200,30 @@
       })
       .then(function () { busy = null; load(); });
   }
+
+  function setPause(want, input) {
+    if (pauseBusy) return;
+    pauseBusy = true;
+    input.disabled = true;
+    fetch('/api/pause', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paused: want, by: 'operator' }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (body) {
+        if (!body.ok) throw new Error(body.error || 'pause refused');
+      })
+      .catch(function (e) {
+        input.checked = !want;
+        var stateEl = document.getElementById('pauseState');
+        if (stateEl) { stateEl.textContent = 'pause change failed: ' + e.message; stateEl.className = 'pauseState err'; }
+      })
+      .then(function () { pauseBusy = false; load(); });
+  }
+
+  var pauseToggle = document.getElementById('pauseToggle');
+  if (pauseToggle) pauseToggle.addEventListener('change', function () { setPause(this.checked, this); });
 
   rowsEl.addEventListener('click', function (ev) {
     var btn = ev.target.closest('button[data-run]');

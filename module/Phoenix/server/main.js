@@ -41,6 +41,10 @@ const RECEIPTS = path.join(DATA, 'receipts');
 // node's own update - but do not ask the same question every ten minutes. A version changes a few times a day at most,
 // so a remembered answer is good until the node is asked to update or the memory ages out.
 const VERSIONS = path.join(DATA, 'versions.json');
+// PAUSE IS AN OPERATOR GATE, NOT AN ENTRY. A paused cycle still boots (boot chunks are the start sequence), but it
+// runs no `every` row, no fast-lane timer and therefore emits no tick-failure notifications. Persisted per instance so
+// a restart cannot quietly resume a paused book.
+const PAUSE = path.join(DATA, 'paused.json');
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -133,6 +137,26 @@ function buildInfo() {
 }
 const BUILD = buildInfo();
 const nowIso = () => new Date().toISOString();
+
+// Read once at import, then only through the pause route: a beat and a toggle must never disagree about the gate.
+function readPauseFile() {
+  const raw = readJson(PAUSE, null);
+  return { paused: raw?.paused === true, at: raw?.at || null, by: raw?.by || null };
+}
+let pauseState = readPauseFile();
+let paused = pauseState.paused;
+
+function setPaused(value, by) {
+  pauseState = { paused: value === true, at: nowIso(), by: String(by || 'operator').slice(0, 60) };
+  paused = pauseState.paused;
+  try {
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.writeFileSync(PAUSE, JSON.stringify(pauseState, null, 2));
+  } catch (error) {
+    log(`pause write failed: ${error.message}`);
+  }
+  return pauseState;
+}
 
 fs.mkdirSync(RECEIPTS, { recursive: true });
 
@@ -621,11 +645,14 @@ async function publishState(beat) {
     beatId: beat.beatId ?? null,
     // governed: the beat this node was given, and who gave it - so "one clock" is visible in the state, not inferred
     governor: beat.governor ?? null,
+    paused,
+    pausedAt: pauseState.at,
+    pausedBy: pauseState.by,
     entries: entries.length, ran: beat.ran, reason: beat.reason,
     // repaired is its own outcome: something broke and Phoenix fixed it - that is not a failure, and it is not silence
     failed: (beat.receipts || []).filter((r) => !['ok', 'repaired'].includes(r.outcome)).length,
     repaired: (beat.receipts || []).filter((r) => r.outcome === 'repaired').length,
-    nextAt: new Date(Date.now() + Math.max(0, EVERY_MIN * 60000 - (Date.now() - lastBeatAt))).toISOString(),
+    nextAt: paused ? null : new Date(Date.now() + Math.max(0, EVERY_MIN * 60000 - (lastBeatAt ? Date.now() - lastBeatAt : 0))).toISOString(),
     source: 'Phoenix',
   };
   // the LAN receipt carries the governed call: which children answered, which were absent, and on which beat they ran
@@ -753,6 +780,12 @@ async function beat(reason = 'timer', opts = {}) {
   if (manualRun) {
     log(`beat (${reason}) skipped: manual run of ${manualRun.id} holds the door since ${manualRun.startedAt}`);
     return { skipped: true, because: `manual run of ${manualRun.id} in flight`, ran: 0, receipts: [] };
+  }
+  // PAUSED MEANS OFF THE CLOCK, NOT OFF THE DOOR. Boot chunks already ran; every tick, fast-lane judge and failure tell
+  // stands down until the operator resumes. Manual /api/run stays available as the explicit override.
+  if (paused) {
+    log(`beat (${reason}) skipped: cycle paused by ${pauseState.by || 'operator'} at ${pauseState.at || 'unknown'}`);
+    return { skipped: true, because: 'paused', paused: true, ran: 0, receipts: [] };
   }
   // A governed beat carries the PARENT's id, so the child's receipt and the LAN's receipt name the same beat. Only a
   // self-started beat mints a new one.
@@ -913,10 +946,12 @@ const server = http.createServer(async (req, res) => {
         scopeLabel: SCOPE_LABEL,
         book: path.relative(MODULE, DATA).replace(/\\/g, '/'),
         everyMin: EVERY_MIN,
+        paused,
+        pause: pauseState,
         entries: entries.length,
         enabled: entries.filter((e) => e.enabled !== false).length,
         beats: beatCount,
-        nextBeatInMs: nextIn,
+        nextBeatInMs: paused ? null : (lastBeatAt ? nextIn : EVERY_MIN * 60000),
         beatId: lastBeat?.beatId ?? null,
         // who is running this node's clock, and whether our own timer is standing down because of it
         governed: (GOVERNOR || lastGovernedAt) ? {
@@ -972,6 +1007,7 @@ const server = http.createServer(async (req, res) => {
       }));
       sendJson(res, 200, {
         ok: true, scope: SCOPE, scopeLabel: SCOPE_LABEL, book: path.relative(MODULE, DATA).replace(/\\/g, '/'),
+        paused, pause: pauseState, everyMin: EVERY_MIN,
         count: rows.length, enabled: rows.filter((r) => r.enabled).length, running: manualRun, rows,
       });
       return;
@@ -1014,6 +1050,31 @@ const server = http.createServer(async (req, res) => {
       entry.enabled = payload.enabled !== false;
       fs.writeFileSync(REGISTRY, JSON.stringify(raw, null, 2));
       sendJson(res, 200, { ok: true, entry });
+      return;
+    }
+
+    // PAUSE / RESUME. One operator gate per instance. Boot chunks are intentionally outside it: a paused cycle still
+    // starts the doors its boot sequence names, but no `every` row, fast-lane judge or tick-failure tell runs.
+    if (p === '/api/pause' && method === 'POST') {
+      const payload = JSON.parse((await readBody(req)) || '{}');
+      const want = typeof payload.paused === 'boolean' ? payload.paused : !paused;
+      const by = String(payload.by || 'operator').slice(0, 60);
+      setPaused(want, by);
+      armFastLane();
+      log(`cycle ${paused ? 'PAUSED' : 'resumed'} by ${by}`);
+      // A pause is a fact the board should see, not a page-only toggle. This is a State write, never a Tell Mom call.
+      try {
+        if (STATE_URL) {
+          await publishState({
+            at: nowIso(), reason: paused ? 'paused' : 'resumed', beatId: null, governor: null,
+            beat: beatCount, entries: loadRegistry().length, ran: 0, receipts: [],
+          });
+        }
+      } catch (error) { log(`pause publish failed: ${error.message}`); }
+      sendJson(res, 200, {
+        ok: true, paused, pause: pauseState,
+        nextBeatInMs: paused ? null : (lastBeatAt ? Math.max(0, EVERY_MIN * 60000 - (Date.now() - lastBeatAt)) : EVERY_MIN * 60000),
+      });
       return;
     }
 
@@ -1324,7 +1385,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    sendJson(res, 404, { ok: false, error: 'no such path', paths: ['/', '/health', '/api/entries', '/api/run/:id', '/api/register', '/api/unregister', '/api/enable', '/api/tick', '/api/receipts', '/api/version/sync', '/api/version/memory'] });
+    sendJson(res, 404, { ok: false, error: 'no such path', paths: ['/', '/health', '/api/entries', '/api/run/:id', '/api/register', '/api/unregister', '/api/enable', '/api/pause', '/api/tick', '/api/receipts', '/api/version/sync', '/api/version/memory'] });
   } catch (error) {
     sendJson(res, 400, { ok: false, error: error.message });
   }
@@ -1363,7 +1424,22 @@ function fastLaneWant() {
   return want;
 }
 
+function clearFastLane(why) {
+  for (const [id, cur] of [...fastTimers]) {
+    clearInterval(cur.timer);
+    fastTimers.delete(id);
+    fastIds.delete(id);
+    log(`fast lane: ${id} disarmed (${why})`);
+  }
+}
+
 function armFastLane() {
+  // A paused book has no sub-minute timers either: the 15 s LAN judge is exactly the kind of tick the operator is
+  // pausing. Resume re-arms from the registry without restarting the door.
+  if (paused) {
+    if (fastTimers.size) clearFastLane('cycle paused');
+    return;
+  }
   const want = fastLaneWant();
   for (const [id, cur] of [...fastTimers]) {
     if (!want.has(id)) {
@@ -1381,6 +1457,7 @@ function armFastLane() {
     // the tick lands at 14 997 ms of a 15 000 ms interval, `due()` says no, and the row runs every SECOND tick — a
     // cadence silently halved (measured: 30 s gaps on a declared 15 s row before this offset).
     const timer = setInterval(async () => {
+      if (paused) return;                          // a paused book has no fast lane
       if (manualRun) return;                       // a click holds the door; that run covers this tick
       const entry = loadRegistry().find((e) => e.id === id);
       if (!entry || entry.enabled === false) return;

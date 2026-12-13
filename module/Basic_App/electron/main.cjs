@@ -72,7 +72,7 @@ const DOOR_TABLE = [
   { key: 'services',  dir: 'Services',        port: 8128 },
   { key: 'rm',        dir: 'ResourceManager', port: 8129 },
   { key: 'join',      dir: 'Join',            port: 8131 },
-  { key: 'scheduler', dir: 'Scheduler',       port: 8132 },
+  { key: 'scheduler', dir: 'Scheduler',       port: 8132, args: ['--runner', 'local'] },
   { key: 'menu',      dir: 'Menu',            port: 8133 },
   { key: 'sessiondiary', dir: 'SessionDiary', port: 8134, args: ['--scan', '120'] },
   { key: 'thoughts', dir: 'TrainOfThought', port: 8135 },
