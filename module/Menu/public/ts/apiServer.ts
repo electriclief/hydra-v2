@@ -12,6 +12,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fetchRows, type MenuRow } from './catalog.js';
 import { readModels, readNodeConfig } from './models.js';
 import { renderAdvert, renderInputs, renderNotice } from './page.js';
@@ -21,6 +23,9 @@ import { buildNodeTree, treeText, type NodeTree } from './nodeTree.js';
 
 /** public/ — the static page lives here, so a page edit needs no build and no restart. */
 const PUBLIC_DIR = path.resolve(fileURLToPath(new URL('../..', import.meta.url)), 'public');
+/** the shelf root: module/Menu/public -> module/Menu -> module -> hydra-local. check-update.mjs lives in scripts/. */
+const SHELF_ROOT = path.resolve(PUBLIC_DIR, '..', '..', '..');
+const execFileAsync = promisify(execFile);
 
 export interface MenuApiOptions {
   port: number;
@@ -396,12 +401,72 @@ export async function startApiServer(options: MenuApiOptions): Promise<RunningMe
         return;
       }
 
+      // --- CHECK FOR UPDATE: the Menu's control. Runs scripts/check-update.mjs for THIS node, publishes the same
+      // node.<ref>.update branch the daily check writes, and answers the report so the page shows local vs origin,
+      // behind/ahead and the dirty count. One short-lived child per click; nothing is left running.
+      if (method === 'POST' && p === '/api/update-check') {
+        const script = path.join(SHELF_ROOT, 'scripts', 'check-update.mjs');
+        let report: Record<string, unknown> | null = null;
+        let failMsg: string | null = null;
+        try {
+          const { stdout } = await execFileAsync(process.execPath, [script, '--json'], {
+            cwd: SHELF_ROOT, timeout: 60_000, maxBuffer: 1024 * 1024,
+          });
+          report = JSON.parse(stdout) as Record<string, unknown>;
+        } catch (e) {
+          const err = e as { code?: number; stdout?: string; stderr?: string; message?: string };
+          // exit 10 = update available: a good answer, not a failure
+          if (err.code === 10 && err.stdout) {
+            try { report = JSON.parse(err.stdout) as Record<string, unknown>; } catch { report = null; }
+          }
+          if (!report) failMsg = String(err.stderr || err.message || 'check-update failed').trim().split('\n')[0];
+        }
+        if (!report) {
+          sendJson(res, 502, { ok: false, error: { code: 'update_check_failed', message: failMsg || 'check-update gave no report' } });
+          return;
+        }
+        // publish the verdict so the node tree (and every other reader of State) sees it without a second call
+        let published = false;
+        let ref: string | null = null;
+        try {
+          const nodeJson = JSON.parse(fs.readFileSync(nodeFile, 'utf8').replace(/^\uFEFF/, '')) as { ref?: unknown };
+          ref = typeof nodeJson.ref === 'string' ? nodeJson.ref : null;
+        } catch { /* no node.json: still answer the report */ }
+        if (ref) {
+          const payload = {
+            at: report.at ?? new Date().toISOString(),
+            repo: report.repo ?? null,
+            branch: report.branch ?? null,
+            local: report.local ?? null,
+            remote: report.remote ?? null,
+            behind: report.behind ?? null,
+            ahead: report.ahead ?? null,
+            dirty: report.dirty ?? null,
+            dirtyFiles: report.dirtyFiles ?? null,
+            updateAvailable: report.updateAvailable ?? null,
+            verdict: report.updateAvailable === true ? 'update-available' : (report.ok === true ? 'up-to-date' : 'unknown'),
+            note: report.note ?? null,
+          };
+          try {
+            const r = await fetch(`${stateUrl}/api/state/register`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ name: `node.${ref}.update`, owner: 'menu', content: payload }),
+              signal: AbortSignal.timeout(5000),
+            });
+            published = r.ok;
+          } catch { /* State down: the answer still carries the report */ }
+        }
+        sendJson(res, 200, { ok: true, report, published });
+        return;
+      }
+
       sendJson(res, 404, {
         error: {
           code: 'no_route',
           message: `nothing at ${method} ${p} — the routes are / (the tree), /api/menu, /advert/:name, `
             + '/inputs/:name, /api/models/:name, /api/runs/:name, /api/gpu, POST /api/run, /api/jobs, '
-            + '/api/jobs/:id, POST /api/jobs/:id/cancel and /health',
+            + 'POST /api/update-check, /api/jobs/:id, POST /api/jobs/:id/cancel and /health',
         },
       });
     })().catch((err: unknown) => {

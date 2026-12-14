@@ -244,6 +244,35 @@ async function ensureMiningPublisher() {
   }
 }
 
+async function ensureUpdateDaily() {
+  // The daily self-update check is a ProcessWrapper row, not a loose background process: one row named update-daily,
+  // raised from this table so a headless relaunch keeps it (main.cjs's WATCHDOG_TABLE carries the same row).
+  try {
+    const rows = await (await fetch(`${DOORS.pwUrl}/api/processes`)).json();
+    const running = (rows.processes ?? []).some((r) => r.name === 'update-daily' && !['exited', 'failed', 'killed'].includes(r.life));
+    if (running) {
+      log('[shelf] update-daily already running');
+      return;
+    }
+    const root = path.resolve(MODULE, '..');
+    const r = await fetch(`${DOORS.pwUrl}/api/processes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'update-daily',
+        tag: 'watch',
+        command: NODE,
+        args: [path.join(root, 'scripts', 'update-daily.mjs')],
+        cwd: root,
+      }),
+    });
+    if (!r.ok) throw new Error(`POST /api/processes -> ${r.status}`);
+    log('[shelf] update-daily raised');
+  } catch (e) {
+    log(`[shelf] update-daily not raised: ${e.message}`);
+  }
+}
+
 async function main() {
   // --repair: a shelf is already serving and one or more doors died. Launch only the missing ones through
   // ProcessWrapper, then exit - do NOT hold a second shelf and do NOT bind Basic_App (8130 is taken).
@@ -370,6 +399,8 @@ async function main() {
 
   // the monitor carries the mining line because the node says it mines — not because someone deployed a script here
   await ensureMiningPublisher();
+  // the daily self-update check is a row too: visible in ProcessWrapper, published node.<ref>.update, dies with the shelf
+  await ensureUpdateDaily();
 
   const { createBasicServer } = await import(pathToFileURL(path.join(MODULE, 'Basic_App/public/js/basicServer.js')).href);
   const ehMod = await import(pathToFileURL(path.join(MODULE, 'Event_Handler/Event_Handler_module.js')).href);

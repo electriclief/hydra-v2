@@ -560,6 +560,13 @@
   .nodes .bar { display: inline-block; width: 72px; height: 5px; border-radius: 3px; background: #232936; vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .nodes .bar i { display: block; height: 100%; background: var(--accent); }
   .nodes .counts { padding: 0 2px 6px; font-size: 12px; color: var(--muted); }
+  .nodes .updbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 2px 6px; font-size: 12px; color: var(--muted); }
+  .nodes .updbar button { font: 11px/1.5 inherit; padding: 2px 8px; border: 1px solid #3a4b65; border-radius: 6px; background: #1b2230; color: var(--accent); cursor: pointer; }
+  .nodes .updbar button:hover { background: #24303f; border-color: var(--accent); }
+  .nodes .updbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .nodes .updbar button:disabled { opacity: .5; cursor: default; }
+  .nodes .upd { color: #9ad39a; }
+  .nodes .upd.behind { color: #e0c27a; }
   /* the node line opens onto its service list: the portal's disclosure, in the tree's own dress. The whole list is
      rebuilt on every poll, so the page remembers which rows were open by ref (see OPEN in the tree script). */
   .nodes details.fold > summary { list-style: none; cursor: pointer; position: relative; padding-left: 11px; }
@@ -617,7 +624,9 @@
     <section id="nodes" aria-label="The node tree">
       <h2 class="tree-heading">The <b>tree</b></h2>
       <p class="hint">every node, what it is running, what it is waiting as — parsed from State, never probed</p>
-      <div class="nodes" id="node-box"><div class="counts" id="node-counts">reading state…</div><ul class="nodes" id="node-list"></ul></div>
+      <div class="nodes" id="node-box"><div class="counts" id="node-counts">reading state…</div>
+        <div class="updbar" id="node-update"><button type="button" id="update-check" title="run scripts/check-update.mjs for this node">Check for update</button><span id="update-result">no update check yet</span></div>
+        <ul class="nodes" id="node-list"></ul></div>
     </section>
     <h1 class="tree-heading">Local AI <b>menu</b></h1>
     <p class="hint">Hover or ↑ ↓ to read an advert · <b>click</b> to open its inputs · <b>arrow</b> opens the models</p>
@@ -1742,6 +1751,8 @@
 (function () {
   var counts = document.getElementById('node-counts');
   var list = document.getElementById('node-list');
+  var updBtn = document.getElementById('update-check');
+  var updOut = document.getElementById('update-result');
   if (!counts || !list) return;
   var busy = false;
 
@@ -1755,6 +1766,24 @@
     if (s < 90) return Math.round(s) + 's ago';
     if (s < 5400) return Math.round(s / 60) + 'm ago';
     return Math.round(s / 3600) + 'h ago';
+  }
+
+  /* One line for a node's published git verdict (node.<ref>.update): local vs origin, behind/ahead, dirty count. */
+  function updText(u) {
+    if (!u) return '';
+    if (u.verdict === 'check-failed') return 'check failed' + (u.note ? ': ' + u.note : '');
+    var bits = [];
+    bits.push('local ' + (u.local || '?') + ' → origin ' + (u.remote || '?'));
+    if (u.behind != null) bits.push('behind ' + u.behind);
+    if (u.ahead != null) bits.push('ahead ' + u.ahead);
+    if (u.dirtyFiles != null) bits.push('dirty ' + u.dirtyFiles + ' file' + (u.dirtyFiles === 1 ? '' : 's'));
+    return bits.join(' · ');
+  }
+
+  function updAge(u) {
+    if (!u || !u.at) return '';
+    var t = Date.parse(u.at);
+    return isFinite(t) ? ' · checked ' + ago(Math.max(0, (Date.now() - t) / 1000)) : '';
   }
 
   /* Which nodes the operator has opened. The whole list is rebuilt every 4 s; without this a dropdown would close
@@ -1802,6 +1831,10 @@
         (n.services.list && n.services.list.length ? ' · open for the list' : '') + '</div>';
     }
     if (!n.up && n.seenAgeS != null) html += '<div class="sub">last checked ' + ago(n.seenAgeS) + (n.misses ? ' · ' + n.misses + ' misses' : '') + '</div>';
+    if (n.update) {
+      html += '<div class="sub"><span class="upd' + (n.update.updateAvailable ? ' behind' : '') + '">update: ' + esc(updText(n.update))
+        + (n.update.updateAvailable ? ' — UPDATE AVAILABLE' : '') + '</span>' + esc(updAge(n.update)) + '</div>';
+    }
     var list = (n.services && n.services.list) || [];
     if (!list.length) return '<li>' + html + '</li>';
     return '<li><details class="fold" data-ref="' + esc(n.ref) + '"' + (OPEN[n.ref] ? ' open' : '') + '>'
@@ -1817,8 +1850,48 @@
     }
     counts.textContent = tree.counts.up + '/' + tree.counts.nodes + ' nodes up · ' +
       tree.counts.running + ' processes · ' + tree.counts.servicesReady + '/' + tree.counts.services + ' services ready';
+    if (updOut) {
+      var self = null;
+      for (var i = 0; i < tree.nodes.length; i++) if (tree.nodes[i].self) { self = tree.nodes[i]; break; }
+      if (self && self.update) {
+        updOut.textContent = (self.update.updateAvailable ? 'UPDATE AVAILABLE — ' : '')
+          + updText(self.update) + updAge(self.update);
+      } else {
+        updOut.textContent = 'no update check yet';
+      }
+    }
     list.innerHTML = tree.nodes.map(row).join('');
   }
+
+  if (updBtn) updBtn.addEventListener('click', function () {
+    updBtn.disabled = true;
+    var old = updBtn.textContent;
+    updBtn.textContent = 'checking…';
+    fetch('/api/update-check', { method: 'POST' })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (x) {
+        updBtn.disabled = false;
+        updBtn.textContent = old;
+        if (!x.body || !x.body.ok) {
+          updOut.textContent = 'check failed: ' + ((x.body && x.body.error && x.body.error.message) || ('HTTP ' + x.status));
+          return;
+        }
+        var rep = x.body.report || {};
+        updOut.textContent = (rep.updateAvailable ? 'UPDATE AVAILABLE — ' : (rep.ok ? 'up to date — ' : ''))
+          + updText({
+            local: rep.local && rep.local.short, remote: rep.remote && rep.remote.short,
+            behind: rep.behind, ahead: rep.ahead, dirtyFiles: rep.dirtyFiles,
+            updateAvailable: rep.updateAvailable, verdict: rep.verdict,
+          }) + ' · just checked';
+        busy = false;
+        poll();
+      })
+      .catch(function (err) {
+        updBtn.disabled = false;
+        updBtn.textContent = old;
+        updOut.textContent = 'check failed: ' + String(err && err.message || err);
+      });
+  });
 
   /* toggle does not bubble, so it is caught on the way down. The ref is the key: the element is rebuilt every poll
      and a rebuilt element cannot remember anything, but the ref survives. */

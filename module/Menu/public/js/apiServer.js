@@ -2,11 +2,15 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { fetchRows } from "./catalog.js";
 import { readModels, readNodeConfig } from "./models.js";
 import { renderAdvert, renderInputs, renderNotice } from "./page.js";
 import { buildNodeTree, treeText } from "./nodeTree.js";
 const PUBLIC_DIR = path.resolve(fileURLToPath(new URL("../..", import.meta.url)), "public");
+const SHELF_ROOT = path.resolve(PUBLIC_DIR, "..", "..", "..");
+const execFileAsync = promisify(execFile);
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(body, null, 2));
@@ -302,10 +306,72 @@ async function startApiServer(options) {
         });
         return;
       }
+      if (method === "POST" && p === "/api/update-check") {
+        const script = path.join(SHELF_ROOT, "scripts", "check-update.mjs");
+        let report = null;
+        let failMsg = null;
+        try {
+          const { stdout } = await execFileAsync(process.execPath, [script, "--json"], {
+            cwd: SHELF_ROOT,
+            timeout: 6e4,
+            maxBuffer: 1024 * 1024
+          });
+          report = JSON.parse(stdout);
+        } catch (e) {
+          const err = e;
+          if (err.code === 10 && err.stdout) {
+            try {
+              report = JSON.parse(err.stdout);
+            } catch {
+              report = null;
+            }
+          }
+          if (!report) failMsg = String(err.stderr || err.message || "check-update failed").trim().split("\n")[0];
+        }
+        if (!report) {
+          sendJson(res, 502, { ok: false, error: { code: "update_check_failed", message: failMsg || "check-update gave no report" } });
+          return;
+        }
+        let published = false;
+        let ref = null;
+        try {
+          const nodeJson = JSON.parse(fs.readFileSync(nodeFile, "utf8").replace(/^\uFEFF/, ""));
+          ref = typeof nodeJson.ref === "string" ? nodeJson.ref : null;
+        } catch {
+        }
+        if (ref) {
+          const payload = {
+            at: report.at ?? (/* @__PURE__ */ new Date()).toISOString(),
+            repo: report.repo ?? null,
+            branch: report.branch ?? null,
+            local: report.local ?? null,
+            remote: report.remote ?? null,
+            behind: report.behind ?? null,
+            ahead: report.ahead ?? null,
+            dirty: report.dirty ?? null,
+            dirtyFiles: report.dirtyFiles ?? null,
+            updateAvailable: report.updateAvailable ?? null,
+            verdict: report.updateAvailable === true ? "update-available" : report.ok === true ? "up-to-date" : "unknown",
+            note: report.note ?? null
+          };
+          try {
+            const r = await fetch(`${stateUrl}/api/state/register`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ name: `node.${ref}.update`, owner: "menu", content: payload }),
+              signal: AbortSignal.timeout(5e3)
+            });
+            published = r.ok;
+          } catch {
+          }
+        }
+        sendJson(res, 200, { ok: true, report, published });
+        return;
+      }
       sendJson(res, 404, {
         error: {
           code: "no_route",
-          message: `nothing at ${method} ${p} \u2014 the routes are / (the tree), /api/menu, /advert/:name, /inputs/:name, /api/models/:name, /api/runs/:name, /api/gpu, POST /api/run, /api/jobs, /api/jobs/:id, POST /api/jobs/:id/cancel and /health`
+          message: `nothing at ${method} ${p} \u2014 the routes are / (the tree), /api/menu, /advert/:name, /inputs/:name, /api/models/:name, /api/runs/:name, /api/gpu, POST /api/run, /api/jobs, POST /api/update-check, /api/jobs/:id, POST /api/jobs/:id/cancel and /health`
         }
       });
     })().catch((err) => {

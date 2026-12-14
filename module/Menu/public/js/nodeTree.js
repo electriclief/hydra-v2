@@ -83,6 +83,24 @@ function minerOf(content) {
     source: typeof content.source === "string" ? content.source : null
   };
 }
+function updateOf(content) {
+  if (!content) return null;
+  const local = asObject(content.local);
+  const remote = asObject(content.remote);
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+  return {
+    at: typeof content.at === "string" ? content.at : null,
+    local: typeof local?.short === "string" ? local.short : null,
+    remote: typeof remote?.short === "string" ? remote.short : null,
+    behind: num(content.behind),
+    ahead: num(content.ahead),
+    dirty: typeof content.dirty === "boolean" ? content.dirty : null,
+    dirtyFiles: num(content.dirtyFiles),
+    updateAvailable: typeof content.updateAvailable === "boolean" ? content.updateAvailable : null,
+    verdict: typeof content.verdict === "string" ? content.verdict : null,
+    note: typeof content.note === "string" ? content.note : typeof content.error === "string" ? content.error : null
+  };
+}
 function minerDoing(m) {
   const bits = [m.algo ?? "mining", m.hashrate, m.accepted !== null ? `${m.accepted} accepted` : null, m.miner].filter(Boolean);
   return { kind: "mining", label: bits[0] ?? "mining", detail: bits.slice(1).join(" \xB7 ") || null };
@@ -232,6 +250,7 @@ async function readNode(fetchImpl, opts) {
       misses: typeof observed?.misses === "number" ? observed.misses : null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
+      update: null,
       doing: reads && miner ? minerDoing(miner) : miner ? { kind: "unknown", label: "no miner answer", detail: miner.why } : { kind: "unknown", label: "no answer", detail: null },
       progress: reads && miner ? minerProgress(miner, now) : null,
       miner,
@@ -243,7 +262,7 @@ async function readNode(fetchImpl, opts) {
   }
   const has = (suffix) => list.paths.has(`node.${ref}.${suffix}`);
   const read = async (suffix) => has(suffix) ? pull(fetchImpl, base, `node.${ref}.${suffix}`, timeoutMs) : null;
-  const [id, cycle, scheduler, standby, idle, services, shelf, build, progress, active, summary] = await Promise.all([
+  const [id, cycle, scheduler, standby, idle, services, shelf, build, update, progress, active, summary] = await Promise.all([
     read("id"),
     read("cycle"),
     read("scheduler"),
@@ -252,6 +271,7 @@ async function readNode(fetchImpl, opts) {
     read("services"),
     read("shelf"),
     read("build"),
+    read("update"),
     read("progress"),
     read("active"),
     list.paths.has("pm.summary") ? pull(fetchImpl, base, "pm.summary", timeoutMs) : null
@@ -293,6 +313,7 @@ async function readNode(fetchImpl, opts) {
       rev: typeof build?.rev === "string" ? build.rev : null,
       dirty: typeof build?.dirty === "boolean" ? build.dirty : null
     },
+    update: updateOf(update),
     doing,
     progress: mining && miner ? minerProgress(miner, now) : baseProgress,
     miner,
@@ -365,6 +386,7 @@ async function buildNodeTree(options) {
           misses: null,
           heartbeatAgeS: null,
           build: { rev: null, dirty: null },
+          update: null,
           doing: { kind: "unknown", label: "no address", detail: null },
           progress: null,
           miner: null,
@@ -411,6 +433,7 @@ async function buildNodeTree(options) {
       misses: null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
+      update: null,
       doing: readable && miner ? minerDoing(miner) : { kind: "unknown", label: "no miner answer", detail: null },
       progress: readable && miner ? minerProgress(miner, now) : null,
       miner,

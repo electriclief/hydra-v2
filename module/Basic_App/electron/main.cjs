@@ -178,6 +178,16 @@ const WATCHDOG_TABLE = [
     args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(SHELF_SCRIPTS, 'standby-guard.ps1')],
     cwd: SHELF_SCRIPTS,
   },
+  {
+    // The daily self-update check is a daemon WITH a ProcessWrapper row, never a hand-made POST row: it runs
+    // scripts/update-daily.mjs (check at start, then 03:00 local), publishes node.<ref>.update into State, and the
+    // Menu's "Check for update" reads the same branch. Tabled here and in shelf-headless.mjs or a relaunch drops it.
+    name: 'update-daily',
+    tag: 'watch',
+    command: NODE,
+    args: [path.join(SHELF_SCRIPTS, 'update-daily.mjs')],
+    cwd: SHELF_SCRIPTS,
+  },
 ];
 
 /** Raise every declared watchdog through ProcessWrapper, skipping the ones already live. */

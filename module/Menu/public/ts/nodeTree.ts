@@ -65,6 +65,20 @@ export interface NodeMiner {
   source: string | null;
 }
 
+/** The update verdict this node published as node.<ref>.update (by update-daily.mjs or the Menu's Check for update). */
+export interface NodeUpdate {
+  at: string | null;
+  local: string | null;
+  remote: string | null;
+  behind: number | null;
+  ahead: number | null;
+  dirty: boolean | null;
+  dirtyFiles: number | null;
+  updateAvailable: boolean | null;
+  verdict: string | null;
+  note: string | null;
+}
+
 export interface NodeTreeRow {
   ref: string;
   /** The node's own name (node.<ref>.id.name) — what the operator calls it. */
@@ -83,6 +97,7 @@ export interface NodeTreeRow {
   /** Seconds since this node's own heartbeat (node.<ref>.cycle). */
   heartbeatAgeS: number | null;
   build: { rev: string | null; dirty: boolean | null };
+  update: NodeUpdate | null;
   doing: NodeDoing;
   progress: NodeProgress | null;
   miner: NodeMiner | null;
@@ -224,6 +239,26 @@ function minerOf(content: Record<string, unknown> | null): NodeMiner | null {
     ip: typeof content.ip === 'string' ? content.ip : typeof content.host === 'string' ? content.host : null,
     hostname: typeof content.hostname === 'string' ? content.hostname : null,
     source: typeof content.source === 'string' ? content.source : null,
+  };
+}
+
+/** node.<ref>.update — the git verdict a node publishes about itself, normalised. Never invented. */
+function updateOf(content: Record<string, unknown> | null): NodeUpdate | null {
+  if (!content) return null;
+  const local = asObject(content.local);
+  const remote = asObject(content.remote);
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    at: typeof content.at === 'string' ? content.at : null,
+    local: typeof local?.short === 'string' ? local.short : null,
+    remote: typeof remote?.short === 'string' ? remote.short : null,
+    behind: num(content.behind),
+    ahead: num(content.ahead),
+    dirty: typeof content.dirty === 'boolean' ? content.dirty : null,
+    dirtyFiles: num(content.dirtyFiles),
+    updateAvailable: typeof content.updateAvailable === 'boolean' ? content.updateAvailable : null,
+    verdict: typeof content.verdict === 'string' ? content.verdict : null,
+    note: typeof content.note === 'string' ? content.note : typeof content.error === 'string' ? content.error : null,
   };
 }
 
@@ -415,6 +450,7 @@ async function readNode(
       misses: typeof observed?.misses === 'number' ? observed.misses : null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
+      update: null,
       doing: reads && miner ? minerDoing(miner) : miner ? { kind: 'unknown', label: 'no miner answer', detail: miner.why } : { kind: 'unknown', label: 'no answer', detail: null },
       progress: reads && miner ? minerProgress(miner, now) : null,
       miner,
@@ -429,7 +465,7 @@ async function readNode(
   const read = async (suffix: string): Promise<Record<string, unknown> | null> =>
     has(suffix) ? pull(fetchImpl, base, `node.${ref}.${suffix}`, timeoutMs) : null;
 
-  const [id, cycle, scheduler, standby, idle, services, shelf, build, progress, active, summary] = await Promise.all([
+  const [id, cycle, scheduler, standby, idle, services, shelf, build, update, progress, active, summary] = await Promise.all([
     read('id'),
     read('cycle'),
     read('scheduler'),
@@ -438,6 +474,7 @@ async function readNode(
     read('services'),
     read('shelf'),
     read('build'),
+    read('update'),
     read('progress'),
     read('active'),
     list.paths.has('pm.summary') ? pull(fetchImpl, base, 'pm.summary', timeoutMs) : null,
@@ -488,6 +525,7 @@ async function readNode(
       rev: typeof build?.rev === 'string' ? build.rev : null,
       dirty: typeof build?.dirty === 'boolean' ? build.dirty : null,
     },
+    update: updateOf(update),
     doing,
     progress: mining && miner ? minerProgress(miner, now) : baseProgress,
     miner,
@@ -572,7 +610,7 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
       if (!to) {
         return {
           ref: peer, name: null, registry: false, url: '', self: false, up: false, verdict: 'unknown' as const, reason: 'link names no registry',
-          seenAgeS: null, misses: null, heartbeatAgeS: null, build: { rev: null, dirty: null },
+          seenAgeS: null, misses: null, heartbeatAgeS: null, build: { rev: null, dirty: null }, update: null,
           doing: { kind: 'unknown' as const, label: 'no address', detail: null }, progress: null, miner: null,
           running: { count: 0, lives: [] }, services: { installed: 0, ready: 0, list: [] }, shelf: null, error: 'link names no registry',
         } satisfies NodeTreeRow;
@@ -619,6 +657,7 @@ export async function buildNodeTree(options: NodeTreeOptions): Promise<NodeTree>
       misses: null,
       heartbeatAgeS: null,
       build: { rev: null, dirty: null },
+      update: null,
       doing: readable && miner ? minerDoing(miner) : { kind: 'unknown', label: 'no miner answer', detail: null },
       progress: readable && miner ? minerProgress(miner, now) : null,
       miner,
