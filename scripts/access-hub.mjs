@@ -157,7 +157,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 function page(rows, cameraInfo, files, inbox) {
   const up = rows.filter(r => r.role === 'mining' && r.up).length;
   const total = rows.filter(r => r.role === 'mining').length;
-  const nodes = ['rex', 'jims', 'xps', 'xpsw', 'richard', 'deadalus', 'mint'];
+  const nodes = ['rex', 'jims', 'xps', 'xpsw', 'richard', 'deadalus', 'mint', 'cyberpower'];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30">
 <title>rig</title>

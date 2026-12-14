@@ -150,6 +150,11 @@ const DOOR_TABLE = [
   // this table. It was left out, so every reboot silently took the portal down and nothing brought it back — the phone's
   // relay then proxied faithfully to a dead upstream and the page read as "not responsive, 3800 s and counting".
   { key: 'portal', dir: 'Portal', port: 8888, script: 'src/main.js', args: ['--cycle-auto'] },
+  // THE FILE SERVER + /ea HUB (:8140). Every node paste, /x, o.zip and every bench download point at
+  // http://192.168.1.123:8140/<file>. It was a hand-started row, so a shell relaunch took it down and the one-paste
+  // page the operator was told to open answered 000. Tabled on BOTH launch tables (here and shelf-headless.mjs) so
+  // a boot brings it back. dir is the shelf's scripts/ folder one level up from module/.
+  { key: 'access-hub', dir: '../scripts', port: 8140, script: 'access-hub.mjs' },
 ];
 
 // ── THE WATCHDOGS ARE PROCESSES TOO ────────────────────────────────────────────

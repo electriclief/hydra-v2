@@ -115,6 +115,8 @@ const DOOR_TABLE = [
   { key: 'hermes', dir: 'HermesService', port: 8151, script: 'server/main.js' },
   { key: 'audioin', dir: 'AudioIn', port: 8165, script: 'src/main.js' },
   { key: 'portal', dir: 'Portal', port: 8888, script: 'src/main.js', args: ['--cycle-auto'] },
+  // THE FILE SERVER + /ea HUB (:8140) - see main.cjs's DOOR_TABLE note. Every node bootstrap URL lives here.
+  { key: 'access-hub', dir: '../scripts', port: 8140, script: 'access-hub.mjs' },
 ];
 
 const LOG_FILE = process.env.HYDRA_LOG || 'C:/AI/hydra-local/logs/shelf.log';
