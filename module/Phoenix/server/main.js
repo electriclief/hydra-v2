@@ -45,6 +45,10 @@ const VERSIONS = path.join(DATA, 'versions.json');
 // runs no `every` row, no fast-lane timer and therefore emits no tick-failure notifications. Persisted per instance so
 // a restart cannot quietly resume a paused book.
 const PAUSE = path.join(DATA, 'paused.json');
+// WHAT WE LAST TOLD THE OPERATOR ABOUT FAILURES. "Broadcasting errors once is fine ... every ten minutes is insane"
+// (operator, 2026-12-14). The signature is the failing entries + outcome + error; it is remembered per book (node vs
+// LAN) and a repeat of the SAME failure is not told again until the failure changes or clears and comes back.
+const TOLD_FAILURES = path.join(DATA, 'told-failures.json');
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -590,21 +594,49 @@ async function runEntry(entry) {
 }
 
 /**
- * A cycle that fails an entry is a thing that happened, so it is TOLD once — through Tell Mom, with Phoenix as the
- * declared sender. Dedupe lives at the door (`phoenix.upkeep.failed`), so a beat that fails every ten minutes cannot
- * page every ten minutes. Nothing here is allowed to throw: a Tell Mom outage must not turn into a failed beat.
+ * A cycle that fails an entry is a thing that HAPPENED, so it is told ONCE — through Tell Mom, with Phoenix as the
+ * declared sender. Operator rule (2026-12-14): "broadcasting errors once is fine ... every ten minutes is insane."
+ * The engine keeps its own memory of the last failure signature (persisted per book) and stays quiet while the same
+ * failure repeats; a changed failure or a fresh one after recovery is told again. TellMom's 15-minute window is not
+ * the mechanism — its dedupeKey would let a 10-minute beat through every 20 minutes forever. Nothing here may throw:
+ * a Tell Mom outage must not turn into a failed beat.
  */
+function failureSignature(receipts) {
+  return receipts
+    .filter((r) => ['failed', 'refused', 'cancelled'].includes(r.outcome))
+    .map((r) => `${r.id}=${r.outcome}${r.error ? `:${r.error}` : ''}`)
+    .sort()
+    .join('|');
+}
+function readToldFailures() {
+  try { return readJson(TOLD_FAILURES, { sig: null, at: null }) || { sig: null, at: null }; } catch { return { sig: null, at: null }; }
+}
+function writeToldFailures(obj) {
+  try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(TOLD_FAILURES, JSON.stringify(obj, null, 2)); } catch { /* memory is best effort */ }
+}
+
 async function tellOnFailure(receipts) {
   const bad = receipts.filter((r) => ['failed', 'refused', 'cancelled'].includes(r.outcome));
   // 'repaired' is deliberately absent: an entry Phoenix fixed this beat already told the story in its receipt.
-  if (!bad.length) return null;
+  if (!bad.length) {
+    const prev = readToldFailures();
+    if (prev && prev.sig) writeToldFailures({ sig: null, at: nowIso() });   // recovered -> the next failure tells again
+    return null;
+  }
+  const sig = failureSignature(receipts);
+  const prev = readToldFailures();
+  if (prev && prev.sig === sig) {
+    return { ok: true, skipped: 'repeat', deduped: 'same failure already told' };
+  }
   const lines = bad.map((r) => `${r.id}=${r.outcome}${r.error ? ` (${r.error})` : ''}`);
+  const sigKey = createHash('sha256').update(sig).digest('hex').slice(0, 8);
   const payload = {
     severity: 'warn',
     subject: `Phoenix upkeep failed: ${bad.length} ${bad.length === 1 ? 'entry' : 'entries'}`,
     body: lines.join('\n'),
     wants: 'a look at the receipts on :8146',
-    dedupeKey: 'phoenix.upkeep.failed',
+    // a CHANGED failure is a new fact and must not be muted by the previous one's 15-minute window
+    dedupeKey: `phoenix.upkeep.failed.${sigKey}`,
     by: 'phoenix',
   };
   try {
@@ -614,6 +646,7 @@ async function tellOnFailure(receipts) {
       body: JSON.stringify(payload),
     });
     const body = await res.json().catch(() => null);
+    if (res.status < 400) writeToldFailures({ sig, at: nowIso(), key: sigKey });
     return { ok: res.status < 400, status: res.status, deduped: body?.deduped ?? null };
   } catch (error) {
     return { ok: false, error: error.message };
@@ -815,8 +848,10 @@ async function beat(reason = 'timer', opts = {}) {
   lastBeatAt = Date.now();
   beatCount += 1;
   if (ran.length) log(`beat ${beatCount} ${beatId}: ${ran.map((r) => `${r.id}=${r.outcome}`).join(' ')}`);
-  // Only a beat that actually ran something can have something to say; an idle beat stays silent.
-  if (ran.some((r) => ['failed', 'refused', 'cancelled'].includes(r.outcome))) {
+  // Only a beat that actually ran something has something to say; an idle beat stays silent. A beat whose rows all
+  // PASSED still calls tellOnFailure: that is the recovery edge — it clears the remembered failure signature so a
+  // fresh failure later is told again instead of being mistaken for the repeat of an old one.
+  if (ran.length) {
     lastBeat.told = await tellOnFailure(ran);
     if (lastBeat.told) log(`beat ${beatCount}: told the operator (${lastBeat.told.ok ? 'sent' : 'not sent'}${lastBeat.told.deduped ? `, ${lastBeat.told.deduped}` : ''})`);
   }

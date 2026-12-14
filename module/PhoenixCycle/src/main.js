@@ -287,8 +287,41 @@ async function errors(since) {
   return { ok: true, count: rows.length, since: since || null, errors: rows.slice(0, 100) };
 }
 
-/** One event per NEW failure — Echidna subscribes; the entry's declared fix rides along. */
-const seen = new Set();
+/** The failure an entry is IN right now: its NEWEST receipt, when that receipt failed. Reconciled or verified → no row.
+ *  (The old list-every-failed-receipts view kept an entry "failing" long after it recovered, and its timestamped keys
+ *  re-posted the same failure every beat.) */
+async function currentFailures() {
+  const reg = readReg();
+  const live = await engineRows();
+  const rows = [];
+  for (const l of live) {
+    const r = await engine('GET', `/api/receipts?id=${encodeURIComponent(l.id)}&limit=25`);
+    const list = (r.body && r.body.receipts) || [];
+    if (!list.length) continue;
+    const rec = list[list.length - 1];   // the engine appends, so the last line is the newest receipt
+    const outcome = String(rec.outcome || rec.result || '').toLowerCase();
+    const failed = rec.ok === false || /fail|error|cancel|timeout/.test(outcome);
+    if (!failed) continue;
+    const at = rec.at || rec.finishedAt || rec.startedAt || null;
+    const desired = reg.entries[l.id];
+    const rawDetail = rec.detail ?? rec.error ?? rec.why ?? '';
+    const detail = (typeof rawDetail === 'string' ? rawDetail : JSON.stringify(rawDetail)).slice(0, 300);
+    rows.push({ id: l.id, owner: l.owner, at, outcome: outcome || 'failed', detail,
+                fix: desired && desired.fix ? desired.fix : null,
+                fixable: Boolean(desired && desired.fix) });
+  }
+  rows.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { ok: true, count: rows.length, errors: rows };
+}
+
+/** One event per NEW failure — Echidna subscribes; the entry's declared fix rides along.
+ *  "Broadcasting errors once is fine ... every ten minutes is insane" (operator, 2026-12-14): an entry is told once
+ *  per failure state, remembered by id -> signature in data/notified.json; a recovery clears the memory so a fresh
+ *  failure tells again. */
+const NOTIFIED_FILE = path.join(DATA, 'notified.json');
+function readNotified() { try { return JSON.parse(fs.readFileSync(NOTIFIED_FILE, 'utf8')) || {}; } catch { return {}; } }
+function writeNotified(map) { try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(NOTIFIED_FILE, JSON.stringify(map, null, 2)); } catch {} }
+
 async function notifyFailures() {
   // THE CONTROLLER HAS ITS OWN 60 s POLL. Pausing the engine's beat is not enough: this door reads old receipts and
   // would keep posting cards/events for failures the operator has already paused. Read the engine's gate first.
@@ -296,12 +329,19 @@ async function notifyFailures() {
   if (gate.ok && gate.body && gate.body.paused === true) {
     return { ok: true, skipped: 'engine paused', count: 0 };
   }
-  const e = await errors(null);
+  const e = await currentFailures();
+  const notified = readNotified();
+  const currentIds = new Set(e.errors.map((r) => r.id));
+  let dirty = false;
+  for (const id of Object.keys(notified)) {
+    if (!currentIds.has(id)) { delete notified[id]; dirty = true; }   // recovered -> a new failure must tell again
+  }
   for (const row of e.errors) {
-    const key = sha(`${row.id}|${row.at}|${row.outcome}|${row.detail}`);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (seen.size > 500) seen.clear();
+    const key = sha(`${row.outcome}|${row.detail}`);
+    if (notified[row.id] === key) continue;   // already told for THIS failure state; stay quiet
+    notified[row.id] = key;
+    dirty = true;
+    if (Object.keys(notified).length > 500) for (const k of Object.keys(notified).slice(0, 100)) delete notified[k];
     try { fs.appendFileSync(ERR_FILE, JSON.stringify(row) + '\n'); } catch {}
 
     /* The failure is piped to where a person and an agent will actually see it: a card on Echidna's board, always, and
@@ -335,6 +375,7 @@ async function notifyFailures() {
 
     log('entry failed', row.id, row.outcome, 'card', card ? 'yes' : 'no', 'agent', said ? 'asked' : 'no', 'event', fired ? 'yes' : 'no');
   }
+  if (dirty) writeNotified(notified);
 }
 
 /* ------------------------------------------------------------------ MCP */

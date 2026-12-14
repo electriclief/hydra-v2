@@ -14,6 +14,16 @@
 
 'use strict';
 
+// A closed stdout/stderr must never take the shell down with an Error dialog. The launcher pipes both streams to
+// logs\electron.log; when that pipe closes (a terminal that launched electron directly, a log rotation, a parent
+// that exits) the next console.log throws EPIPE inside refresh() and the window dies blank behind a modal error.
+// Swallow EPIPE only — any other stream error is still a real fault.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', (err) => {
+    if (err && err.code === 'EPIPE') return;
+  });
+}
+
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');

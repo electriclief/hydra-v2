@@ -811,15 +811,14 @@
 
     if (service.ok) {
       link.addEventListener('pointerenter', function () {
-        // a committed inputs page is not stolen by a passing pointer, and neither is the conversation: reading a
-        // catalog row is a hover, entering a service is a click
+        // a committed inputs page is not stolen by a passing pointer; but the conversation is NOT protected from a
+        // hover — the operator's rule (2026-12-14) is: hovering a service row shows its display page (advert), a click
+        // opens its inputs, and the brand mark is how you get back to the conversation.
         if (state.name === service.name && state.mode === 'inputs') return;
-        if (state.mode === 'talk') return;
         show(service.name, 'advert', row);
       });
       link.addEventListener('focus', function () {
         if (state.name === service.name && state.mode === 'inputs') return;
-        if (state.mode === 'talk') return;
         show(service.name, 'advert', row);
       });
       link.addEventListener('click', function (e) {
