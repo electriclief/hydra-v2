@@ -58,6 +58,19 @@
   .pauseState{color:var(--dim);font-size:11.5px;overflow-wrap:anywhere}
   .pauseState.paused{color:var(--warn);font-weight:600}
   .pauseState.live{color:var(--ok)}
+  /* TWO LISTS (operator 2026-12-16): BOOT — ran once at door start, already done -> a collapsed <details>;
+     TIC — on the beat -> always shown. Two words on the page, two groups, never one mixed list. */
+  .group{margin:6px 0 0}
+  .grouphead{display:flex;align-items:baseline;gap:8px;margin:14px 2px 0;font-size:12px;text-transform:uppercase;
+    letter-spacing:.6px;color:var(--dim);font-weight:600}
+  .grouphead .n, details.bootgroup > summary .n{color:var(--faint);font-weight:400;letter-spacing:0;text-transform:none}
+  details.bootgroup{border:1px solid var(--line);border-radius:9px;background:var(--panel);margin:8px 0 0}
+  details.bootgroup > summary{cursor:pointer;list-style:none;padding:9px 11px;display:flex;align-items:baseline;gap:8px;
+    font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--dim);font-weight:600}
+  details.bootgroup > summary::-webkit-details-marker{display:none}
+  details.bootgroup > summary::before{content:'\25B6';font-size:10px;color:var(--faint);transition:transform .12s}
+  details.bootgroup[open] > summary::before{content:'\25BC'}
+  details.bootgroup > .groupbody{padding:0 8px 8px}
 </style>
 </head>
 <body>
@@ -70,12 +83,24 @@
   </div>
 </header>
 <main>
-  <ul id="rows"><li class="empty">loading…</li></ul>
+  <div class="group" id="bootZone">
+    <details class="bootgroup" id="bootGroup">
+      <summary>Boot <span class="n" id="bootSummary">loading…</span></summary>
+      <div class="groupbody"><ul id="bootRows"><li class="empty">loading…</li></ul></div>
+    </details>
+  </div>
+  <div class="group" id="ticZone">
+    <div class="grouphead">Tic <span class="n" id="ticSummary"></span></div>
+    <ul id="ticRows"><li class="empty">loading…</li></ul>
+  </div>
   <div class="foot" id="foot"></div>
 </main>
 <script>
 (function () {
-  var rowsEl = document.getElementById('rows');
+  var bootRowsEl = document.getElementById('bootRows');
+  var ticRowsEl = document.getElementById('ticRows');
+  var bootSummaryEl = document.getElementById('bootSummary');
+  var ticSummaryEl = document.getElementById('ticSummary');
   var subEl = document.getElementById('sub');
   var footEl = document.getElementById('foot');
   var busy = null;           // the id whose run is in flight, so the list does not redraw over the receipt
@@ -146,11 +171,20 @@
       ' · <b>' + boots + '</b> boot · <b>' + tics + '</b> tic' +
       (paused ? ' · <b class="err">PAUSED</b>' : '') +
       (data.running ? ' · <b>running ' + esc(data.running.id) + '</b>' : '');
-    if (!rows.length) {
-      rowsEl.innerHTML = '<li class="empty">no entries registered in the ' + esc(scope) + ' book — a fresh install has no upkeep, and that is correct</li>';
-      return;
+    // TWO LISTS — BOOT (ran once at door start: already done, so collapsed) and TIC (on the beat: shown).
+    var bootRows = rows.filter(function (r) { return r.runs === 'boot'; });
+    var ticRows = rows.filter(function (r) { return r.runs !== 'boot'; });
+    if (bootSummaryEl) {
+      bootSummaryEl.textContent = bootRows.length
+        ? bootRows.length + ' step' + (bootRows.length === 1 ? '' : 's') + ' — already done at door start; click to open'
+        : '0 steps — click to open';
     }
-    rowsEl.innerHTML = rows.map(function (r) {
+    if (ticSummaryEl) {
+      ticSummaryEl.textContent = ticRows.length + ' entr' + (ticRows.length === 1 ? 'y' : 'ies') + ' · ' +
+        (data.enabled != null ? data.enabled : rows.filter(function (r) { return r.enabled; }).length) + ' on the clock';
+
+    }
+    function rowHtml(r) {
       var last = r.last;
       var pill = last
         ? '<span class="pill ' + outcomeClass(last.outcome) + '">' + esc(last.outcome) + '</span><span class="meta">' + esc(ago(last.ended)) + '</span>'
@@ -172,7 +206,13 @@
         '</div>' +
         (printed ? '<pre class="receipt">' + esc(receiptText(printed)) + '</pre>' : '') +
       '</li>';
-    }).join('');
+    }
+    bootRowsEl.innerHTML = bootRows.length
+      ? bootRows.map(rowHtml).join('')
+      : '<li class="empty">no boot steps registered — a boot step runs once at door start, in order</li>';
+    ticRowsEl.innerHTML = ticRows.length
+      ? ticRows.map(rowHtml).join('')
+      : '<li class="empty">no tic entries registered in the ' + esc(scope) + ' book — a fresh install has no upkeep, and that is correct</li>';
   }
 
   function load() {
@@ -225,11 +265,13 @@
   var pauseToggle = document.getElementById('pauseToggle');
   if (pauseToggle) pauseToggle.addEventListener('change', function () { setPause(this.checked, this); });
 
-  rowsEl.addEventListener('click', function (ev) {
+  function onRunClick(ev) {
     var btn = ev.target.closest('button[data-run]');
     if (!btn) return;
     run(btn.getAttribute('data-run'), btn);
-  });
+  }
+  bootRowsEl.addEventListener('click', onRunClick);
+  ticRowsEl.addEventListener('click', onRunClick);
 
   load();
   timer = setInterval(load, 10000);
