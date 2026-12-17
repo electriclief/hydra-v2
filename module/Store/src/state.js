@@ -13,7 +13,10 @@
  */
 'use strict';
 
-const PATH = 'node_state.store.collections';
+// V2.1 — the module gives its OWN entry name (operator naming rule): `Store.hydraDb` is the LAN database door's
+// facts in State — "I'm live, here is my port and resolve": door, port, resolve url, the sqlite file, docs, collections.
+// It reports to the LAN state on a LAN node (Store is a LAN-level module), to the node state otherwise.
+const PATH = 'Store.hydraDb';
 
 function startStatePublisher(options) {
   const stateUrl = String(options.stateUrl || 'http://127.0.0.1:8127').replace(/\/+$/, '');
@@ -27,7 +30,18 @@ function startStatePublisher(options) {
     let content;
     try {
       const snap = await options.getSnapshot();
-      content = Object.assign({ ref: options.ref || null }, snap, { at: new Date().toISOString(), by: options.owner || 'store' });
+      const port = Number(options.port) || null;
+      content = Object.assign(
+        {
+          ref: options.ref || null,
+          door: 'store',
+          port,
+          resolve: port ? `http://127.0.0.1:${port}` : null,
+          api: ['GET /health', 'PUT /v1/<coll>/<key>', 'GET /v1/<coll>/<key>', 'GET /v1/<coll>/list', 'GET /v1/search?q=', 'GET /v1/export?coll='],
+        },
+        snap,
+        { at: new Date().toISOString(), by: options.owner || 'store' },
+      );
     } catch (err) {
       failures += 1;
       complaint = err instanceof Error ? err.message : String(err);

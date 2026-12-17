@@ -301,7 +301,7 @@ function send(res, status, body, type = 'application/json; charset=utf-8') {
 /* ------------------------------------------------------------------ state branch (gate 3) */
 
 const statePub = startStatePublisher({
-  stateUrl: STATE_URL, ref: NODE_REF, owner: 'store', intervalMs: 30000,
+  stateUrl: STATE_URL, ref: NODE_REF, owner: 'store', intervalMs: 30000, port: PORT, host: HOST,
   onLog: log,
   getSnapshot: () => {
     const s = snapshot();
