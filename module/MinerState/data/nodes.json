@@ -29,21 +29,21 @@
   },
   {
    "ref": "miner1",
-   "host": "192.168.1.124",
+   "host": "192.168.1.119",
    "agentPort": 8142,
    "minerApiPort": 60232,
    "note": "Three NVIDIA cards: GTX 1650 4 GB + GTX 1050 Ti 4 GB + GT 1030 2 GB. Nothing was hashing; SRBMiner present, ICD now registered, all three enumerate. Algo set by trial."
   },
   {
    "ref": "rex",
-   "host": "192.168.1.120",
+   "host": "192.168.1.132",
    "agentPort": 8142,
    "minerApiPort": 60160,
    "note": "RX 580 8 GB (Polaris 10). Supervisor rex-mine.ps1 under SYSTEM/onstart task rex-mine-gpu; algo read from desired-algo.txt. QPoW winner: 89.6 MH/s."
   },
   {
    "ref": "robert",
-   "host": "192.168.1.144",
+   "host": "192.168.1.112",
    "agentPort": 8142,
    "minerApiPort": 60130,
    "note": "RX 590 8 GB. Already in production: SRBMiner 3.8.0 quantus, 90.1 MH/s, 784 accepted shares (49 h uptime) - QPoW, no change needed. A separate xmrig CPU miner also runs on this box. MOVED .104 -> .144 on 2026-12-03 (operator: 'Robert is at 192.168.1.144'); measured there: SRBMiner 3.9.1 answers on :60130 with 1 GPU worker and mining_time 201,561 s, sshd open, 445 closed, and NO Hydra doors (8127/8142/8888 closed) - so robert is a miner, not a node, and is tracked through its miner API only."
