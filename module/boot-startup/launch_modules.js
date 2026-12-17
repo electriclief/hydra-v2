@@ -143,34 +143,6 @@ async function launch_modules(links, require) {
     return r;
   });
 
-  // "AM I LAN NODE TOO" (operator 2026-12-17): when the boot check answered yes, this node also carries the LAN rung:
-  // the LAN state and the LAN Phoenix cycle. The LAN database door (hydra.db) is the Store launched above.
-  if (links.lanNode) {
-    await run('state-lan', ports['State@lan'], async () => {
-      const r = await launch('State', {
-        name: 'state-lan-' + ports['State@lan'],
-        args: ['public/js/main.js', '--port', String(ports['State@lan']), '--host', '0.0.0.0'],
-      }, 'State@lan');
-      await waitPort(ports['State@lan'], 'State (LAN rung)');
-      return r;
-    });
-
-    await run('phoenix-lan', ports['Phoenix@lan'], async () => {
-      const d = DATA + '/phoenix-lan';
-      try { fs.mkdirSync(d, { recursive: true }); } catch (e) { /* exists */ }
-      const r = await launch('Phoenix', {
-        name: 'phoenix-lan-' + ports['Phoenix@lan'],
-        args: [
-          'server/main.js', '--port', String(ports['Phoenix@lan']), '--host', '0.0.0.0',
-          '--scope', 'lan', '--state', links.stateLanUrl, '--events', links.eventsUrl,
-        ],
-        env: { PHOENIX_DATA: d, PHOENIX_STATE: links.stateLanUrl, PHOENIX_EVENTS: links.eventsUrl },
-      }, 'Phoenix@lan');
-      await waitPort(ports['Phoenix@lan'], 'Phoenix (LAN cycle)');
-      return r;
-    });
-  }
-
   const failed = steps.filter((s) => !s.ok);
   return {
     ok: failed.length === 0,

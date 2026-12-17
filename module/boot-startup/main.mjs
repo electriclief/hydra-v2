@@ -319,29 +319,56 @@ try {
     return r;
   });
 
-  // 4 — INJECT the boot code: launch_modules as one Boot entry of the Phoenix Cycle (the list lives in the cycle)
+  // 4 — INJECT the boot code: TWO Boot entries of the Phoenix Cycle, in order.
+  //   10 boot.init      — MANDATORY: the init block (Event_Handler, ResourceManager, Store/hydra.db, Electron, State)
+  //   20 boot.lan_node  — CONDITIONAL: titled with the words "Am I LAN Node? TRUE/FALSE" and carrying the entry's
+  //                       declared flag `if: { manifest:'node.json', field:'lan', equals:true }`; when true it runs
+  //                       launch_lan (state-lan + phoenix-lan), when false the beat records outcome 'skipped'.
   await step('inject-boot-block', null, async () => {
-    const blockSrc = fs.readFileSync(path.join(MODULE_DIR, 'launch_modules.js'), 'utf8');
-    const blockCode = `${blockSrc}\nreturn await launch_modules(${JSON.stringify(links)}, require);`;
-    const entry = {
-      id: 'boot.launch_modules',
-      owner: 'boot-startup',
-      kind: 'code',
-      title: 'launch_modules — raise the doors through the Process Manager',
-      what: 'One ordered launch array: Event_Handler, ResourceManager, Store (hydra.db), Electron wrapper, State. Each module gets its Process Manager-issued port from links.',
-      trigger: { boot: true },
-      order: 10,
-      action: { block: blockCode },
-      lease_s: 300,
-      enabled: true,
-    };
-    const j = await call(`${CYCLE_URL}/entries/boot.launch_modules`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(entry),
-    });
-    if (!j.ok) throw new Error(`PhoenixCycle refused the entry: ${JSON.stringify(j).slice(0, 300)}`);
-    return { id: 'boot.launch_modules', rev: j.rev ?? null, chars: blockCode.length, engine: j.engine ?? null };
+    const initSrc = fs.readFileSync(path.join(MODULE_DIR, 'launch_modules.js'), 'utf8');
+    const initCode = `${initSrc}\nreturn await launch_modules(${JSON.stringify(links)}, require);`;
+    const lanSrc = fs.readFileSync(path.join(MODULE_DIR, 'launch_lan.js'), 'utf8');
+    const lanCode = `${lanSrc}\nreturn await launch_lan(${JSON.stringify(links)}, require);`;
+    const entries = [
+      {
+        id: 'boot.init',
+        owner: 'boot-startup',
+        kind: 'code',
+        title: 'init — mandatory',
+        what: 'Event_Handler, ResourceManager, Store (hydra.db), Electron wrapper, State — through the Process Manager, each with its issued port',
+        trigger: { boot: true },
+        order: 10,
+        action: { block: initCode },
+        lease_s: 300,
+        enabled: true,
+      },
+      {
+        id: 'boot.lan_node',
+        owner: 'boot-startup',
+        kind: 'code',
+        title: `Am I LAN Node? ${IS_LAN ? 'TRUE' : 'FALSE'}`,
+        what: IS_LAN
+          ? `if true → launch state-lan (State, LAN rung :${ports['State@lan']}) and phoenix-lan (Phoenix --scope lan :${ports['Phoenix@lan']}); the LAN db door is hydra.db :${ports.Store}`
+          : 'if true → launch state-lan and phoenix-lan; this node says lan:false, so the block is skipped',
+        trigger: { boot: true },
+        order: 20,
+        if: { manifest: 'node.json', field: 'lan', equals: true },
+        action: { block: lanCode },
+        lease_s: 300,
+        enabled: true,
+      },
+    ];
+    const injected = [];
+    for (const entry of entries) {
+      const j = await call(`${CYCLE_URL}/entries/${entry.id}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(entry),
+      });
+      if (!j.ok) throw new Error(`PhoenixCycle refused ${entry.id}: ${JSON.stringify(j).slice(0, 300)}`);
+      injected.push({ id: entry.id, rev: j.rev ?? null, chars: entry.action.block.length, engine: j.engine ?? null });
+    }
+    return { injected };
   });
 
   // 5 — RUN THE BOOT: the injected block runs; Phoenix reports the boot (chunks, ran, receipts)

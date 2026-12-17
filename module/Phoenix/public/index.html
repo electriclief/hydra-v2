@@ -195,12 +195,19 @@
         : r.runs === 'tic' ? '<span class="pill tic">TIC</span>'
         : '<span class="pill off">no trigger</span>';
       var scopePill = '<span class="pill scope">' + esc(r.scope || '') + '</span>';
+      var ifPill = '';
+      if (r.if !== undefined && r.if !== null) {
+        var condText = typeof r.if === 'boolean' ? (r.if ? 'TRUE' : 'FALSE')
+          : (r.if.state || r.if.manifest || r.if.file || 'cond') + (r.if.field ? '.' + r.if.field : '') +
+            ' = ' + JSON.stringify(r.if.equals === undefined ? true : r.if.equals);
+        ifPill = '<span class="pill cond">IF ' + esc(condText) + '</span>';
+      }
       var printed = receipts[r.id];
       return '<li class="' + (r.enabled ? '' : 'off') + '" data-id="' + esc(r.id) + '">' +
         '<div class="top"><span class="title">' + esc(r.title || r.id) + '</span><span class="when">' + esc(r.when || '') + '</span></div>' +
         (r.what && r.what !== r.title ? '<div class="meta">' + esc(r.what) + '</div>' : '') +
         '<div class="act">' + esc(r.action || '') + '</div>' +
-        '<div class="row2">' + runPill + scopePill + pill + on +
+        '<div class="row2">' + runPill + ifPill + scopePill + pill + on +
           '<span class="meta">' + esc(r.owner || '') + (r.fix ? ' · repair: ' + esc(r.fix) : '') + '</span>' +
           '<button data-run="' + esc(r.id) + '"' + (busy ? ' disabled' : '') + '>' + (r.enabled ? 'Run now' : 'Run anyway') + '</button>' +
         '</div>' +

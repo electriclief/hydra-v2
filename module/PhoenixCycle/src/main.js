@@ -136,6 +136,11 @@ function validate(entry) {
     if (!a.http && !a.func && !a.tell && !a.block) bad('a code entry needs action.http, action.func, action.tell or action.block');
     if (a.block !== undefined && (typeof a.block !== 'string' || !a.block.trim())) bad('action.block must be a non-empty string of JavaScript (a function body)');
   }
+  if (entry.if !== undefined && entry.if !== null) {
+    const c = entry.if;
+    const shapeOk = typeof c === 'boolean' || (typeof c === 'object' && (typeof c.state === 'string' || typeof c.manifest === 'string' || typeof c.file === 'string'));
+    if (!shapeOk) bad('if must be a boolean or {state|manifest|file, field?, equals?} — the declared condition the beat tests before the action');
+  }
   if (entry.kind === 'nag' && !entry.title) bad('a nag entry needs a title to show a person');
   if (entry.fix !== undefined && entry.fix !== null) {
     const fx = entry.fix;

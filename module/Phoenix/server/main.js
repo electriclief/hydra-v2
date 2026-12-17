@@ -255,6 +255,12 @@ function validate(entry) {
     if (!action.http && !action.func && !action.tell && !action.judge && !action.block) bad('a code entry needs action.http, action.func, action.tell, action.judge or action.block');
     if (action.block !== undefined && (typeof action.block !== 'string' || !action.block.trim())) bad('action.block must be a non-empty string of JavaScript (a function body)');
     if (typeof action.block === 'string' && action.block.length > 500000) bad('action.block is too large (500000 chars max)');
+    // V2.1 — the "if true" flag: the entry may declare the condition the beat tests before the action.
+    if (entry.if !== undefined && entry.if !== null) {
+      const c = entry.if;
+      const shapeOk = typeof c === 'boolean' || (typeof c === 'object' && (typeof c.state === 'string' || typeof c.manifest === 'string' || typeof c.file === 'string'));
+      if (!shapeOk) bad('if must be a boolean or {state|manifest|file, field?, equals?} — the declared condition the beat tests before the action');
+    }
     // The fourth verb: judge DECIDES (http probes, tell says, func would compute). A judgement — "this box is gone" —
     // used to live inside whichever reader happened to notice it. Registered here it is declared, scheduled,
     // clickable and receipted like any other upkeep.
@@ -600,9 +606,57 @@ async function runFix(entry, failed) {
   return { kind: 'none', ok: false, error: 'fix declared with no known kind (http|pw|agent|task)', because: why };
 }
 
+/**
+ * V2.1 — test an entry's declared condition (entry.if) BEFORE its action (train bfcc8f9f: the beat decides WHETHER as
+ * well as WHEN). Accepted shapes:
+ *   if: true | false                                              a literal flag
+ *   if: { manifest: 'node.json', field: 'lan', equals: true }     a manifest beside the data dir (DATA/..)
+ *   if: { state: 'node.123.lan', field: 'lan', equals: true }     a State entry pulled from STATE_URL
+ * `equals` defaults to true. Unreadable = false (skipped with the reason), never a silent run.
+ */
+async function testEntryIf(entry) {
+  const c = entry.if;
+  if (c === undefined || c === null) return { run: true };
+  if (typeof c === 'boolean') return { run: c, why: `if: ${c}` };
+  if (typeof c !== 'object') return { run: false, why: `if: unusable condition (${typeof c})` };
+  let label = '';
+  try {
+    let content;
+    if (typeof c.state === 'string') {
+      label = c.state;
+      if (!STATE_URL) throw new Error('this engine has no STATE_URL');
+      const j = await (await fetch(`${STATE_URL}/api/state/pull?name=${encodeURIComponent(c.state)}`, { signal: AbortSignal.timeout(3000) })).json();
+      if (!j || j.ok === false) throw new Error('no such state');
+      content = j.content !== undefined ? j.content : j;
+    } else if (typeof c.manifest === 'string' || typeof c.file === 'string') {
+      label = String(c.manifest || c.file);
+      const file = typeof c.file === 'string' ? c.file : path.resolve(DATA, '..', c.manifest);
+      content = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } else {
+      throw new Error('condition names no state or manifest');
+    }
+    const value = c.field ? (content ? content[c.field] : undefined) : content;
+    const expected = c.equals !== undefined ? c.equals : true;
+    return { run: value === expected, why: `if: ${label}${c.field ? '.' + c.field : ''} = ${JSON.stringify(value)} (needs ${JSON.stringify(expected)})` };
+  } catch (e) {
+    return { run: false, why: `if: could not read ${label || 'condition'}: ${e.message}` };
+  }
+}
+
 async function runEntry(entry) {
   const started = nowIso();
   const t0 = Date.now();
+  // V2.1 — THE "IF TRUE" FLAG: a false (or unreadable) condition is a 'skipped' receipt, never a run.
+  const gate = await testEntryIf(entry);
+  if (!gate.run) {
+    const receipt = {
+      id: entry.id, owner: entry.owner, kind: entry.kind, scope: SCOPE, runs: runsOf(entry),
+      started, ended: nowIso(), ms: Date.now() - t0, outcome: 'skipped',
+      detail: { kind: 'if', why: gate.why }, error: null,
+    };
+    appendReceipt(receipt);
+    return receipt;
+  }
   let result;
   try {
     result = entry.kind === 'nag'
@@ -1111,6 +1165,7 @@ const server = http.createServer(async (req, res) => {
         scope: SCOPE,
         when: humanWhen(entry),
         trigger: entry.trigger,
+        if: entry.if ?? null,
         action: actionSummary(entry),
         fix: fixSummary(entry),
         lease_s: entry.lease_s ?? null,
