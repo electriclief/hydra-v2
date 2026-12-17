@@ -122,6 +122,12 @@ async function startWrapper(options = {}) {
   void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
   void stateBranch.pub.summary(wrapper.list(), bootedAt);
   void stateBranch.pub.ports(ports?.list() ?? []);
+  if (ports) {
+    const keepPortsFresh = setInterval(() => {
+      void stateBranch.pub?.ports(ports.list());
+    }, 3e4);
+    if (typeof keepPortsFresh.unref === "function") keepPortsFresh.unref();
+  }
   wrapper.on("spawn", (record) => {
     void stateBranch.pub?.process(record);
     void stateBranch.pub?.summary(wrapper.list(), bootedAt);

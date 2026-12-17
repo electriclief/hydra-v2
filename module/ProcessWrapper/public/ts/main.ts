@@ -195,6 +195,12 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
   // One entry that answers "what is this node doing" without pulling twenty lives.
   void stateBranch.pub.summary(wrapper.list(), bootedAt);
   void stateBranch.pub.ports(ports?.list() ?? []);
+  // V2.1 — PM is the first process up, before State answers: the boot-time publish can lose. Republish the issued map
+  // every 30 s so pm.ports always matches hydra.ports (including rows tombstoned/renamed outside PM).
+  if (ports) {
+    const keepPortsFresh = setInterval(() => { void stateBranch.pub?.ports(ports.list()); }, 30000);
+    if (typeof keepPortsFresh.unref === 'function') keepPortsFresh.unref();
+  }
   // One entry per life: the spawn and every terminal state.
   wrapper.on('spawn', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
   wrapper.on('exit', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });

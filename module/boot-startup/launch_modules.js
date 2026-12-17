@@ -43,12 +43,14 @@ async function launch_modules(links, require) {
   };
 
   const ports = links.ports || {};
+  // V2.1 key rule: a node module's hydra.ports key names its node (Event_Handler@123, Store@123, …).
+  const NK = (m) => m + '@' + (links.nodeRef || 'node');
   const DATA = links.dataDir;
   const NODE = links.nodePath;
   const steps = [];
 
   const launch = async (moduleName, spec, portKey) => {
-    const key = portKey || moduleName;
+    const key = portKey || NK(moduleName);
     const port = ports[key];
     const body = {
       name: spec.name || (moduleName.toLowerCase() + '-' + port),
@@ -87,37 +89,37 @@ async function launch_modules(links, require) {
 
   // ORDER: Event_Handler (every clickable goes through it) -> ResourceManager -> Store (hydra.db, LAN + api) ->
   // Electron wrapper (no Main tab) -> State last, as the operator listed.
-  await run('event-handler', ports.Event_Handler, async () => {
+  await run('event-handler', ports[NK('Event_Handler')], async () => {
     const r = await launch('Event_Handler', {
-      args: ['public/js/main.js', '--port', String(ports.Event_Handler), '--host', '0.0.0.0', '--log', DATA + '/events.log'],
+      args: ['public/js/main.js', '--port', String(ports[NK('Event_Handler')]), '--host', '0.0.0.0', '--log', DATA + '/events.log'],
     });
-    await waitPort(ports.Event_Handler, 'Event_Handler');
+    await waitPort(ports[NK('Event_Handler')], 'Event_Handler');
     return r;
   });
 
-  await run('resource-manager', ports.ResourceManager, async () => {
+  await run('resource-manager', ports[NK('ResourceManager')], async () => {
     const r = await launch('ResourceManager', {
       args: [
-        'public/js/main.js', '--port', String(ports.ResourceManager), '--host', '0.0.0.0',
+        'public/js/main.js', '--port', String(ports[NK('ResourceManager')]), '--host', '0.0.0.0',
         '--data', DATA + '/resource-manager', '--node', links.nodeJson, '--state', links.stateUrl,
       ],
       env: { RM_NODE: links.nodeJson, RM_STATE: links.stateUrl },
     });
-    await waitPort(ports.ResourceManager, 'ResourceManager');
+    await waitPort(ports[NK('ResourceManager')], 'ResourceManager');
     return r;
   });
 
-  await run('store-hydra-db', ports.Store, async () => {
+  await run('store-hydra-db', ports[NK('Store')], async () => {
     // V2.1 — hydra.db is the LAN-level database door: it reports to the LAN state when this box carries the LAN rung
     // (links.stateLanUrl), and to the node state otherwise.
     const r = await launch('Store', {
       args: [
-        'src/main.js', '--port', String(ports.Store), '--host', '0.0.0.0',
+        'src/main.js', '--port', String(ports[NK('Store')]), '--host', '0.0.0.0',
         '--db', links.hydraDb, '--node-json', links.nodeJson, '--state', links.stateLanUrl || links.stateUrl,
       ],
       env: { STORE_EVENTS: links.eventsUrl, STORE_NODE_JSON: links.nodeJson },
     });
-    await waitPort(ports.Store, 'Store');
+    await waitPort(ports[NK('Store')], 'Store');
     return r;
   });
 
@@ -134,14 +136,14 @@ async function launch_modules(links, require) {
     return r;
   });
 
-  await run('state', ports.State, async () => {
+  await run('state', ports[NK('State')], async () => {
     const r = await launch('State', {
       args: [
-        'public/js/main.js', '--port', String(ports.State), '--host', '0.0.0.0',
+        'public/js/main.js', '--port', String(ports[NK('State')]), '--host', '0.0.0.0',
         '--node', links.nodeJson, '--file', links.boardFile, '--replay',
       ],
     });
-    await waitPort(ports.State, 'State');
+    await waitPort(ports[NK('State')], 'State');
     return r;
   });
 

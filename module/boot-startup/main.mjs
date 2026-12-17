@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import process from 'node:process';
 
 // --- Arguments ---
@@ -60,6 +61,10 @@ const REF = nodeManifest.ref;
 // "AM I LAN NODE TOO" — the boot check (operator 2026-12-17). node.json `lan: true` says this box also carries the
 // LAN rung: the LAN state, the LAN Phoenix cycle, and (already unconditional here) the LAN database door hydra.db.
 const IS_LAN = nodeManifest.lan === true;
+// V2.1 PORT KEY RULE (operator 2026-12-17): hydra.db is a LAN database, so a node module's key names its node —
+// Event_Handler@123, State@123, Store@123, … — and another box can be Event_Handler@Robert, Store@Robert beside it.
+// LAN-tier modules keep the @lan suffix (State@lan, Phoenix@lan).
+const NK = (m) => `${m}@${REF}`;
 log(`Am I LAN Node too? ${IS_LAN ? 'YES — node.json lan:true → LAN db (hydra.db), LAN state and LAN Phoenix cycle will be launched' : 'no — node-level boot only'}`);
 
 // --- Small probes ---
@@ -179,6 +184,48 @@ async function publish(receipt, links) {
   }
 }
 
+// --- One-time port-key migration: plain V2.1 keys (Event_Handler, State, …) become Event_Handler@123 etc, keeping
+// the SAME port number so nothing renumbers. The old plain row is tombstoned; the new row is the live one.
+
+function migrateLegacyPortKeys() {
+  if (!fs.existsSync(HYDRA_DB)) return [];
+  const db = new DatabaseSync(HYDRA_DB);
+  const moved = [];
+  try {
+    db.exec("create table if not exists docs (coll text not null, key text not null, json text not null, rev integer not null default 1, created_at real not null, updated_at real not null, deleted integer not null default 0, hash text, by text, primary key (coll, key)); create table if not exists collections (name text primary key, docs integer not null default 0, updated_at real);");
+    const now = Date.now() / 1000;
+    for (const m of ['Event_Handler', 'State', 'Store', 'ResourceManager', 'PhoenixCycle', 'Phoenix']) {
+      const newKey = NK(m);
+      const oldRow = db.prepare("select json from docs where coll='hydra.ports' and key=? and deleted=0").get(m);
+      if (!oldRow) continue;
+      const have = db.prepare("select 1 as x from docs where coll='hydra.ports' and key=? and deleted=0").get(newKey);
+      if (have) continue;
+      let doc = {};
+      try { doc = JSON.parse(oldRow.json); } catch { doc = {}; }
+      doc.module = newKey;
+      doc.node = REF;
+      const json = JSON.stringify(doc);
+      db.prepare("insert into docs (coll, key, json, rev, created_at, updated_at, deleted, hash, by) values ('hydra.ports', ?, ?, 1, ?, ?, 0, null, 'boot-startup')").run(newKey, json, now, now);
+      db.prepare("update docs set deleted=1, rev=rev+1, updated_at=? where coll='hydra.ports' and key=?").run(now, m);
+      try {
+        const rid = db.prepare("select rowid from docs where coll='hydra.ports' and key=?").get(newKey).rowid;
+        db.prepare("insert into docs_fts (rowid, coll, key, body) values (?, 'hydra.ports', ?, ?)").run(rid, newKey, json);
+      } catch { /* fts is optional for the map */ }
+      moved.push(`${m} -> ${newKey} (:${doc.port})`);
+    }
+    if (moved.length) {
+      const n = Number(db.prepare("select count(*) c from docs where coll='hydra.ports' and deleted=0").get().c);
+      db.prepare("insert into collections (name, docs, updated_at) values ('hydra.ports', ?, ?) on conflict(name) do update set docs=excluded.docs, updated_at=excluded.updated_at").run(n, now);
+    }
+  } finally {
+    db.close();
+  }
+  return moved;
+}
+
+const movedPorts = migrateLegacyPortKeys();
+if (movedPorts.length) log(`port keys migrated to @${REF}: ${movedPorts.join(', ')}`);
+
 // --- 1. Process Manager, spawned detached (it must outlive this process) ---
 
 log(`Hydra V2.1 boot-startup — root ${ROOT}, modules ${MODULES}, node ${REF}`);
@@ -214,7 +261,7 @@ steps.push({ n: 1, id: 'process-manager', port: PM_PORT, ok: true, ms: Date.now(
 
 // --- Ports: PM issues each module's number (first run -> remembered in hydra.db; later boots -> same map) ---
 
-const MODULE_ORDER = ['Event_Handler', 'State', 'Store', 'ResourceManager', 'PhoenixCycle', 'Phoenix'];
+const MODULE_ORDER = [NK('Event_Handler'), NK('State'), NK('Store'), NK('ResourceManager'), NK('PhoenixCycle'), NK('Phoenix')];
 if (IS_LAN) MODULE_ORDER.push('State@lan', 'Phoenix@lan');
 const ports = {};
 for (const moduleName of MODULE_ORDER) {
@@ -226,12 +273,12 @@ for (const moduleName of MODULE_ORDER) {
   ports[moduleName] = Number(r.port);
   log(`port ${r.fresh ? 'ISSUED' : 'remembered'}: ${moduleName} -> ${r.port}`);
 }
-const STATE_URL = `http://127.0.0.1:${ports.State}`;
-const EH_URL = `http://127.0.0.1:${ports.Event_Handler}`;
-const STORE_URL = `http://127.0.0.1:${ports.Store}`;
-const RM_URL = `http://127.0.0.1:${ports.ResourceManager}`;
-const CYCLE_URL = `http://127.0.0.1:${ports.PhoenixCycle}`;
-const PHOENIX_URL = `http://127.0.0.1:${ports.Phoenix}`;
+const STATE_URL = `http://127.0.0.1:${ports[NK('State')]}`;
+const EH_URL = `http://127.0.0.1:${ports[NK('Event_Handler')]}`;
+const STORE_URL = `http://127.0.0.1:${ports[NK('Store')]}`;
+const RM_URL = `http://127.0.0.1:${ports[NK('ResourceManager')]}`;
+const CYCLE_URL = `http://127.0.0.1:${ports[NK('PhoenixCycle')]}`;
+const PHOENIX_URL = `http://127.0.0.1:${ports[NK('Phoenix')]}`;
 const PW_URL = `http://127.0.0.1:${PM_PORT}`;
 
 // links.json — the addresses the Electron host and the injected block read. Written before anything that uses them.
@@ -295,9 +342,10 @@ async function step(id, port, fn) {
 }
 
 async function launchDirect(moduleName, { args, env } = {}) {
+  const key = NK(moduleName);
   const body = {
-    name: `${moduleName.toLowerCase()}-${ports[moduleName]}`,
-    module: moduleName,
+    name: `${moduleName.toLowerCase()}-${ports[key]}`,
+    module: key,
     command: NODE,
     args,
     cwd: path.join(MODULES, moduleName),
@@ -316,26 +364,26 @@ let finalError = null;
 let boot = null;
 try {
   // 2 — PhoenixCycle (the controller that holds the Boot/tic entries; one of the two the boot cannot list itself)
-  await step('phoenix-cycle', ports.PhoenixCycle, async () => {
+  await step('phoenix-cycle', ports[NK('PhoenixCycle')], async () => {
     const r = await launchDirect('PhoenixCycle', {
       args: [
-        'src/main.js', '--port', String(ports.PhoenixCycle), '--host', '0.0.0.0',
+        'src/main.js', '--port', String(ports[NK('PhoenixCycle')]), '--host', '0.0.0.0',
         '--data', path.join(DATA, 'phoenix-cycle'), '--engine', PHOENIX_URL, '--state', STATE_URL, '--events', EH_URL,
       ],
     });
-    await waitPort(ports.PhoenixCycle, 'PhoenixCycle');
+    await waitPort(ports[NK('PhoenixCycle')], 'PhoenixCycle');
     return r;
   });
 
   // 3 — Phoenix engine (executes the Boot chunks in order; its book lives in data\phoenix)
-  await step('phoenix', ports.Phoenix, async () => {
+  await step('phoenix', ports[NK('Phoenix')], async () => {
     const dataDir = path.join(DATA, 'phoenix');
     fs.mkdirSync(dataDir, { recursive: true });
     const r = await launchDirect('Phoenix', {
-      args: ['server/main.js', '--port', String(ports.Phoenix), '--host', '0.0.0.0', '--state', STATE_URL, '--scope', 'node', '--events', EH_URL],
+      args: ['server/main.js', '--port', String(ports[NK('Phoenix')]), '--host', '0.0.0.0', '--state', STATE_URL, '--scope', 'node', '--events', EH_URL],
       env: { PHOENIX_DATA: dataDir, PHOENIX_STATE: STATE_URL, PHOENIX_EVENTS: EH_URL },
     });
-    await waitPort(ports.Phoenix, 'Phoenix');
+    await waitPort(ports[NK('Phoenix')], 'Phoenix');
     return r;
   });
 
@@ -368,7 +416,7 @@ try {
         kind: 'code',
         title: `Am I LAN Node? ${IS_LAN ? 'TRUE' : 'FALSE'}`,
         what: IS_LAN
-          ? `if true → launch state-lan (State, LAN rung :${ports['State@lan']}) and phoenix-lan (Phoenix --scope lan :${ports['Phoenix@lan']}); the LAN db door is hydra.db :${ports.Store}`
+          ? `if true → launch state-lan (State, LAN rung :${ports['State@lan']}) and phoenix-lan (Phoenix --scope lan :${ports['Phoenix@lan']}); the LAN db door is hydra.db :${ports[NK('Store')]}`
           : 'if true → launch state-lan and phoenix-lan; this node says lan:false, so the block is skipped',
         trigger: { boot: true },
         order: 20,
