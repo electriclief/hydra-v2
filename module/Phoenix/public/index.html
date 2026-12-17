@@ -228,7 +228,7 @@
     busy = id;
     btn.disabled = true;
     btn.textContent = 'running…';
-    fetch('/api/run/' + encodeURIComponent(id), { method: 'POST', headers: { 'content-type': 'application/json' } })
+    fetch('/api/run/' + encodeURIComponent(id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'user', by: 'operator' }) })
       .then(function (r) { return r.json(); })
       .then(function (body) {
         if (!body.ok) throw new Error(body.error || 'run refused');
@@ -248,7 +248,7 @@
     fetch('/api/pause', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paused: want, by: 'operator' }),
+      body: JSON.stringify({ paused: want, by: 'operator', source: 'user' }),
     })
       .then(function (r) { return r.json(); })
       .then(function (body) {

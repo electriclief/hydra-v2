@@ -331,8 +331,8 @@ function installReloadButton(): void {
   const button = document.createElement('button');
   button.id = 'ew-reload';
   button.type = 'button';
-  button.title = 'Reload every tab in place (Ctrl+R where the shell has focus)';
-  button.textContent = '\u27f3';
+  button.title = 'Refresh every pane: reloads every tab in place (Ctrl+R where the shell has focus)';
+  button.textContent = '\u27f3 Refresh all panes';
   button.addEventListener('click', () => {
     const frames = Array.from(document.querySelectorAll<HTMLIFrameElement>('iframe'));
     for (const frame of frames) {
@@ -342,10 +342,11 @@ function installReloadButton(): void {
         /* a frame mid-teardown has nothing to reload */
       }
     }
-    button.textContent = '\u27f3 ' + frames.length;
+    button.textContent = '\u27f3 ' + frames.length + ' panes';
+    bridge?.sendEvent({ kind: 'reload-all', frames: frames.length });
     button.classList.add('ew-reload--beat');
     setTimeout(() => {
-      button.textContent = '\u27f3';
+      button.textContent = '\u27f3 Refresh all panes';
       button.classList.remove('ew-reload--beat');
     }, 1200);
   });

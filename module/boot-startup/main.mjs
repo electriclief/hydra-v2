@@ -51,12 +51,16 @@ fs.mkdirSync(path.join(DATA, 'streams'), { recursive: true });
 const nodeManifest = (() => {
   try {
     const j = JSON.parse(fs.readFileSync(NODE_JSON, 'utf8'));
-    return { ref: String(j.ref || 'node'), name: String(j.name || '') };
+    return { ref: String(j.ref || 'node'), name: String(j.name || ''), lan: j.lan === true || j.lanNode === true };
   } catch {
-    return { ref: 'node', name: '' };
+    return { ref: 'node', name: '', lan: false };
   }
 })();
 const REF = nodeManifest.ref;
+// "AM I LAN NODE TOO" — the boot check (operator 2026-12-17). node.json `lan: true` says this box also carries the
+// LAN rung: the LAN state, the LAN Phoenix cycle, and (already unconditional here) the LAN database door hydra.db.
+const IS_LAN = nodeManifest.lan === true;
+log(`Am I LAN Node too? ${IS_LAN ? 'YES — node.json lan:true → LAN db (hydra.db), LAN state and LAN Phoenix cycle will be launched' : 'no — node-level boot only'}`);
 
 // --- Small probes ---
 
@@ -106,6 +110,7 @@ function writeReceipt(done, error, boot) {
     ok: !error,
     error: error ? String(error.message || error) : null,
     steps,
+    lanNode: IS_LAN,
     // the injected launch_modules block's own answer (M of N modules raised through the Process Manager)
     boot: boot ?? null,
   };
@@ -132,6 +137,7 @@ async function publish(receipt, links) {
           total: receipt.total,
           ok: receipt.ok,
           error: receipt.error,
+          lanNode: receipt.lanNode,
           steps: receipt.steps,
           boot: receipt.boot,
         },
@@ -189,6 +195,7 @@ steps.push({ n: 1, id: 'process-manager', port: PM_PORT, ok: true, ms: Date.now(
 // --- Ports: PM issues each module's number (first run -> remembered in hydra.db; later boots -> same map) ---
 
 const MODULE_ORDER = ['Event_Handler', 'State', 'Store', 'ResourceManager', 'PhoenixCycle', 'Phoenix'];
+if (IS_LAN) MODULE_ORDER.push('State@lan', 'Phoenix@lan');
 const ports = {};
 for (const moduleName of MODULE_ORDER) {
   const r = await call(`${PM}/api/ports/issue`, {
@@ -229,6 +236,9 @@ const links = {
   cycleUrl: CYCLE_URL,
   phoenixUrl: PHOENIX_URL,
   ports,
+  lanNode: IS_LAN,
+  stateLanUrl: IS_LAN ? `http://127.0.0.1:${ports['State@lan']}` : null,
+  phoenixLanUrl: IS_LAN ? `http://127.0.0.1:${ports['Phoenix@lan']}` : null,
   wrapper: path.join(MODULES, 'Electron_Wrapper', 'Electron_Wrapper_module.js'),
   tabs: [
     { name: 'Event Handler', path: EH_URL },
@@ -236,6 +246,10 @@ const links = {
     { name: 'Resource Manager', path: RM_URL },
     { name: 'Phoenix', path: PHOENIX_URL },
     { name: 'State', path: STATE_URL },
+    ...(IS_LAN ? [
+      { name: 'Phoenix LAN', path: `http://127.0.0.1:${ports['Phoenix@lan']}` },
+      { name: 'State LAN', path: `http://127.0.0.1:${ports['State@lan']}` },
+    ] : []),
   ],
 };
 fs.writeFileSync(LINKS_FILE, JSON.stringify(links, null, 2));
@@ -298,8 +312,8 @@ try {
     const dataDir = path.join(DATA, 'phoenix');
     fs.mkdirSync(dataDir, { recursive: true });
     const r = await launchDirect('Phoenix', {
-      args: ['server/main.js', '--port', String(ports.Phoenix), '--host', '0.0.0.0', '--state', STATE_URL, '--scope', 'node'],
-      env: { PHOENIX_DATA: dataDir, PHOENIX_STATE: STATE_URL },
+      args: ['server/main.js', '--port', String(ports.Phoenix), '--host', '0.0.0.0', '--state', STATE_URL, '--scope', 'node', '--events', EH_URL],
+      env: { PHOENIX_DATA: dataDir, PHOENIX_STATE: STATE_URL, PHOENIX_EVENTS: EH_URL },
     });
     await waitPort(ports.Phoenix, 'Phoenix');
     return r;

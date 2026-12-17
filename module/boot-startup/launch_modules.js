@@ -9,6 +9,7 @@
  */
 async function launch_modules(links, require) {
   const net = require('node:net');
+  const fs = require('node:fs');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tcpUp = (port, ms = 800) =>
     new Promise((resolve) => {
@@ -46,12 +47,13 @@ async function launch_modules(links, require) {
   const NODE = links.nodePath;
   const steps = [];
 
-  const launch = async (moduleName, spec) => {
-    const port = ports[moduleName];
+  const launch = async (moduleName, spec, portKey) => {
+    const key = portKey || moduleName;
+    const port = ports[key];
     const body = {
       name: spec.name || (moduleName.toLowerCase() + '-' + port),
       // module -> PM issues/remembers the port (hydra.ports). No port (Electron_Wrapper): no module field.
-      ...(port ? { module: moduleName } : {}),
+      ...(port ? { module: key } : {}),
       command: spec.command || NODE,
       args: spec.args,
       cwd: links.modules + '/' + moduleName,
@@ -140,6 +142,34 @@ async function launch_modules(links, require) {
     await waitPort(ports.State, 'State');
     return r;
   });
+
+  // "AM I LAN NODE TOO" (operator 2026-12-17): when the boot check answered yes, this node also carries the LAN rung:
+  // the LAN state and the LAN Phoenix cycle. The LAN database door (hydra.db) is the Store launched above.
+  if (links.lanNode) {
+    await run('state-lan', ports['State@lan'], async () => {
+      const r = await launch('State', {
+        name: 'state-lan-' + ports['State@lan'],
+        args: ['public/js/main.js', '--port', String(ports['State@lan']), '--host', '0.0.0.0'],
+      }, 'State@lan');
+      await waitPort(ports['State@lan'], 'State (LAN rung)');
+      return r;
+    });
+
+    await run('phoenix-lan', ports['Phoenix@lan'], async () => {
+      const d = DATA + '/phoenix-lan';
+      try { fs.mkdirSync(d, { recursive: true }); } catch (e) { /* exists */ }
+      const r = await launch('Phoenix', {
+        name: 'phoenix-lan-' + ports['Phoenix@lan'],
+        args: [
+          'server/main.js', '--port', String(ports['Phoenix@lan']), '--host', '0.0.0.0',
+          '--scope', 'lan', '--state', links.stateLanUrl, '--events', links.eventsUrl,
+        ],
+        env: { PHOENIX_DATA: d, PHOENIX_STATE: links.stateLanUrl, PHOENIX_EVENTS: links.eventsUrl },
+      }, 'Phoenix@lan');
+      await waitPort(ports['Phoenix@lan'], 'Phoenix (LAN cycle)');
+      return r;
+    });
+  }
 
   const failed = steps.filter((s) => !s.ok);
   return {

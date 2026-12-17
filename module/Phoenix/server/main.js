@@ -70,6 +70,50 @@ const TELLMOM = (argOf('tellmom', process.env.PHOENIX_TELLMOM ?? 'http://127.0.0
 // Where this cycle publishes itself, if anywhere. Empty means a plain node cycle; set it and the same code is the
 // LAN-tier cycle: lan.cycle plus one lan.entry.<id> per check, so the fleet's heartbeat is a state path, not a page.
 const STATE_URL = (argOf('state', process.env.PHOENIX_STATE ?? '')).replace(/\/$/, '');
+// V2.1 — EVERY CLICKABLE GOES THROUGH EVENT_HANDLER. A pause toggle or a Run-now click reports here with its source:
+// user = a human click in the page, agent = an agent calling the api (or a script), process/system = the doors.
+const EVENTS_URL = String(argOf('events', process.env.PHOENIX_EVENTS ?? 'http://127.0.0.1:8126')).replace(/\/$/, '');
+const PHX_EVENTS = [
+  { name: 'phoenix.cycle.paused', description: 'the cycle was paused by a click — source says who (user = a human click, agent = an agent call)' },
+  { name: 'phoenix.cycle.resumed', description: 'the cycle was resumed by a click — source says who' },
+  { name: 'phoenix.entry.run', description: 'one entry was run by hand — id, outcome, source says who clicked' },
+];
+async function declareEvent(def) {
+  try {
+    const r = await fetch(`${EVENTS_URL}/api/events/declare`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(def), signal: AbortSignal.timeout(3000),
+    });
+    return r.ok;
+  } catch { return false; }
+}
+async function emitEvent(name, payload, source) {
+  if (!EVENTS_URL) return;
+  const send = () => fetch(`${EVENTS_URL}/api/events/trigger`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, payload, source }), signal: AbortSignal.timeout(3000),
+  });
+  try {
+    let r = await send();
+    if (r.status === 404) {
+      // Event_Handler refuses unknown names: declare on first miss, then fire once more.
+      const def = PHX_EVENTS.find((e) => e.name === name);
+      if (def) await declareEvent(def);
+      r = await send();
+    }
+    if (!r.ok) throw new Error(`http_${r.status}`);
+  } catch (e) {
+    log(`event ${name} NOT delivered (${EVENTS_URL}): ${e.message}`);
+  }
+}
+// The palette knows these names from the first answer of the handler (retried until it lands — the handler may boot after us).
+void (async () => {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    let missing = 0;
+    for (const def of PHX_EVENTS) if (!(await declareEvent(def))) missing += 1;
+    if (missing === 0) return;
+    await new Promise((r) => setTimeout(r, 10000));
+  }
+})();
 // SCOPE, NAMED ON EVERY ROW AND EVERY RECEIPT. The same code runs twice on this box - the node book (data/, :8146) and
 // the LAN book (data-lan, :8149 with --state) - and both pages used to say only "Phoenix Cycle", so "which cycle ran
 // this" was a guess. Scope is a property of the INSTANCE, derived from how it was launched (a set --state is the LAN
@@ -1127,9 +1171,12 @@ const server = http.createServer(async (req, res) => {
       const payload = JSON.parse((await readBody(req)) || '{}');
       const want = typeof payload.paused === 'boolean' ? payload.paused : !paused;
       const by = String(payload.by || 'operator').slice(0, 60);
+      const source = ['user', 'agent', 'process', 'system'].includes(payload.source) ? payload.source : 'agent';
       setPaused(want, by);
       armFastLane();
       log(`cycle ${paused ? 'PAUSED' : 'resumed'} by ${by}`);
+      // EVERY CLICKABLE GOES THROUGH EVENT_HANDLER: source 'user' = the page's checkbox (a human), 'agent' = an api call.
+      void emitEvent(paused ? 'phoenix.cycle.paused' : 'phoenix.cycle.resumed', { paused, by, scope: SCOPE, at: nowIso() }, source);
       // A pause is a fact the board should see, not a page-only toggle. This is a State write, never a Tell Mom call.
       try {
         if (STATE_URL) {
@@ -1151,7 +1198,10 @@ const server = http.createServer(async (req, res) => {
     // that piece of code does". A click is ONE entry, under its own lease, with its receipt returned inline - never a
     // beat. /api/tick beats the whole cycle, so before this there was literally nothing to click.
     if ((p === '/api/run' || p.startsWith('/api/run/')) && method === 'POST') {
-      const body = p === '/api/run' ? JSON.parse((await readBody(req)) || '{}') : {};
+      const rawRunBody = await readBody(req);
+      let body = {};
+      try { body = rawRunBody ? JSON.parse(rawRunBody) : {}; } catch { body = {}; }
+      const runSource = ['user', 'agent', 'process', 'system'].includes(body.source) ? body.source : 'agent';
       const id = p === '/api/run' ? String(body.id || '').trim() : decodeURIComponent(p.slice('/api/run/'.length));
       if (!id) {
         sendJson(res, 400, { ok: false, error: 'name the entry: POST /api/run/<id> or {"id":"<id>"}' });
@@ -1182,6 +1232,7 @@ const server = http.createServer(async (req, res) => {
         writeClock(clock);
         lastManual = { id: entry.id, at: receipt.ended, outcome: receipt.outcome, enabled: entry.enabled !== false };
         log(`manual run ${entry.id}: ${receipt.outcome} (${receipt.ms} ms)`);
+        void emitEvent('phoenix.entry.run', { id: entry.id, outcome: receipt.outcome, ms: receipt.ms, by: body.by || null, scope: SCOPE }, runSource);
         sendJson(res, 200, {
           ok: true,
           id: entry.id,
