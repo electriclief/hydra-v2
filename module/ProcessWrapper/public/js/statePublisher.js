@@ -162,6 +162,26 @@ function buildSummaryRegistration(records, startedAt, baseUrl) {
     update: { every: "20s" }
   };
 }
+function buildPortsRegistration(entries) {
+  return {
+    name: "pm.ports",
+    tier: "app",
+    parent: "pm.root",
+    content: {
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      count: entries.length,
+      note: "issued by the Process Manager; remembered in hydra.db (collection hydra.ports) so the whole LAN reads the same map",
+      ports: entries.map((e) => ({ module: e.module, port: e.port, issuedAt: e.issuedAt, by: e.by, node: e.node }))
+    },
+    render: {
+      kind: "table",
+      title: "Ports issued by the Process Manager",
+      fields: ["module", "port", "issuedAt", "node"],
+      note: "one row per module: the number PM chose and remembers"
+    },
+    update: { every: "20s" }
+  };
+}
 function createStatePublisher(options) {
   const base = String(options.stateUrl || "").replace(/\/+$/, "");
   const enabled = base.length > 0;
@@ -239,6 +259,10 @@ function createStatePublisher(options) {
     },
     async summary(records, startedAt) {
       const reg = buildSummaryRegistration(records, startedAt, options.baseUrl);
+      await post(reg, keyOf(reg));
+    },
+    async ports(entries) {
+      const reg = buildPortsRegistration(entries);
       await post(reg, keyOf(reg));
     },
     async process(record, baseUrl = options.baseUrl) {
@@ -368,6 +392,7 @@ async function runTests() {
 }
 export {
   buildCommandsRegistration,
+  buildPortsRegistration,
   buildProcessRegistration,
   buildRootRegistration,
   buildSummaryRegistration,

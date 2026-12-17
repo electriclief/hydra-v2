@@ -25,25 +25,29 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { startStatePublisher } = require('./state');
 
-const HERE = __dirname;
-const ROOT = path.resolve(HERE, '..');
-const DATA = path.join(ROOT, 'data');
-fs.mkdirSync(DATA, { recursive: true });
-const DB_FILE = path.join(DATA, 'store.db');
-
 function argOf(name, fallback) {
   const i = process.argv.indexOf(name);
   return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
+
+const HERE = __dirname;
+const ROOT = path.resolve(HERE, '..');
+const DATA = path.join(ROOT, 'data');
+fs.mkdirSync(DATA, { recursive: true });
+// V2.1: the Store is the LAN database (hydra.db). --db names its file (a root data dir, never the module tree);
+// --node-json points the state branch at the root's node manifest. Defaults keep V2.0's store.db behaviour.
+const DB_FILE = path.resolve(argOf('--db', process.env.STORE_DB || path.join(DATA, 'store.db')));
+fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 const PORT = Number(argOf('--port', process.env.STORE_PORT || 8160));
 const HOST = argOf('--host', '0.0.0.0');
 const started = new Date().toISOString();
 let puts = 0, gets = 0, searches = 0;
 // gate 3: collection counts are published at the node rung, so a reader scans state instead of asking this door
 const STATE_URL = String(argOf('--state', process.env.STORE_STATE || 'http://127.0.0.1:8127')).replace(/\/+$/, '');
+const NODE_JSON = argOf('--node-json', process.env.STORE_NODE_JSON || path.join(ROOT, '..', 'Menu', 'data', 'node.json'));
 const NODE_REF = (() => {
   try {
-    const n = JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'Menu', 'data', 'node.json'), 'utf8'));
+    const n = JSON.parse(fs.readFileSync(NODE_JSON, 'utf8'));
     return n && n.ref ? String(n.ref) : null;
   } catch { return null; }
 })();

@@ -61,6 +61,8 @@ export interface StatePublisher {
   commands(registry: RegistryState): Promise<void>;
   /** The one-entry answer to "what is this node doing": counts + every life, small enough to pull once. */
   summary(records: ProcessRecord[], startedAt: number): Promise<void>;
+  /** V2.1 — the map PM issued: one row per module, hydra.db's hydra.ports collection. */
+  ports(entries: Array<{ module: string; port: number; issuedAt: string; by: string; node: string | null }>): Promise<void>;
   process(record: ProcessRecord, baseUrl?: string): Promise<void>;
   dropProcess(id: string): Promise<void>;
   /** Drop this root's own entries: a clean stop leaves no ghost in State. */
@@ -246,6 +248,28 @@ export function buildSummaryRegistration(records: ProcessRecord[], startedAt: nu
 }
 
 /** Build the publisher. Every failure is logged and swallowed: State being down never blocks a launch. */
+export function buildPortsRegistration(entries: Array<{ module: string; port: number; issuedAt: string; by: string; node: string | null }>): StateRegistration {
+  return {
+    name: 'pm.ports',
+    tier: 'app',
+    parent: 'pm.root',
+    content: {
+      at: new Date().toISOString(),
+      count: entries.length,
+      note: 'issued by the Process Manager; remembered in hydra.db (collection hydra.ports) so the whole LAN reads the same map',
+      ports: entries.map((e) => ({ module: e.module, port: e.port, issuedAt: e.issuedAt, by: e.by, node: e.node })),
+    },
+    render: {
+      kind: 'table',
+      title: 'Ports issued by the Process Manager',
+      fields: ['module', 'port', 'issuedAt', 'node'],
+      note: 'one row per module: the number PM chose and remembers',
+    },
+    update: { every: '20s' },
+  };
+}
+
+/** Build the publisher. Every failure is logged and swallowed: State being down never blocks a launch. */
 export function createStatePublisher(options: StatePublisherOptions): StatePublisher {
   const base = String(options.stateUrl || '').replace(/\/+$/, '');
   const enabled = base.length > 0;
@@ -338,6 +362,10 @@ export function createStatePublisher(options: StatePublisherOptions): StatePubli
     },
     async summary(records, startedAt) {
       const reg = buildSummaryRegistration(records, startedAt, options.baseUrl);
+      await post(reg, keyOf(reg));
+    },
+    async ports(entries) {
+      const reg = buildPortsRegistration(entries);
       await post(reg, keyOf(reg));
     },
     async process(record, baseUrl = options.baseUrl) {

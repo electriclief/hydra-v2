@@ -9,6 +9,7 @@ import { captureRootLife } from "./rootLife.js";
 import { loadRegistry } from "./registryStore.js";
 import { createChildTree } from "./childTree.js";
 import { createStatePublisher, readNodeRef } from "./statePublisher.js";
+import { PortRegistry } from "./portRegistry.js";
 function parseArgs(argv, env = process.env) {
   const get = (names) => {
     for (let i = 0; i < argv.length; i++) {
@@ -43,7 +44,8 @@ function parseArgs(argv, env = process.env) {
     watch: !argv.includes("--no-watch"),
     stateUrl: get(["--state"]) || "http://127.0.0.1:8127",
     publishState: !argv.includes("--no-state"),
-    stateRef: get(["--state-ref"]) || ""
+    stateRef: get(["--state-ref"]) || "",
+    hydraDb: get(["--hydra-db"]) || null
   };
 }
 async function startWrapper(options = {}) {
@@ -60,6 +62,7 @@ async function startWrapper(options = {}) {
     stateUrl: "http://127.0.0.1:8127",
     publishState: true,
     stateRef: "",
+    hydraDb: null,
     ...options
   };
   const wrapper = createWrapper({
@@ -80,6 +83,8 @@ async function startWrapper(options = {}) {
   const childTree = createChildTree({ log: (line) => console.log(line) });
   const warmed = await Promise.race([childTree.refresh(), new Promise((r) => setTimeout(() => r(false), 5e3))]);
   console.log(`[pw] child map warm: ${warmed ? `${childTree.size()} processes` : "no OS answer yet \u2014 first listing may read children: []"}`);
+  const ports = full.hydraDb ? new PortRegistry(full.hydraDb, { node: full.stateRef || readNodeRef(), log: (line) => console.log(line) }) : null;
+  if (ports) console.log(`[pw] port issuer on \u2014 map in ${ports.file} (collection hydra.ports); ${ports.list().length} remembered`);
   const api = await startApiServer({
     wrapper,
     hub,
@@ -90,6 +95,10 @@ async function startWrapper(options = {}) {
     token: full.token,
     registryFile: full.registryFile,
     rootRecord: rootLife.record,
+    ports,
+    onPorts: () => {
+      void stateBranch.pub?.ports(ports?.list() ?? []);
+    },
     onStop: () => stopper.go?.(),
     // Every save reaches the host, so the Store in State is never stale.
     onRegistry: (registry) => {
@@ -112,6 +121,7 @@ async function startWrapper(options = {}) {
   });
   void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
   void stateBranch.pub.summary(wrapper.list(), bootedAt);
+  void stateBranch.pub.ports(ports?.list() ?? []);
   wrapper.on("spawn", (record) => {
     void stateBranch.pub?.process(record);
     void stateBranch.pub?.summary(wrapper.list(), bootedAt);

@@ -22,6 +22,7 @@ import { captureRootLife } from './rootLife.js';
 import { loadRegistry } from './registryStore.js';
 import { createChildTree } from './childTree.js';
 import { createStatePublisher, readNodeRef, type StatePublisher } from './statePublisher.js';
+import { PortRegistry } from './portRegistry.js';
 
 // --- Interface Definitions ---
 
@@ -45,6 +46,8 @@ export interface MainOptions {
   publishState: boolean;
   /** This node's ref; empty = read it from module/Menu/data/node.json. */
   stateRef: string;
+  /** V2.1 — hydra.db path (env PW_HYDRA_DB): when set, PM ISSUES a port to each new module and remembers it there. */
+  hydraDb: string | null;
 }
 
 /** Everything main() built, so a caller can drive or stop it. */
@@ -98,6 +101,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     stateUrl: get(['--state']) || 'http://127.0.0.1:8127',
     publishState: !argv.includes('--no-state'),
     stateRef: get(['--state-ref']) || '',
+    hydraDb: get(['--hydra-db']) || null,
   };
 }
 
@@ -116,6 +120,7 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     stateUrl: 'http://127.0.0.1:8127',
     publishState: true,
     stateRef: '',
+    hydraDb: null,
     ...options,
   };
   const wrapper = createWrapper({
@@ -148,6 +153,10 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
   // Bounded: a PowerShell that never answers must not hold the door shut.
   const warmed = await Promise.race([childTree.refresh(), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
   console.log(`[pw] child map warm: ${warmed ? `${childTree.size()} processes` : 'no OS answer yet — first listing may read children: []'}`);
+  const ports = full.hydraDb
+    ? new PortRegistry(full.hydraDb, { node: full.stateRef || readNodeRef(), log: (line: string) => console.log(line) })
+    : null;
+  if (ports) console.log(`[pw] port issuer on — map in ${ports.file} (collection hydra.ports); ${ports.list().length} remembered`);
   const api = await startApiServer({
     wrapper,
     hub,
@@ -158,6 +167,8 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
     token: full.token,
     registryFile: full.registryFile,
     rootRecord: rootLife.record,
+    ports,
+    onPorts: () => { void stateBranch.pub?.ports(ports?.list() ?? []); },
     onStop: () => stopper.go?.(),
     // Every save reaches the host, so the Store in State is never stale.
     onRegistry: (registry) => { void stateBranch.pub?.commands(registry); },
@@ -183,6 +194,7 @@ export async function startWrapper(options: Partial<MainOptions> = {}): Promise<
   void stateBranch.pub.commands(loadRegistry(full.registryFile).state);
   // One entry that answers "what is this node doing" without pulling twenty lives.
   void stateBranch.pub.summary(wrapper.list(), bootedAt);
+  void stateBranch.pub.ports(ports?.list() ?? []);
   // One entry per life: the spawn and every terminal state.
   wrapper.on('spawn', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });
   wrapper.on('exit', (record) => { void stateBranch.pub?.process(record); void stateBranch.pub?.summary(wrapper.list(), bootedAt); });

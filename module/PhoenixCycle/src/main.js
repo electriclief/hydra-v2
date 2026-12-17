@@ -24,16 +24,18 @@ const { startStatePublisher } = require('./state');
 
 const HERE = __dirname;
 const ROOT = path.resolve(HERE, '..');
-const DATA = path.join(ROOT, 'data');
-fs.mkdirSync(DATA, { recursive: true });
-const REG_FILE = path.join(DATA, 'entries.json');
-const ERR_FILE = path.join(DATA, 'errors.jsonl');
-const CHG_FILE = path.join(DATA, 'changes.jsonl');
 
 function argOf(name, fallback) {
   const i = process.argv.indexOf(name);
   return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
+
+// V2.1: --data names the cycle's book dir (root user data, never the module tree); default keeps V2.0's data/.
+const DATA = path.resolve(argOf('--data', process.env.PHOENIX_CYCLE_DATA || path.join(ROOT, 'data')));
+fs.mkdirSync(DATA, { recursive: true });
+const REG_FILE = path.join(DATA, 'entries.json');
+const ERR_FILE = path.join(DATA, 'errors.jsonl');
+const CHG_FILE = path.join(DATA, 'changes.jsonl');
 const PORT = Number(argOf('--port', process.env.PHOENIX_CYCLE_PORT || 8161));
 const HOST = argOf('--host', '0.0.0.0');
 const ENGINE = String(argOf('--engine', process.env.PHOENIX_ENGINE || 'http://127.0.0.1:8146')).replace(/\/$/, '');

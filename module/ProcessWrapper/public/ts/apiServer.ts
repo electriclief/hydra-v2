@@ -36,6 +36,7 @@ import { serveStatic } from './staticFiles.js';
 import { createMcpServer, type McpServer, type RegistryBridge } from './mcpServer.js';
 import type { ConsoleEvents } from './consoleEvents.js';
 import type { RootRecord } from './rootLife.js';
+import type { PortRegistry } from './portRegistry.js';
 import {
   addCommand,
   defaultRegistry,
@@ -82,6 +83,10 @@ export interface ApiServerOptions {
   /** WHAT A ROW IS ACTUALLY RUNNING: a launch spec can be a shim and the real process its child. When present,
    *  every GET /api/processes row carries `children: [{pid, name}]`, so a visible row means the model is visible. */
   children?: { descendants(pid: number | null | undefined, maxDepth?: number, maxRows?: number): Array<{ pid: number; name: string }> } | null;
+  /** V2.1 — the port registry (hydra.db): PM issues a new module's port and remembers it. Null/absent = no issuer. */
+  ports?: PortRegistry | null;
+  /** Called after a port is issued — the host publishes the map to State. */
+  onPorts?: () => void;
 }
 
 export interface ApiServer {
@@ -152,6 +157,8 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
   const rootRecord: RootRecord | null = options.rootRecord ?? null;
   /** The OS's parent/child map, when the host supplied one (a row may be a shim over the real process). */
   const children = options.children ?? null;
+  /** V2.1 — the port issuer. Null when the wrapper was started without --hydra-db. */
+  const ports = options.ports ?? null;
 
   const saveRegistryIfNeeded = () => {
     if (persist) saveRegistry(registryFile, registry);
@@ -359,6 +366,44 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
       return;
     }
 
+    // /api/ports — V2.1: THE PROCESS MANAGER ISSUES PORTS. The map is hydra.db's `hydra.ports` collection, so the
+    // whole LAN matches the numbers. GET the map, or POST {"module"} to be given that module's port.
+    if (parts[0] === 'api' && parts[1] === 'ports') {
+      const action = parts[2] ?? '';
+      if (!ports) {
+        sendError(res, 501, 'no_port_registry', 'this wrapper was started without --hydra-db: it issues no ports and keeps no map; add --hydra-db <path to hydra.db>');
+        return;
+      }
+      if (method === 'GET' && !action) {
+        sendJson(res, 200, { ok: true, coll: 'hydra.ports', db: ports.file, ports: ports.list() });
+        return;
+      }
+      if (method === 'POST' && action === 'issue') {
+        let body: Record<string, unknown>;
+        try {
+          body = JSON.parse((await readBody(req)) || '{}');
+        } catch (err) {
+          sendError(res, 400, 'bad_json', `body must be JSON: ${(err as Error).message}`);
+          return;
+        }
+        const moduleName = String(body.module ?? '').trim();
+        if (!moduleName) {
+          sendError(res, 400, 'module_required', 'name the module: POST /api/ports/issue {"module":"State"}');
+          return;
+        }
+        try {
+          const entry = await ports.issue(moduleName, { exclude: [port] });
+          if (entry.fresh) options.onPorts?.();
+          sendJson(res, 200, { ok: true, ...entry });
+        } catch (err) {
+          sendError(res, 409, 'no_port', (err as Error).message);
+        }
+        return;
+      }
+      sendError(res, 405, 'method_not_allowed', `${method} /api/ports${action ? '/' + action : ''} — use GET /api/ports or POST /api/ports/issue {"module"}`);
+      return;
+    }
+
     // /api/processes ...
     if (parts[0] === 'api' && parts[1] === 'processes') {
       const id = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -388,6 +433,8 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
           sendError(res, 400, 'bad_json', `body must be JSON: ${(err as Error).message}`);
           return;
         }
+        let issuedPort: number | null = null;
+        let issuedModule: string | null = null;
         try {
           let spec;
           if (body.saved) {
@@ -403,14 +450,29 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
               isolation: body.isolation === 'supervised' ? 'supervised' : body.isolation === 'in-loop' ? 'in-loop' : undefined,
             });
           } else {
+            let args = Array.isArray(body.args) ? (body.args as unknown[]).map(String) : undefined;
+            // V2.1 — a spec that names its module gets PM's port for it: known module -> remembered port; new
+            // module -> a free port PM picks and writes into hydra.db. A caller's own --port wins.
+            if (body.module) {
+              issuedModule = String(body.module).trim();
+              if (!issuedModule) throw new Error('body.module is empty');
+              if (!ports) throw new Error('this wrapper was started without --hydra-db: it issues no ports; add --hydra-db <path to hydra.db>');
+              if (args === undefined) throw new Error('POST /api/processes with module needs an args[] array so PM can append --port');
+              const entry = await ports.issue(issuedModule, { exclude: [port] });
+              issuedPort = entry.port;
+              if (entry.fresh) options.onPorts?.();
+              if (!args.includes('--port')) args = [...args, '--port', String(entry.port)];
+              if (!args.includes('--host')) args = [...args, '--host', '0.0.0.0'];
+            }
             spec = {
               command: String(body.command ?? ''),
-              args: Array.isArray(body.args) ? (body.args as unknown[]).map(String) : undefined,
+              args,
               cwd: body.cwd ? String(body.cwd) : undefined,
               env: body.env && typeof body.env === 'object' ? (body.env as Record<string, string>) : undefined,
               name: body.name ? String(body.name) : undefined,
               tag: body.tag ? String(body.tag) : null,
               shell: body.shell === true,
+              hideWindow: body.hideWindow === false ? false : undefined,
               isolation: (body.isolation === 'supervised' ? 'supervised' : 'in-loop') as 'in-loop' | 'supervised',
               bufferLimitChars: typeof body.bufferLimitChars === 'number' ? body.bufferLimitChars : undefined,
             };
@@ -430,7 +492,7 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
             return;
           }
           const rec = wrapper.launch(force ? { ...spec, allowDuplicate: true } : spec);
-          sendJson(res, 201, { process: rec });
+          sendJson(res, 201, { process: rec, ...(issuedPort !== null ? { port: issuedPort, module: issuedModule } : {}) });
         } catch (err) {
           sendError(res, 400, 'launch_failed', (err as Error).message);
         }

@@ -1,0 +1,17 @@
+{
+  "name": "boot-startup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hydra V2.1 one-shot boot module: raises the bare-minimum chain (Process Manager issues every port, hydra.db records them), writes its receipt and EXITS.",
+  "type": "module",
+  "main": "main.mjs",
+  "bin": {
+    "boot-startup": "main.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node main.mjs"
+  }
+}

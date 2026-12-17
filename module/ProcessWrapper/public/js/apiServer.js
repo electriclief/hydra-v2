@@ -1,6 +1,5 @@
 import http from "node:http";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { serveStatic } from "./staticFiles.js";
 import { createMcpServer } from "./mcpServer.js";
@@ -12,30 +11,6 @@ import {
   saveRegistry,
   toSpec
 } from "./registryStore.js";
-/* ---- the sweep helpers, used by POST /api/repair (a Phoenix Cycle entry calls this door, not a cron) ---- */
-/** The port a row declares in its own argv — never guessed from the name. */
-function portOfRow(row) {
-  const args = (row.args || []).map(String);
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--port" || args[i] === "-p") return Number(args[i + 1]) || null;
-    const m = /^--port=(\d+)$/.exec(args[i]);
-    if (m) return Number(m[1]);
-  }
-  return null;
-}
-/** A bound port is the honest liveness signal: an HTTP 200 can be a minute away on a door that is working. */
-function answers(port, ms = 1200) {
-  return new Promise((resolve) => {
-    const sock = net.connect({ host: "127.0.0.1", port, timeout: ms });
-    const done = (ok) => { try { sock.destroy(); } catch { /* already closed */ } resolve(ok); };
-    sock.once("connect", () => done(true));
-    sock.once("timeout", () => done(false));
-    sock.once("error", () => done(false));
-  });
-}
-/** One repair per row per hour, held in memory: a door that fails twice needs a hand, not a loop. */
-const repairedAt = /* @__PURE__ */ new Map();
-
 async function readBody(req, capBytes = 1048576) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -80,6 +55,7 @@ function createApiServer(options) {
   const palette = options.palette ?? null;
   const rootRecord = options.rootRecord ?? null;
   const children = options.children ?? null;
+  const ports = options.ports ?? null;
   const saveRegistryIfNeeded = () => {
     if (persist) saveRegistry(registryFile, registry);
     options.onRegistry?.(registry);
@@ -275,56 +251,39 @@ function createApiServer(options) {
       }
       return;
     }
-    /* THE REPAIR BEAT, AS A ROUTE ON THE DOOR THAT OWNS THE ROWS.
-       Phoenix Cycle's book carries one entry (doors.repair, every 5m) whose action is POST here. That is the
-       whole mechanism: no cron, no scheduled task, no second scheduler, and nothing runs while the app is
-       closed — this door dies with the window. Bounded: one repair per row per hour, `life: killed` is intent
-       and is never resurrected, a row with no port is not probe-able and is left alone, and a door inside its
-       grace window (SessionDiary rebuilds 4,000 pages in ~60 s) is not touched. */
-    if (parts[0] === "api" && parts[1] === "repair") {
-      if (method !== "POST") {
-        sendError(res, 405, "method_not_allowed", "repair takes POST — it launches processes");
+    if (parts[0] === "api" && parts[1] === "ports") {
+      const action = parts[2] ?? "";
+      if (!ports) {
+        sendError(res, 501, "no_port_registry", "this wrapper was started without --hydra-db: it issues no ports and keeps no map; add --hydra-db <path to hydra.db>");
         return;
       }
-      let body = {};
-      try {
-        body = JSON.parse(await readBody(req) || "{}");
-      } catch (err) {
-        sendError(res, 400, "bad_json", `body must be JSON: ${err.message}`);
+      if (method === "GET" && !action) {
+        sendJson(res, 200, { ok: true, coll: "hydra.ports", db: ports.file, ports: ports.list() });
         return;
       }
-      const graceMs = Number(body.graceMs) > 0 ? Number(body.graceMs) : 18e4;
-      const hourlyMs = Number(body.hourlyMs) > 0 ? Number(body.hourlyMs) : 36e5;
-      const rows = wrapper.list();
-      const down = [], repaired = [], held = [];
-      for (const row of rows) {
-        const port = portOfRow(row);
-        if (!port) continue;
-        if (row.life === "killed") {
-          held.push({ name: row.name, why: "killed — that is the operator's intent, not a fault" });
-          continue;
+      if (method === "POST" && action === "issue") {
+        let body;
+        try {
+          body = JSON.parse(await readBody(req) || "{}");
+        } catch (err) {
+          sendError(res, 400, "bad_json", `body must be JSON: ${err.message}`);
+          return;
         }
-        const gone = row.life === "exited" || row.life === "failed";
-        const up = gone ? false : await answers(port);
-        const age = Date.now() - Number(row.spawnedAt || 0);
-        const mute = row.life === "running" && !up && age > graceMs;
-        if (!gone && !mute) continue;
-        const why = gone ? `life=${row.life}` : `silent on ${port} past ${Math.round(graceMs / 1000)}s`;
-        down.push({ name: row.name, port, why });
-        const last = repairedAt.get(row.name) || 0;
-        if (Date.now() - last < hourlyMs) {
-          held.push({ name: row.name, why: "already repaired once inside the hour — needs a hand" });
-          continue;
+        const moduleName = String(body.module ?? "").trim();
+        if (!moduleName) {
+          sendError(res, 400, "module_required", 'name the module: POST /api/ports/issue {"module":"State"}');
+          return;
         }
         try {
-          const rec = wrapper.launch({ command: row.command, args: row.args, cwd: row.cwd, env: row.env, name: row.name, tag: row.tag });
-          repairedAt.set(row.name, Date.now());
-          repaired.push({ name: row.name, id: rec.id, port });
+          const entry = await ports.issue(moduleName, { exclude: [port] });
+          if (entry.fresh) options.onPorts?.();
+          sendJson(res, 200, { ok: true, ...entry });
         } catch (err) {
-          held.push({ name: row.name, why: `launch failed: ${err.message}` });
+          sendError(res, 409, "no_port", err.message);
         }
+        return;
       }
-      sendJson(res, 200, { ok: true, rows: rows.length, down, repaired, held });
+      sendError(res, 405, "method_not_allowed", `${method} /api/ports${action ? "/" + action : ""} \u2014 use GET /api/ports or POST /api/ports/issue {"module"}`);
       return;
     }
     if (parts[0] === "api" && parts[1] === "processes") {
@@ -347,6 +306,8 @@ function createApiServer(options) {
           sendError(res, 400, "bad_json", `body must be JSON: ${err.message}`);
           return;
         }
+        let issuedPort = null;
+        let issuedModule = null;
         try {
           let spec;
           if (body.saved) {
@@ -362,14 +323,27 @@ function createApiServer(options) {
               isolation: body.isolation === "supervised" ? "supervised" : body.isolation === "in-loop" ? "in-loop" : void 0
             });
           } else {
+            let args = Array.isArray(body.args) ? body.args.map(String) : void 0;
+            if (body.module) {
+              issuedModule = String(body.module).trim();
+              if (!issuedModule) throw new Error("body.module is empty");
+              if (!ports) throw new Error("this wrapper was started without --hydra-db: it issues no ports; add --hydra-db <path to hydra.db>");
+              if (args === void 0) throw new Error("POST /api/processes with module needs an args[] array so PM can append --port");
+              const entry = await ports.issue(issuedModule, { exclude: [port] });
+              issuedPort = entry.port;
+              if (entry.fresh) options.onPorts?.();
+              if (!args.includes("--port")) args = [...args, "--port", String(entry.port)];
+              if (!args.includes("--host")) args = [...args, "--host", "0.0.0.0"];
+            }
             spec = {
               command: String(body.command ?? ""),
-              args: Array.isArray(body.args) ? body.args.map(String) : void 0,
+              args,
               cwd: body.cwd ? String(body.cwd) : void 0,
               env: body.env && typeof body.env === "object" ? body.env : void 0,
               name: body.name ? String(body.name) : void 0,
               tag: body.tag ? String(body.tag) : null,
               shell: body.shell === true,
+              hideWindow: body.hideWindow === false ? false : void 0,
               isolation: body.isolation === "supervised" ? "supervised" : "in-loop",
               bufferLimitChars: typeof body.bufferLimitChars === "number" ? body.bufferLimitChars : void 0
             };
@@ -385,7 +359,7 @@ function createApiServer(options) {
             return;
           }
           const rec2 = wrapper.launch(force ? { ...spec, allowDuplicate: true } : spec);
-          sendJson(res, 201, { process: rec2 });
+          sendJson(res, 201, { process: rec2, ...issuedPort !== null ? { port: issuedPort, module: issuedModule } : {} });
         } catch (err) {
           sendError(res, 400, "launch_failed", err.message);
         }
