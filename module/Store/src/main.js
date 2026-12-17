@@ -317,6 +317,42 @@ const statePub = startStatePublisher({
   },
 });
 
+/** V2.1 — Store's own viewer: hydra.db in a browser, one plain table per collection, nothing else. No chrome, no footer. */
+function viewerHtml() {
+  return [
+    '<!doctype html><html><head><meta charset="utf-8"><title>hydra.db — viewer</title>',
+    '<style>html,body{margin:0;background:#0b0d12;color:#dfe4ee;font:13px/1.4 system-ui,sans-serif}',
+    'nav{padding:8px 10px;border-bottom:1px solid #1f2735}nav a{color:#7dd3fc;margin-right:12px;text-decoration:none}',
+    'nav a.on{color:#fff;font-weight:600}main{padding:10px}#q{margin:0 0 8px;width:320px;background:#151a23;color:#dfe4ee;border:1px solid #232936;border-radius:4px;padding:4px 6px}',
+    'table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #1b2230;padding:5px 8px;text-align:left;vertical-align:top}',
+    'th{color:#93a1b5;font-weight:500}td.k{white-space:nowrap;color:#fbbf24}pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.35 Consolas,monospace}',
+    '.muted{color:#7d8798}a.d{color:#7dd3fc;text-decoration:none}</style></head><body>',
+    '<nav><span id="cols"></span><span id="meta" class="muted"></span></nav>',
+    '<main><input id="q" placeholder="search (FTS5)…"><div id="out" class="muted">loading…</div></main>',
+    '<script>',
+    '(function(){',
+    'var coll="", out=document.getElementById("out"), colsEl=document.getElementById("cols"), meta=document.getElementById("meta");',
+    'function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}',
+    'function drawCols(all){ colsEl.innerHTML=all.map(function(c){return \'<a href="?coll=\'+encodeURIComponent(c.name)+\'"\'+(c.name===coll?\' class="on"\':\'\')+\'>\'+esc(c.name)+\' (\'+c.docs+\')</a>\'}).join("") }',
+    'function drawRows(r){ if(!r.ok){out.textContent=r.error||"error";return} meta.textContent=" · "+r.count+" docs";',
+    '  var h=\'<table><thead><tr><th>key</th><th>updated</th><th>doc</th></tr></thead><tbody>\';',
+    '  r.docs.forEach(function(d){ h+=\'<tr><td class="k">\'+esc(d.key)+\'</td><td>\'+new Date(d.updated_at*1000).toLocaleString()+\'</td><td><pre>\'+esc(JSON.stringify(d.doc,null,1))+\'</pre></td></tr>\' });',
+    '  out.innerHTML=h+\'</tbody></table>\' }',
+    'function drawSearch(r){ if(!r.ok){out.textContent=r.error||"error";return}',
+    '  var h=\'<table><thead><tr><th>collection</th><th>key</th><th>match</th></tr></thead><tbody>\';',
+    '  (r.hits||[]).forEach(function(x){ h+=\'<tr><td><a class="d" href="?coll=\'+encodeURIComponent(x.coll)+\'">\'+esc(x.coll)+\'</a></td><td class="k">\'+esc(x.key)+\'</td><td>\'+esc(x.snippet)+\'</td></tr>\' });',
+    '  out.innerHTML=h+\'</tbody></table>\' }',
+    'function load(){ fetch("/v1/"+(coll?encodeURIComponent(coll):"")).then(function(r){return r.json()}).then(drawRows).catch(function(e){out.textContent=String(e)}) }',
+    'fetch("/v1/collections").then(function(r){return r.json()}).then(function(j){ var all=j.collections||[];',
+    '  if(!coll){ var hm=location.search.match(/[?&]coll=([^&]+)/); coll=hm?decodeURIComponent(hm[1]):(all[0]?all[0].name:""); }',
+    '  drawCols(all); if(coll) load(); else out.textContent="no collections yet"; })',
+    'document.getElementById("q").addEventListener("keydown",function(e){ if(e.key!=="Enter")return; var v=e.target.value.trim(); if(!v){load();return}',
+    '  fetch("/v1/search?q="+encodeURIComponent(v)+(coll?"&coll="+encodeURIComponent(coll):"")).then(function(r){return r.json()}).then(function(j){ meta.textContent=" · search"; drawSearch(j) }) })',
+    '})();',
+    '</script></body></html>'
+  ].join('\n');
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = url.pathname.replace(/\/+$/, '') || '/';
@@ -333,6 +369,8 @@ const server = http.createServer(async (req, res) => {
       if (!reply) { res.writeHead(202, { 'content-type': 'text/plain' }); return res.end(); }
       return send(res, 200, reply);
     }
+    if (p === '/v1/collections') return send(res, 200, { ok: true, collections: snapshot().collections, docs: snapshot().docs });
+    if (p === '/view') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(viewerHtml()); }
     if (p === '/v1/search') return send(res, 200, search(q.get('q'), q.get('coll') || ''));
     if (p === '/v1/export') {
       const coll = q.get('coll') || '';
