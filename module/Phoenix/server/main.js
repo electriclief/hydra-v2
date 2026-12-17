@@ -796,10 +796,13 @@ async function publishState(beat) {
     if (!r.ok) throw new Error(`${name} -> HTTP ${r.status}`);
   };
   const entries = loadRegistry();
-  const isRoot = Boolean(STATE_URL);
-  const cycleName = isRoot ? 'lan.cycle' : `node.${REF}.upkeep`;
+  // V2.1 NAMING RULE (operator 2026-12-17): each module gives its OWN entry name — descriptive, not a generic word.
+  // Phoenix node-scope publishes Phoenix.cycle / Phoenix.entry.<id>; the LAN instance publishes PhoenixLan.cycle /
+  // PhoenixLan.entry.<id> / PhoenixLan.tick.<ref>; the reflection the LAN writes into a child's state is Phoenix.parent.
+  const isLan = SCOPE === 'lan';
+  const cycleName = isLan ? 'PhoenixLan.cycle' : 'Phoenix.cycle';
   const facts = {
-    tier: isRoot ? 'lan' : 'node', role: isRoot ? 'root' : 'child', ref: isRoot ? 'lan-1' : REF,
+    tier: isLan ? 'lan' : 'node', role: isLan ? 'root' : 'child', ref: isLan ? 'lan-1' : REF,
     at: beat.at, port: PORT, everyMin: EVERY_MIN, beat: beatCount,
     beatId: beat.beatId ?? null,
     // governed: the beat this node was given, and who gave it - so "one clock" is visible in the state, not inferred
@@ -818,7 +821,7 @@ async function publishState(beat) {
   if (beat.peers) facts.peers = beat.peers;
   const jobs = [put(cycleName, facts)];
   for (const r of beat.receipts || []) {
-    jobs.push(put(isRoot ? `lan.entry.${r.id}` : `node.${REF}.entry.${r.id}`, {
+    jobs.push(put(isLan ? `PhoenixLan.entry.${r.id}` : `Phoenix.entry.${r.id}`, {
       at: r.ended || r.started || beat.at, outcome: r.outcome,
       ms: r.ms ?? null, error: r.error ?? null, http: r.http ?? null,
     }));
@@ -845,8 +848,8 @@ async function publishReflection(facts) {
       const r = await fetch(`http://${p.ip}:${NODE_STATE_PORT}/api/state/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: `node.${p.ref}.upkeep`, content: {
-          tier: 'node', role: 'child', ref: p.ref, governed: true, parent: STATE_URL, source: 'Phoenix(lan)',
+        body: JSON.stringify({ name: 'Phoenix.parent', content: {
+          tier: 'node', role: 'child', ref: p.ref, governed: true, parent: STATE_URL, source: 'PhoenixLan',
           beat: facts.beat, everyMin: facts.everyMin, nextAt: facts.nextAt, at: facts.at,
           ran: facts.ran, failed: facts.failed, repaired: facts.repaired,
         } }),
@@ -912,16 +915,16 @@ async function tickPeers(beat) {
   };
   log(`tick ${beat.beatId}: ${answered.length}/${results.length} answered`
     + (beat.peers.absent.length ? ` · absent: ${beat.peers.absent.map((a) => a.ref).join(',')}` : ''));
-  // one key per node: this node's half of the receipt, readable from the LAN state without opening lan.cycle
+  // one key per node: this node's half of the receipt, readable from the LAN state without opening PhoenixLan.cycle
   for (const row of results) {
     try {
       await fetch(`${STATE_URL}/api/state/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: `lan.tick.${row.ref}`, content: { ...row, governor: REF, parentBeatId: beat.beatId } }),
+        body: JSON.stringify({ name: `PhoenixLan.tick.${row.ref}`, content: { ...row, governor: REF, parentBeatId: beat.beatId } }),
         signal: AbortSignal.timeout(1500),
       });
-    } catch { /* the beat receipt in lan.cycle already carries every row; this is the per-node copy */ }
+    } catch { /* the beat receipt in PhoenixLan.cycle already carries every row; this is the per-node copy */ }
   }
 }
 

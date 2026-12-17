@@ -90,6 +90,24 @@ async function launch_lan(links, require) {
     return r;
   });
 
+  // The LAN state carries node.<ref> as a LINK that resolves (State nesting) to the node-level State: a display pulling
+  // node.123.boot from the LAN state is answered by node State :8127 with the remainder (boot).
+  await run('state-lan-node-link', ports['State@lan'], async () => {
+    const ref = links.nodeRef || 'node';
+    const j = await post(links.stateLanUrl + '/api/state/register', {
+      name: 'node.' + ref,
+      owner: 'boot-startup',
+      takeover: true,
+      content: {
+        kind: 'link',
+        to: links.stateUrl,
+        at: new Date().toISOString(),
+        note: 'this node resolves through State nesting to the node-level State',
+      },
+    });
+    return j;
+  });
+
   await run('phoenix-lan', ports['Phoenix@lan'], async () => {
     const d = DATA + '/phoenix-lan';
     try { require('node:fs').mkdirSync(d, { recursive: true }); } catch (e) { /* exists */ }

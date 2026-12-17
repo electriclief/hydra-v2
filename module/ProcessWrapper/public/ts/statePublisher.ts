@@ -171,7 +171,21 @@ export function buildCommandsRegistration(registry: RegistryState): StateRegistr
   };
 }
 
+/** V2.1 — the port a process declares on its own command line (--port N or --port=N), and the resolve url that goes with it. */
+export function portOfArgs(args: string[] | null | undefined): number | null {
+  const list = Array.isArray(args) ? args.map(String) : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const a = list[i];
+    if (a === '--port' && list[i + 1] && /^\d+$/.test(list[i + 1])) return Number(list[i + 1]);
+    const m = /^--port=(\d+)$/.exec(a);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 export function buildProcessRegistration(record: ProcessRecord, baseUrl: string): StateRegistration {
+  const port = portOfArgs(record.args);
+  const resolve = port ? `http://127.0.0.1:${port}` : null;
   return {
     name: `pm.processes.${segment(record.id)}`,
     tier: 'app',
@@ -184,6 +198,9 @@ export function buildProcessRegistration(record: ProcessRecord, baseUrl: string)
       args: record.args,
       cwd: record.cwd,
       pid: record.pid,
+      // V2.1 — "I'm live, here is my port and resolve": the row names the port it bound and how to reach it, if any.
+      port,
+      resolve,
       life: record.life,
       spawnedAt: new Date(record.spawnedAt).toISOString(),
       endedAt: record.endedAt ? new Date(record.endedAt).toISOString() : null,
@@ -197,7 +214,7 @@ export function buildProcessRegistration(record: ProcessRecord, baseUrl: string)
       kind: 'console',
       title: record.name,
       stream: streamUrlFor(baseUrl, record.id),
-      fields: ['life', 'pid', 'exitCode', 'chars'],
+      fields: ['life', 'pid', 'port', 'exitCode', 'chars'],
       note: 'the console of one life, subscribed over the api',
     },
     update: { every: '2s', stream: streamUrlFor(baseUrl, record.id) },
@@ -231,6 +248,8 @@ export function buildSummaryRegistration(records: ProcessRecord[], startedAt: nu
           name: r.name,
           life: r.life,
           pid: r.pid,
+          port: portOfArgs(r.args),
+          resolve: portOfArgs(r.args) ? `http://127.0.0.1:${portOfArgs(r.args)}` : null,
           startedAt: new Date(r.spawnedAt).toISOString(),
           ageS: Math.max(0, Math.round(((r.endedAt ?? Date.now()) - r.spawnedAt) / 1000)),
           chars: r.chars.stdout + r.chars.stderr,
@@ -240,7 +259,7 @@ export function buildSummaryRegistration(records: ProcessRecord[], startedAt: nu
     render: {
       kind: 'table',
       title: 'The table',
-      fields: ['name', 'life', 'pid', 'ageS', 'chars'],
+      fields: ['name', 'life', 'pid', 'port', 'ageS', 'chars'],
       note: 'what this root is running; one life per row, the console at streamUrl',
     },
     update: { every: '20s' },

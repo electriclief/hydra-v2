@@ -108,10 +108,12 @@ async function launch_modules(links, require) {
   });
 
   await run('store-hydra-db', ports.Store, async () => {
+    // V2.1 — hydra.db is the LAN-level database door: it reports to the LAN state when this box carries the LAN rung
+    // (links.stateLanUrl), and to the node state otherwise.
     const r = await launch('Store', {
       args: [
         'src/main.js', '--port', String(ports.Store), '--host', '0.0.0.0',
-        '--db', links.hydraDb, '--node-json', links.nodeJson, '--state', links.stateUrl,
+        '--db', links.hydraDb, '--node-json', links.nodeJson, '--state', links.stateLanUrl || links.stateUrl,
       ],
       env: { STORE_EVENTS: links.eventsUrl, STORE_NODE_JSON: links.nodeJson },
     });
