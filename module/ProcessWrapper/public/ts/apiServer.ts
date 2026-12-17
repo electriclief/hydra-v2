@@ -199,6 +199,29 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
     const parts = url.pathname.split('/').filter(Boolean);
     const method = (req.method || 'GET').toUpperCase();
 
+    // V2.1 — THE CLONE. /view/<id> is ONLY that process's stdout, scrolling, in a browser: no header, no buttons, no
+    // footer. It polls /api/processes/<id>/output?from= and follows the cursor (stdout channel only).
+    if (method === 'GET' && parts[0] === 'view' && parts[1]) {
+      const viewId = decodeURIComponent(parts[1]);
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>stream ${viewId}</title>
+<style>html,body{margin:0;background:#0b0d12;color:#dfe4ee}pre{margin:0;padding:10px;font:13px/1.35 Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-word}</style>
+</head><body><pre id="o"></pre><script>
+(function(){
+  var id=${JSON.stringify(viewId)}, off=0, el=document.getElementById('o');
+  function tick(){
+    fetch('/api/processes/'+encodeURIComponent(id)+'/output?from='+off+'&channel=stdout').then(function(r){
+      var to=Number(r.headers.get('x-pw-to')||off);
+      return r.text().then(function(t){ if(t){ el.textContent+=t; window.scrollTo(0,document.documentElement.scrollHeight); } off=to; });
+    }).catch(function(){}).then(function(){ setTimeout(tick, 700); });
+  }
+  tick();
+})();
+</script></body></html>`;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(html);
+      return;
+    }
+
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', 'content-type, x-pw-token, mcp-session-id');
     res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');

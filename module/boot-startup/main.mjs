@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import process from 'node:process';
 
 // --- Arguments ---
@@ -92,11 +92,31 @@ async function call(url, options = {}) {
   return body;
 }
 
+/**
+ * "IS THE LOCAL HERMES WINDOW OPEN?" — a window whose title names hermes (the operator's Command Prompt - hermes).
+ * Returns {pid, name, title} or null. Never throws: a missing window is a fact, not a boot failure.
+ */
+function detectHermesWindow() {
+  try {
+    const out = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-Command', "Get-Process | Where-Object { $_.MainWindowTitle -match 'hermes' } | Select-Object -First 1 Id,ProcessName,MainWindowTitle | ConvertTo-Json -Compress"],
+      { encoding: 'utf8', timeout: 15000 },
+    ).trim();
+    if (!out) return null;
+    const j = JSON.parse(out);
+    if (!j || !j.Id) return null;
+    return { pid: Number(j.Id), name: String(j.ProcessName || ''), title: String(j.MainWindowTitle || '') };
+  } catch {
+    return null;
+  }
+}
+
 // --- The receipt: one truth, three homes (file, State, hydra.db) ---
 
 const startedAt = Date.now();
 const steps = [];
-const total = 5; // PM, PhoenixCycle, Phoenix, inject, boot-run (the launch steps inside are the injected block's M of N)
+const total = 6; // PM, PhoenixCycle, Phoenix, inject, boot-run, hermes-window-stream (launch steps inside are the blocks')
 
 function writeReceipt(done, error, boot) {
   const receipt = {
@@ -387,6 +407,35 @@ try {
       ran: boot.ran ?? receipts.length,
       outcomes: receipts.map((r) => ({ id: r.id, outcome: r.outcome, ms: r.ms ?? null })),
     };
+  });
+
+  // 6 — LOCAL HERMES WINDOW → A STREAM. If a Hermes window is open on this box (title naming hermes), launch the
+  // clone streamer through PM: it tails the live Hermes session (state.db, read-only) to stdout; the browser clone is
+  // http://127.0.0.1:8125/view/<row-id> — just scrolling stdout, no chrome, no footer.
+  await step('hermes-window-stream', null, async () => {
+    const win = detectHermesWindow();
+    if (!win) {
+      log('no local Hermes window found — nothing streamed');
+      return { detected: false };
+    }
+    const helper = path.join(MODULE_DIR, 'hermes_window_stream.mjs');
+    const body = {
+      name: 'hermes-window-stream',
+      command: NODE,
+      args: [helper, '--db', 'C:/Users/User/AppData/Local/hermes/state.db', '--window-title', win.title, '--window-pid', String(win.pid)],
+      cwd: MODULE_DIR,
+      env: {},
+      tag: 'stream',
+    };
+    const j = await call(`${PM}/api/processes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const id = j.process?.id ?? null;
+    const viewUrl = id ? `${PM}/view/${encodeURIComponent(id)}` : null;
+    log(`Hermes window found: ${win.name} pid ${win.pid} "${win.title}" → stream row ${id} · ${viewUrl}`);
+    return { detected: true, window: win, id, viewUrl };
   });
 } catch (e) {
   finalError = e;
