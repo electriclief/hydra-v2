@@ -133,7 +133,8 @@ function validate(entry) {
   if (keys[0] === 'boot' && entry.order !== undefined && !Number.isFinite(Number(entry.order))) bad('order must be a number — the boot runs its chunks in ascending order');
   if (entry.kind === 'code') {
     const a = entry.action && typeof entry.action === 'object' ? entry.action : {};
-    if (!a.http && !a.func && !a.tell) bad('a code entry needs action.http, action.func or action.tell');
+    if (!a.http && !a.func && !a.tell && !a.block) bad('a code entry needs action.http, action.func, action.tell or action.block');
+    if (a.block !== undefined && (typeof a.block !== 'string' || !a.block.trim())) bad('action.block must be a non-empty string of JavaScript (a function body)');
   }
   if (entry.kind === 'nag' && !entry.title) bad('a nag entry needs a title to show a person');
   if (entry.fix !== undefined && entry.fix !== null) {

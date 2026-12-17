@@ -2,18 +2,16 @@
 /**
  * boot-startup — Hydra V2.1's one-shot boot module.
  *
- * V2.1 keeps V2.0's module logic and changes WHERE IT LIVES: this module is the seed. It runs the boot exactly once,
- * writes its receipt, and EXITS — it is never a resident door.
- *
- *   step 1  Process Manager (ProcessWrapper, port 8125) — spawned detached, the one fixed bootstrap number.
- *           From here on THE PROCESS MANAGER ISSUES PORTS: the remembered map is hydra.db (collection hydra.ports),
- *           so a module seen for the first time gets a free port written down and every later boot reuses it.
- *   2..N    Event_Handler (mandatory: every clickable goes through it, source = who clicked),
- *           ResourceManager, PhoenixCycle + Phoenix (the boot/tic books), the Electron wrapper (one generic tab
- *           per api; NO Main/Menu tab), Store = hydra.db (LAN database door), local node State (last, as listed).
- *
- * Every launched thing is a ProcessWrapper row — nothing is hidden. Every step is announced M of N, errors go to
- * State (node.<ref>.boot) and hydra.db (collection boot.receipt), and this file's own row ends 'exited'.
+ * The seed only. It runs the boot exactly once, writes its receipt, and EXITS — never a resident door.
+ * What it raises itself (the two things that cannot be in the boot list, because the list lives in them):
+ *   1  Process Manager (ProcessWrapper, :8125) — spawned detached; THE ISSUER of every other port (map: hydra.db).
+ *   2  PhoenixCycle (the controller that holds Boot/tic entries)
+ *   3  Phoenix (the engine that executes Boot chunks at door start)
+ * Then it INJECTS the boot code as a Phoenix Cycle Boot entry and runs the boot:
+ *   4  PUT /entries/boot.launch_modules  { trigger:{boot:true}, order:10, action:{ block: "…launch_modules…" } }
+ *   5  POST <phoenix>/api/boot  — the injected block (launch_modules) raises the remaining doors through the
+ *      Process Manager: Event_Handler, ResourceManager, Store (hydra.db), Electron wrapper, State.
+ * So in Phoenix's Boot list you read what the boot launched — chunks of code, not a launcher table in this file.
  *
  * Usage: node module/boot-startup/main.mjs [--root C:/AI/hydra-v21] [--modules C:/AI/hydra-local/module]
  */
@@ -36,6 +34,7 @@ const MODULES = path.resolve(argOf('--modules', process.env.HYDRA_MODULES || 'C:
 const NODE = argOf('--node', process.execPath);
 const ELECTRON = argOf('--electron', process.env.ELECTRON_BIN || 'C:/Users/User/AppData/Local/hermes/node/node_modules/electron/dist/electron.exe');
 const PM_PORT = Number(argOf('--pm-port', '8125'));
+const MODULE_DIR = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 const DATA = path.join(ROOT, 'data');
 const HOST_DIR = path.join(ROOT, 'host');
 const NODE_JSON = path.join(DATA, 'node.json');
@@ -93,9 +92,9 @@ async function call(url, options = {}) {
 
 const startedAt = Date.now();
 const steps = [];
-const total = 8; // PM + Event_Handler + ResourceManager + PhoenixCycle + Phoenix + Electron host + Store + State
+const total = 5; // PM, PhoenixCycle, Phoenix, inject, boot-run (the launch steps inside are the injected block's M of N)
 
-function writeReceipt(done, error) {
+function writeReceipt(done, error, boot) {
   const receipt = {
     root: ROOT,
     nodeRef: REF,
@@ -107,6 +106,8 @@ function writeReceipt(done, error) {
     ok: !error,
     error: error ? String(error.message || error) : null,
     steps,
+    // the injected launch_modules block's own answer (M of N modules raised through the Process Manager)
+    boot: boot ?? null,
   };
   fs.writeFileSync(RECEIPT_FILE, JSON.stringify(receipt, null, 2));
   return receipt;
@@ -122,6 +123,7 @@ async function publish(receipt, links) {
         name: `node.${REF.toLowerCase()}.boot`,
         tier: 'node',
         parent: `node.${REF.toLowerCase()}`,
+        owner: 'boot-startup',
         content: {
           at: receipt.finishedAt,
           startedAt: receipt.startedAt,
@@ -131,8 +133,8 @@ async function publish(receipt, links) {
           ok: receipt.ok,
           error: receipt.error,
           steps: receipt.steps,
+          boot: receipt.boot,
         },
-        by: 'boot-startup',
       }),
     });
   } catch (e) {
@@ -151,7 +153,7 @@ async function publish(receipt, links) {
   }
 }
 
-// --- Step 1: Process Manager, spawned detached (it must outlive this process) ---
+// --- 1. Process Manager, spawned detached (it must outlive this process) ---
 
 log(`Hydra V2.1 boot-startup — root ${ROOT}, modules ${MODULES}, node ${REF}`);
 if (!fs.existsSync(NODE_JSON)) {
@@ -159,10 +161,8 @@ if (!fs.existsSync(NODE_JSON)) {
   process.exit(2);
 }
 
-let pmStarted = false;
 if (await tcpUp(PM_PORT)) {
   log(`Process Manager already answers on :${PM_PORT} — adopting the running one`);
-  pmStarted = true;
 } else {
   const pmMain = path.join(MODULES, 'ProcessWrapper', 'public', 'js', 'main.js');
   const pmArgs = [
@@ -183,11 +183,10 @@ if (await tcpUp(PM_PORT)) {
   child.unref();
   log(`Process Manager spawned detached pid ${child.pid} (:${PM_PORT}; port issuer on, map ${HYDRA_DB})`);
   await waitPort(PM_PORT, 'Process Manager');
-  pmStarted = true;
 }
-steps.push({ n: 1, id: 'process-manager', port: PM_PORT, ok: true, ms: Date.now() - startedAt, detail: 'ProcessWrapper — issues every port below; row is a process table, not a row in itself' });
+steps.push({ n: 1, id: 'process-manager', port: PM_PORT, ok: true, ms: Date.now() - startedAt, detail: 'ProcessWrapper — the issuer; a process table, not a row in itself' });
 
-// --- Ports: PM issues each module's number (first run -> remembered; later boots -> same map) ---
+// --- Ports: PM issues each module's number (first run -> remembered in hydra.db; later boots -> same map) ---
 
 const MODULE_ORDER = ['Event_Handler', 'State', 'Store', 'ResourceManager', 'PhoenixCycle', 'Phoenix'];
 const ports = {};
@@ -200,9 +199,6 @@ for (const moduleName of MODULE_ORDER) {
   ports[moduleName] = Number(r.port);
   log(`port ${r.fresh ? 'ISSUED' : 'remembered'}: ${moduleName} -> ${r.port}`);
 }
-if (ports.Event_Handler !== 8126 || ports.State !== 8127) {
-  log(`note: Event_Handler is :${ports.Event_Handler}, State is :${ports.State} (not the default 8126/8127) — links use the issued numbers`);
-}
 const STATE_URL = `http://127.0.0.1:${ports.State}`;
 const EH_URL = `http://127.0.0.1:${ports.Event_Handler}`;
 const STORE_URL = `http://127.0.0.1:${ports.Store}`;
@@ -211,14 +207,27 @@ const CYCLE_URL = `http://127.0.0.1:${ports.PhoenixCycle}`;
 const PHOENIX_URL = `http://127.0.0.1:${ports.Phoenix}`;
 const PW_URL = `http://127.0.0.1:${PM_PORT}`;
 
-// links.json — the one file the Electron host (and any later step) reads for addresses. Written before the host starts.
+// links.json — the addresses the Electron host and the injected block read. Written before anything that uses them.
 const links = {
   generatedAt: new Date().toISOString(),
   root: ROOT,
   nodeRef: REF,
   hydraDb: HYDRA_DB,
+  nodeJson: NODE_JSON,
+  boardFile: path.join(DATA, 'board.json'),
+  dataDir: DATA,
+  modules: MODULES,
+  nodePath: NODE,
+  electron: ELECTRON,
+  hostDir: HOST_DIR,
+  linksFile: LINKS_FILE,
+  pmUrl: PW_URL,
   eventsUrl: EH_URL,
   stateUrl: STATE_URL,
+  storeUrl: STORE_URL,
+  rmUrl: RM_URL,
+  cycleUrl: CYCLE_URL,
+  phoenixUrl: PHOENIX_URL,
   ports,
   wrapper: path.join(MODULES, 'Electron_Wrapper', 'Electron_Wrapper_module.js'),
   tabs: [
@@ -231,7 +240,7 @@ const links = {
 };
 fs.writeFileSync(LINKS_FILE, JSON.stringify(links, null, 2));
 
-// --- Launcher: every launched thing is a ProcessWrapper row ---
+// --- Launcher for the module's own rows (PM + PhoenixCycle + Phoenix); the rest go through the injected block ---
 
 let stepNo = 1;
 async function step(id, port, fn) {
@@ -251,61 +260,30 @@ async function step(id, port, fn) {
   }
 }
 
-async function launch(moduleName, { command = NODE, args, env, name, tag = 'v21', hideWindow, issue = true } = {}) {
+async function launchDirect(moduleName, { args, env } = {}) {
   const body = {
-    name: name || `${moduleName.toLowerCase()}-${ports[moduleName] ?? ''}`.replace(/-$/, ''),
-    // issue:true -> PM issues/remembers the module's port (hydra.db hydra.ports). Electron_Wrapper has no port
-    // (it is a window, not a listener) so its row is launched with issue:false — no phantom port in the map.
-    ...(issue ? { module: moduleName } : {}),
-    command,
+    name: `${moduleName.toLowerCase()}-${ports[moduleName]}`,
+    module: moduleName,
+    command: NODE,
     args,
     cwd: path.join(MODULES, moduleName),
     env: env || {},
-    tag,
-    ...(hideWindow === false ? { hideWindow: false } : {}),
+    tag: 'v21',
   };
-  try {
-    const j = await call(`${PM}/api/processes`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return { id: j.process?.id ?? null, pid: j.process?.pid ?? null, port: j.port ?? null };
-  } catch (e) {
-    // First run: the PM answered 400 because that module's port was issued in the pre-issue step without args.
-    // We pass --port ourselves; a duplicate launch is an id already running, which is fine on a re-boot.
-    if (/already running/i.test(e.message)) return { id: null, pid: null, port: null };
-    throw e;
-  }
+  const j = await call(`${PM}/api/processes`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { id: j.process?.id ?? null, pid: j.process?.pid ?? null, duplicate: j.duplicate === true };
 }
 
 let finalError = null;
+let boot = null;
 try {
-  // 2 — Event_Handler (mandatory seed: every clickable goes through it; source records agent vs human)
-  await step('event-handler', ports.Event_Handler, async () => {
-    const r = await launch('Event_Handler', {
-      args: ['public/js/main.js', '--port', String(ports.Event_Handler), '--host', '0.0.0.0', '--log', path.join(DATA, 'events.log')],
-    });
-    await waitPort(ports.Event_Handler, 'Event_Handler');
-    return r;
-  });
-
-  // 3 — Resource Manager
-  await step('resource-manager', ports.ResourceManager, async () => {
-    const r = await launch('ResourceManager', {
-      args: [
-        'public/js/main.js', '--port', String(ports.ResourceManager), '--host', '0.0.0.0',
-        '--data', path.join(DATA, 'resource-manager'), '--node', NODE_JSON, '--state', STATE_URL,
-      ],
-      env: { RM_NODE: NODE_JSON, RM_STATE: STATE_URL },
-    });
-    await waitPort(ports.ResourceManager, 'ResourceManager');
-    return r;
-  });
-
-  // 4 — Phoenix Cycle (controller: holds the boot/tic injections as desired state)
+  // 2 — PhoenixCycle (the controller that holds the Boot/tic entries; one of the two the boot cannot list itself)
   await step('phoenix-cycle', ports.PhoenixCycle, async () => {
-    const r = await launch('PhoenixCycle', {
+    const r = await launchDirect('PhoenixCycle', {
       args: [
         'src/main.js', '--port', String(ports.PhoenixCycle), '--host', '0.0.0.0',
         '--data', path.join(DATA, 'phoenix-cycle'), '--engine', PHOENIX_URL, '--state', STATE_URL, '--events', EH_URL,
@@ -315,11 +293,11 @@ try {
     return r;
   });
 
-  // 5 — Phoenix engine (the boot and tic books; its boot sequence is data)
+  // 3 — Phoenix engine (executes the Boot chunks in order; its book lives in data\phoenix)
   await step('phoenix', ports.Phoenix, async () => {
     const dataDir = path.join(DATA, 'phoenix');
     fs.mkdirSync(dataDir, { recursive: true });
-    const r = await launch('Phoenix', {
+    const r = await launchDirect('Phoenix', {
       args: ['server/main.js', '--port', String(ports.Phoenix), '--host', '0.0.0.0', '--state', STATE_URL, '--scope', 'node'],
       env: { PHOENIX_DATA: dataDir, PHOENIX_STATE: STATE_URL },
     });
@@ -327,51 +305,53 @@ try {
     return r;
   });
 
-  // 6 — Electron wrapper host: one generic tab per api; NO Main/Menu tab
-  await step('electron-wrapper', null, async () => {
-    if (!fs.existsSync(ELECTRON)) throw new Error(`Electron binary not found at ${ELECTRON} — pass --electron <path>`);
-    const r = await launch('Electron_Wrapper', {
-      command: ELECTRON,
-      args: [HOST_DIR],
-      name: 'electron-wrapper',
-      tag: 'window',
-      hideWindow: false,
-      issue: false,
-      env: { HYDRA_V21_LINKS: LINKS_FILE, ELECTRON_ENABLE_LOGGING: '1' },
+  // 4 — INJECT the boot code: launch_modules as one Boot entry of the Phoenix Cycle (the list lives in the cycle)
+  await step('inject-boot-block', null, async () => {
+    const blockSrc = fs.readFileSync(path.join(MODULE_DIR, 'launch_modules.js'), 'utf8');
+    const blockCode = `${blockSrc}\nreturn await launch_modules(${JSON.stringify(links)}, require);`;
+    const entry = {
+      id: 'boot.launch_modules',
+      owner: 'boot-startup',
+      kind: 'code',
+      title: 'launch_modules — raise the doors through the Process Manager',
+      what: 'One ordered launch array: Event_Handler, ResourceManager, Store (hydra.db), Electron wrapper, State. Each module gets its Process Manager-issued port from links.',
+      trigger: { boot: true },
+      order: 10,
+      action: { block: blockCode },
+      lease_s: 300,
+      enabled: true,
+    };
+    const j = await call(`${CYCLE_URL}/entries/boot.launch_modules`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(entry),
     });
-    await sleep(1500);
-    return r;
+    if (!j.ok) throw new Error(`PhoenixCycle refused the entry: ${JSON.stringify(j).slice(0, 300)}`);
+    return { id: 'boot.launch_modules', rev: j.rev ?? null, chars: blockCode.length, engine: j.engine ?? null };
   });
 
-  // 7 — Store = hydra.db, elevated to LAN + api (the port map's own door too)
-  await step('store-hydra-db', ports.Store, async () => {
-    const r = await launch('Store', {
-      args: [
-        'src/main.js', '--port', String(ports.Store), '--host', '0.0.0.0',
-        '--db', HYDRA_DB, '--node-json', NODE_JSON, '--state', STATE_URL,
-      ],
-      env: { STORE_EVENTS: EH_URL, STORE_NODE_JSON: NODE_JSON },
-    });
-    await waitPort(ports.Store, 'Store');
-    return r;
-  });
-
-  // 8 — local node State (last, as listed)
-  await step('state', ports.State, async () => {
-    const r = await launch('State', {
-      args: [
-        'public/js/main.js', '--port', String(ports.State), '--host', '0.0.0.0',
-        '--node', NODE_JSON, '--file', path.join(DATA, 'board.json'), '--replay',
-      ],
-    });
-    await waitPort(ports.State, 'State');
-    return r;
+  // 5 — RUN THE BOOT: the injected block runs; Phoenix reports the boot (chunks, ran, receipts)
+  await step('phoenix-boot-run', null, async () => {
+    const j = await call(`${PHOENIX_URL}/api/boot`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 300000 });
+    boot = j.boot ?? null;
+    const receipts = (boot && Array.isArray(boot.receipts)) ? boot.receipts : [];
+    const failed = receipts.filter((r) => r && ['failed', 'refused', 'cancelled'].includes(r.outcome));
+    if (!boot || failed.length) {
+      const why = failed.map((r) => `${r.id}: ${r.outcome}${r.error ? ' - ' + r.error : ''}`).join('; ') || 'no boot receipt returned';
+      throw new Error(`Phoenix boot reported: ${why}`);
+    }
+    return {
+      bootId: boot.bootId ?? null,
+      chunks: boot.chunks ?? receipts.length,
+      ran: boot.ran ?? receipts.length,
+      outcomes: receipts.map((r) => ({ id: r.id, outcome: r.outcome, ms: r.ms ?? null })),
+    };
   });
 } catch (e) {
   finalError = e;
 }
 
-const receipt = writeReceipt(steps.filter((s) => s.ok).length, finalError);
+const receipt = writeReceipt(steps.filter((s) => s.ok).length, finalError, boot);
 await publish(receipt, { stateUrl: STATE_URL, storeUrl: STORE_URL });
 
 log(`boot receipt: ${receipt.completed}/${receipt.total} steps ok, ${receipt.ms} ms — ${RECEIPT_FILE}`);

@@ -27,7 +27,12 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { runJudge, RULES } from './judge.js';
+
+// V2.1 block executor: action.block runs as an AsyncFunction with `require` in scope (this is an ESM module, so
+// there is no module-level require — build one once from this file's URL).
+const phoenixRequire = createRequire(import.meta.url);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODULE = path.resolve(HERE, '..');
@@ -201,7 +206,11 @@ function validate(entry) {
   if (keys[0] === 'boot' && entry.kind !== 'code') bad('a boot chunk must be kind "code" - it does something, it is not a reminder');
   if (entry.kind === 'code') {
     const action = entry.action || {};
-    if (!action.http && !action.func && !action.tell && !action.judge) bad('a code entry needs action.http, action.func, action.tell or action.judge');
+    // V2.1 — the fifth verb: a BLOCK of code. "The code lives in a sequence of injections to Phoenix Cycle Boot/tic":
+    // action.block is a JS function body the engine runs in-process (AsyncFunction; require, fetch, log in scope).
+    if (!action.http && !action.func && !action.tell && !action.judge && !action.block) bad('a code entry needs action.http, action.func, action.tell, action.judge or action.block');
+    if (action.block !== undefined && (typeof action.block !== 'string' || !action.block.trim())) bad('action.block must be a non-empty string of JavaScript (a function body)');
+    if (typeof action.block === 'string' && action.block.length > 500000) bad('action.block is too large (500000 chars max)');
     // The fourth verb: judge DECIDES (http probes, tell says, func would compute). A judgement — "this box is gone" —
     // used to live inside whichever reader happened to notice it. Registered here it is declared, scheduled,
     // clickable and receipted like any other upkeep.
@@ -393,6 +402,25 @@ async function runCode(entry, signal) {
     }
 
     return { outcome: 'ok', detail };
+  }
+  if (action.block) {
+    // V2.1 — A BLOCK OF CODE RUNS IN PROCESS. action.block is a function body; the engine wraps it in an AsyncFunction
+    // (require, fetch, log in scope) and awaits what it returns. A block that returns {ok:false} is a failed run like
+    // any other, and its error reaches State through the usual receipt path.
+    const started = Date.now();
+    try {
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const fn = new AsyncFunction('require', 'fetch', 'log', `${action.block}\n//# sourceURL=phoenix-block-${entry.id}.js`);
+      const result = await fn(phoenixRequire, fetch, (line) => log(`[block ${entry.id}] ${String(line).slice(0, 300)}`));
+      const badResult = result && typeof result === 'object' && result.ok === false;
+      const detail = { kind: 'block', ms: Date.now() - started, result: result ?? null };
+      if (badResult) {
+        return { outcome: 'failed', detail, error: result.error || `block reported ok:false (${result.completed ?? '?'}/${result.total ?? '?'} steps)` };
+      }
+      return { outcome: 'ok', detail };
+    } catch (error) {
+      return { outcome: 'failed', detail: { kind: 'block', ms: Date.now() - started }, error: `${error.name || 'Error'}: ${error.message}` };
+    }
   }
   // action.func is resolved by the owner's module in a later revision; refusing is better than pretending.
   return { outcome: 'skipped', detail: { reason: 'action.func is not loadable in this build - register action.http' } };
@@ -950,6 +978,11 @@ function actionSummary(entry) {
   if (a.http) return `${a.method || 'GET'} ${a.http}`;
   if (a.nag) return `nag: ${String(a.nag).slice(0, 90)}`;
   if (a.publish) return `publish ${String(a.publish).slice(0, 60)}`;
+  if (a.block) {
+    const m = /(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/.exec(String(a.block));
+    const first = String(a.block).trim().split('\n')[0].slice(0, 80);
+    return `block: ${m ? m[1] + '()' : first} · ${String(a.block).length} chars of JavaScript`;
+  }
   if (entry.kind === 'nag') return 'nag (no action block)';
   const keys = Object.keys(a);
   return keys.length ? keys.join(', ') : '(no action declared)';
@@ -1392,6 +1425,16 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // V2.1 — RUN THE BOOT SEQUENCE ON DEMAND. Boot chunks run once at door start; when the boot injection lands AFTER
+    // the door is up (boot-startup injects launch_modules), this is the switch that runs the injected boot chunks and
+    // answers with lastBoot (chunks, ran, receipts) - the boot list the page shows.
+    if (p === '/api/boot' && method === 'POST') {
+      bootReady = bootReady.then(() => bootPass()).catch((e) => { log(`boot pass failed: ${e.message}`); return null; });
+      await bootReady;
+      sendJson(res, 200, { ok: Boolean(lastBoot), scope: SCOPE, boot: lastBoot });
+      return;
+    }
+
     if (p === '/api/tick' && method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
       // A GOVERNABLE NODE. A parent's tick names the beat, so this receipt and the LAN's are the same beat by id - and
@@ -1420,7 +1463,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    sendJson(res, 404, { ok: false, error: 'no such path', paths: ['/', '/health', '/api/entries', '/api/run/:id', '/api/register', '/api/unregister', '/api/enable', '/api/pause', '/api/tick', '/api/receipts', '/api/version/sync', '/api/version/memory'] });
+    sendJson(res, 404, { ok: false, error: 'no such path', paths: ['/', '/health', '/api/entries', '/api/run/:id', '/api/register', '/api/unregister', '/api/enable', '/api/pause', '/api/tick', '/api/boot', '/api/receipts', '/api/version/sync', '/api/version/memory'] });
   } catch (error) {
     sendJson(res, 400, { ok: false, error: error.message });
   }
