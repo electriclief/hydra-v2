@@ -3,7 +3,29 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, linkSync, mkdirSync, writeFileSync } from "node:fs";
 import { fromLegacyJob, readySteps, resolveValues, validateGraph } from "./graph.js";
+import { refusalFor } from "./gate.js";
 import { deliver } from "./deliver.js";
+function parseTextAnswer(raw) {
+  const shape = String(raw ?? "");
+  const lines = shape.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.startsWith("{")) continue;
+    try {
+      const j = JSON.parse(line);
+      if (j && typeof j === "object" && ("ok" in j || "text" in j || "error" in j)) {
+        return {
+          ok: j.ok !== false,
+          text: typeof j.text === "string" ? j.text : "",
+          error: typeof j.error === "string" ? j.error : null
+        };
+      }
+    } catch {
+    }
+  }
+  const plain = lines.join("\n").trim();
+  return plain ? { ok: true, text: plain, error: null } : null;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function json(url, init, timeoutMs = 15e3) {
   const ctl = new AbortController();
@@ -234,7 +256,7 @@ function createLocalRunner(options = {}) {
     }
     const m = text.match(/WROTE\s+(.+?)(?:\s+\(|\r?\n|$)/);
     const wrote = m ? m[1].trim() : "";
-    return { output: wrote, note: wrote ? `wrote ${wrote}` : "ran, but its output did not name a file", runId };
+    return { output: wrote, note: wrote ? `wrote ${wrote}` : "ran, but its output did not name a file", runId, text };
   }
   function attach(src, dataDir, stepId) {
     const dest = path.join(dataDir, `${stepId}-${path.basename(src)}`);
@@ -249,42 +271,6 @@ function createLocalRunner(options = {}) {
         return src;
       }
     }
-  }
-  /* THE MINER IS AN IDLE PROCESS, NOT A JOB. A service declares how to stop it in its catalog
-     `stop` block ({via:'processwrapper', match, port}). Before the step runs, every running row whose
-     name matches is killed THROUGH ProcessWrapper, and the launch does not proceed until those rows
-     are gone and the miner's API port is empty. The standby guard resumes it on its own grace after
-     the work ends - the scheduler never starts the miner. */
-  async function yieldMiner(def, jobId) {
-    const stop = def?.stop;
-    if (!stop || String(stop.via || "").toLowerCase() !== "processwrapper" || !stop.match) return null;
-    const re = new RegExp(String(stop.match), "i");
-    const port = Number(stop.port) || null;
-    const stillRunning = async () => (await processes()).filter((p) => p.life === "running" && re.test(String(p.name ?? "")));
-    const rows = await stillRunning();
-    if (rows.length === 0) {
-      log(`[local] ${jobId}: miner already down (nothing running matches /${stop.match}/)`);
-      return { stopped: [], port };
-    }
-    for (const p of rows) {
-      log(`[local] ${jobId}: stopping idle miner ${p.name} (${p.id}, pid ${p.pid}) - real work wants the card`);
-      try {
-        await json(`${pwUrl}/api/processes/${encodeURIComponent(p.id)}/kill`, { method: "POST" });
-      } catch (e) {
-        log(`[local] ${jobId}: kill ${p.id} failed: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-    const deadline = Date.now() + 3e4;
-    while (Date.now() < deadline) {
-      const alive = await stillRunning();
-      const held = port ? listenerPid(port) : null;
-      if (alive.length === 0 && !held) {
-        log(`[local] ${jobId}: miner yielded (${rows.length} row(s) stopped, port ${port ?? "-"} free)`);
-        return { stopped: rows.map((r) => String(r.name)), port };
-      }
-      await sleep(500);
-    }
-    throw new Error(`miner_would_not_yield: ${rows.map((r) => r.name).join(", ")} still running after 30s`);
   }
   async function run(job) {
     const steps = Array.isArray(job.steps) && job.steps.length ? job.steps : fromLegacyJob(job);
@@ -322,7 +308,8 @@ function createLocalRunner(options = {}) {
         log(`[local] ${job.id}/${id} -> ${step.service}`);
         const def = await definition(String(step.service));
         if (!def) throw new Error(`no_such_service: "${step.service}" is not in the catalog`);
-        await yieldMiner(def, job.id);
+        const notTask = refusalFor(String(step.service), def);
+        if (notTask) throw new Error(`not_dispatchable: ${notTask}`);
         let value;
         let note;
         try {
@@ -339,13 +326,27 @@ function createLocalRunner(options = {}) {
             }
           } else {
             const r = await runProcess(String(step.service), resolved.values);
-            if (!r.output) {
+            if (r.output) {
+              const placed = attach(r.output, dataDir, id);
+              value = placed;
+              note = `${r.note} -> ${placed}`;
+              artifacts.push(placed);
+            } else if (String(def?.output?.kind ?? "") === "text") {
+              const parsed = parseTextAnswer(r.text);
+              if (!parsed) {
+                throw new Error(`no_artifact: ${step.service} ran but printed no answer line (declared output.kind:text)`);
+              }
+              if (!parsed.ok) {
+                throw new Error(`service_failed: ${step.service} answered ok:false \u2014 ${parsed.error ?? "no reason given"}`);
+              }
+              const answerPath = path.join(dataDir, `${id}-answer.txt`);
+              writeFileSync(answerPath, parsed.text, "utf8");
+              value = parsed.text;
+              note = `${step.service} answered ${parsed.text.length} chars -> ${answerPath}`;
+              artifacts.push(answerPath);
+            } else {
               throw new Error(`no_artifact: ${step.service} ran but named no file (expected a "WROTE <path>" line)`);
             }
-            const placed = attach(r.output, dataDir, id);
-            value = placed;
-            note = `${r.note} -> ${placed}`;
-            artifacts.push(placed);
           }
         } catch (e) {
           step.state = "failed";
@@ -393,6 +394,7 @@ function createLocalRunner(options = {}) {
   };
 }
 export {
-  createLocalRunner
+  createLocalRunner,
+  parseTextAnswer
 };
 //# sourceMappingURL=runner-local.js.map

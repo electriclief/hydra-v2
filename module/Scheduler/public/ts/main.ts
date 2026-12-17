@@ -168,6 +168,7 @@ export async function startScheduler(overrides: Partial<MainOptions> = {}): Prom
     // the footer reads the same surface a peer would: this node's State, not a private file
     stateUrl,
     switchboard: board ?? undefined,
+    servicesUrl: process.env.SCHEDULER_SERVICES_URL ?? 'http://127.0.0.1:8128',
   });
 
   // the book, published: a booking nobody else can see is a private note, not a LAN booking

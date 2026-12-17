@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, linkSync, mkdirSync, writeFileSync } from 'node:fs';
 import type { Job, Runner, JobResult } from './scheduler.js';
 import { fromLegacyJob, readySteps, resolveValues, validateGraph, type StepSpec } from './graph.js';
+import { refusalFor } from './gate.js';
 import { deliver, type DeliverMode, type Delivered } from './deliver.js';
 
 // --- Interface Definitions ---
@@ -59,6 +60,31 @@ export interface LocalRunner extends Runner {
 }
 
 // --- Function Definitions ---
+
+/**
+ * The answer line a text-output service prints: its last JSON object line carrying `ok`/`text`/
+ * `error`. A plain non-JSON line is the whole answer; only an empty output is no answer at all.
+ */
+export function parseTextAnswer(raw: string): { ok: boolean; text: string; error: string | null } | null {
+  const shape = String(raw ?? '');
+  const lines = shape.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line.startsWith('{')) continue;
+    try {
+      const j = JSON.parse(line) as Record<string, unknown>;
+      if (j && typeof j === 'object' && ('ok' in j || 'text' in j || 'error' in j)) {
+        return {
+          ok: j.ok !== false,
+          text: typeof j.text === 'string' ? j.text : '',
+          error: typeof j.error === 'string' ? j.error : null,
+        };
+      }
+    } catch { /* not the answer line */ }
+  }
+  const plain = lines.join('\n').trim();
+  return plain ? { ok: true, text: plain, error: null } : null;
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -297,7 +323,7 @@ export function createLocalRunner(options: LocalRunnerOptions = {}): LocalRunner
   }
 
   /** A run-per-job service: drive it through Basic_App and read the artifact off ITS output. */
-  async function runProcess(name: string, values: Record<string, unknown>): Promise<{ output: string; note: string; runId: string | null }> {
+  async function runProcess(name: string, values: Record<string, unknown>): Promise<{ output: string; note: string; runId: string | null; text: string }> {
     const started = await json<any>(`${basicUrl}/api/basic/run`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -326,7 +352,7 @@ export function createLocalRunner(options: LocalRunnerOptions = {}): LocalRunner
     }
     const m = text.match(/WROTE\s+(.+?)(?:\s+\(|\r?\n|$)/);
     const wrote = m ? m[1].trim() : '';
-    return { output: wrote, note: wrote ? `wrote ${wrote}` : 'ran, but its output did not name a file', runId };
+    return { output: wrote, note: wrote ? `wrote ${wrote}` : 'ran, but its output did not name a file', runId, text };
   }
 
   /**
@@ -395,6 +421,10 @@ export function createLocalRunner(options: LocalRunnerOptions = {}): LocalRunner
 
         const def = await definition(String(step.service));
         if (!def) throw new Error(`no_such_service: "${step.service}" is not in the catalog`);
+        // the door refuses these at submit; the runner refuses them too, so a job booked before
+        // the gate (or by a caller that bypassed it) still never runs a non-dispatchable service
+        const notTask = refusalFor(String(step.service), def);
+        if (notTask) throw new Error(`not_dispatchable: ${notTask}`);
 
         let value: string;
         let note: string;
@@ -413,13 +443,29 @@ export function createLocalRunner(options: LocalRunnerOptions = {}): LocalRunner
           } else {
             const r = await runProcess(String(step.service), resolved.values);
             // A run that names no file produced nothing. Saying "done" would be the lie this runner exists to avoid.
-            if (!r.output) {
+            if (r.output) {
+              const placed = attach(r.output, dataDir, id);
+              value = placed;
+              note = `${r.note} -> ${placed}`;
+              artifacts.push(placed);
+            } else if (String(def?.output?.kind ?? '') === 'text') {
+              // A text-output service's product is its answer line, not a file: honour the DECLARED shape
+              // (output.kind:'text') instead of failing a run that actually transcribed the audio.
+              const parsed = parseTextAnswer(r.text);
+              if (!parsed) {
+                throw new Error(`no_artifact: ${step.service} ran but printed no answer line (declared output.kind:text)`);
+              }
+              if (!parsed.ok) {
+                throw new Error(`service_failed: ${step.service} answered ok:false — ${parsed.error ?? 'no reason given'}`);
+              }
+              const answerPath = path.join(dataDir, `${id}-answer.txt`);
+              writeFileSync(answerPath, parsed.text, 'utf8');
+              value = parsed.text;
+              note = `${step.service} answered ${parsed.text.length} chars -> ${answerPath}`;
+              artifacts.push(answerPath);
+            } else {
               throw new Error(`no_artifact: ${step.service} ran but named no file (expected a "WROTE <path>" line)`);
             }
-            const placed = attach(r.output, dataDir, id);
-            value = placed;
-            note = `${r.note} -> ${placed}`;
-            artifacts.push(placed);
           }
         } catch (e) {
           step.state = 'failed';

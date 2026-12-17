@@ -11,6 +11,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { Scheduler, type Job, type JobStatus } from './scheduler.js';
 import type { Switchboard } from './switchboard.js';
+import { gateServices } from './gate.js';
 
 // --- Interface Definitions ---
 
@@ -31,6 +32,8 @@ export interface ApiOptions {
   stateUrl?: string;
   /** The switchboard: which service holds this node's card, chosen through `node.<ref>.intent`. */
   switchboard?: Switchboard;
+  /** Services door — the catalog the submit gate asks whether a service is a bookable task. */
+  servicesUrl?: string;
 }
 
 /** What a node's standby (Idle Service) reports about itself. Written by the guard, read here - never invented. */
@@ -406,7 +409,7 @@ and a real runner changes one file, not one route.</footer>
 /** The MCP tools: three, and each one is the same call the HTTP API makes. */
 export function createSchedulerTools(
   scheduler: Scheduler,
-  extras: { ref?: string; standbyFile?: string; stateUrl?: string; switchboard?: Switchboard } = {},
+  extras: { ref?: string; standbyFile?: string; stateUrl?: string; switchboard?: Switchboard; servicesUrl?: string } = {},
 ): Array<{
   name: string;
   description: string;
@@ -431,6 +434,12 @@ export function createSchedulerTools(
       },
       async run(args) {
         try {
+          // a service that declares dispatch:false is not a job — refuse it here, with the sentence
+          const gate = await gateServices(
+            (extras.servicesUrl ?? process.env.SCHEDULER_SERVICES_URL ?? 'http://127.0.0.1:8128').replace(/\/$/, ''),
+            [String(args.service ?? '')],
+          );
+          if (gate.refused) return { text: `scheduler_submit refused it: ${gate.refused.reason}`, isError: true };
           const job = scheduler.submit({
             service: String(args.service ?? ''),
             inputs: (args.inputs && typeof args.inputs === 'object' ? args.inputs : {}) as Record<string, unknown>,
@@ -536,7 +545,17 @@ export function createSchedulerTools(
 }
 
 export async function startApiServer(options: ApiOptions): Promise<RunningApi> {
-  const tools = createSchedulerTools(options.scheduler, { ref: options.ref, standbyFile: options.standbyFile, stateUrl: options.stateUrl, switchboard: options.switchboard });
+  const servicesUrl = (options.servicesUrl ?? process.env.SCHEDULER_SERVICES_URL ?? 'http://127.0.0.1:8128').replace(/\/$/, '');
+  const tools = createSchedulerTools(options.scheduler, {
+    ref: options.ref, standbyFile: options.standbyFile, stateUrl: options.stateUrl, switchboard: options.switchboard, servicesUrl,
+  });
+
+  /** Which services does this booking name? Flat bookings name one; a graph names every step. */
+  const bookedNames = (body: Record<string, unknown>): string[] => {
+    const steps = Array.isArray(body.steps) ? (body.steps as Record<string, unknown>[]) : [];
+    if (steps.length) return steps.map((s) => String(s?.service ?? ''));
+    return body.service === undefined ? [] : [String(body.service)];
+  };
 
   const handleRpc = (body: unknown): unknown => {
     const msg = body as { id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -622,6 +641,13 @@ export async function startApiServer(options: ApiOptions): Promise<RunningApi> {
           body = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
         } catch (e) {
           sendJson(res, 400, { error: { code: 'bad_json', message: e instanceof Error ? e.message : String(e) } });
+          return;
+        }
+        // a definition that declares dispatch:false (or the Idle Service) is refused at the door,
+        // with the sentence that says what to book instead — never queued to fail in the runner
+        const gate = await gateServices(servicesUrl, bookedNames(body));
+        if (gate.refused) {
+          sendJson(res, 400, { error: { code: 'not_dispatchable', message: gate.refused.reason, service: gate.refused.service } });
           return;
         }
         try {

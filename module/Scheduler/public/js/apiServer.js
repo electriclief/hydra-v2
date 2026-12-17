@@ -1,6 +1,7 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
 import { Scheduler } from "./scheduler.js";
+import { gateServices } from "./gate.js";
 function sendJson(res, status, body) {
   const text = JSON.stringify(body, null, 2);
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -232,6 +233,11 @@ function createSchedulerTools(scheduler, extras = {}) {
       },
       async run(args) {
         try {
+          const gate = await gateServices(
+            (extras.servicesUrl ?? process.env.SCHEDULER_SERVICES_URL ?? "http://127.0.0.1:8128").replace(/\/$/, ""),
+            [String(args.service ?? "")]
+          );
+          if (gate.refused) return { text: `scheduler_submit refused it: ${gate.refused.reason}`, isError: true };
           const job = scheduler.submit({
             service: String(args.service ?? ""),
             inputs: args.inputs && typeof args.inputs === "object" ? args.inputs : {},
@@ -329,7 +335,19 @@ function createSchedulerTools(scheduler, extras = {}) {
   ];
 }
 async function startApiServer(options) {
-  const tools = createSchedulerTools(options.scheduler, { ref: options.ref, standbyFile: options.standbyFile, stateUrl: options.stateUrl, switchboard: options.switchboard });
+  const servicesUrl = (options.servicesUrl ?? process.env.SCHEDULER_SERVICES_URL ?? "http://127.0.0.1:8128").replace(/\/$/, "");
+  const tools = createSchedulerTools(options.scheduler, {
+    ref: options.ref,
+    standbyFile: options.standbyFile,
+    stateUrl: options.stateUrl,
+    switchboard: options.switchboard,
+    servicesUrl
+  });
+  const bookedNames = (body) => {
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    if (steps.length) return steps.map((s) => String(s?.service ?? ""));
+    return body.service === void 0 ? [] : [String(body.service)];
+  };
   const handleRpc = (body) => {
     const msg = body;
     const id = msg?.id ?? null;
@@ -412,6 +430,11 @@ async function startApiServer(options) {
           body = JSON.parse(await readBody(req) || "{}");
         } catch (e) {
           sendJson(res, 400, { error: { code: "bad_json", message: e instanceof Error ? e.message : String(e) } });
+          return;
+        }
+        const gate = await gateServices(servicesUrl, bookedNames(body));
+        if (gate.refused) {
+          sendJson(res, 400, { error: { code: "not_dispatchable", message: gate.refused.reason, service: gate.refused.service } });
           return;
         }
         try {

@@ -121,7 +121,8 @@ async function startScheduler(overrides = {}) {
     standbyFile,
     // the footer reads the same surface a peer would: this node's State, not a private file
     stateUrl,
-    switchboard: board ?? void 0
+    switchboard: board ?? void 0,
+    servicesUrl: process.env.SCHEDULER_SERVICES_URL ?? "http://127.0.0.1:8128"
   });
   const publisher = startPublisher(
     {

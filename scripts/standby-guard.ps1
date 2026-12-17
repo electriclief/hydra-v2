@@ -58,15 +58,49 @@ function LogIt($msg) {
 }
 
 # Every happening goes through the Event_Handler: the file log is for a person reading this box, the event log is
-# the fleet's record. Names are declared in Event_Handler/data/palette.json so an out-of-process producer like
-# this guard can fire them; a missing palette entry is reported once, never guessed around.
-function Send-Event([string]$Name, [hashtable]$Payload) {
+# the fleet's record. A name must be on the palette before it can be triggered, and Event_Handler boots with only the
+# names its doors declared; so the guard declares its own four at start and again lazily on the first 404. Without
+# that, standby.yield and standby.resume were lost for whole renders: the door answered 404 no_such_event and this
+# guard logged "not recorded" every time.
+$script:EventDescriptions = @{
+  'standby.yield'  = 'AI work appeared; the Idle Service (mining) was stopped to make room. Payload: {ref, ai, bookBusy}.'
+  'standby.resume' = 'The card has been free past the grace window; the Idle Service was restarted. Payload: {ref, afterS, source}.'
+  'standby.pin'    = 'The operator pinned the Idle Service up, so AI work will not displace it. Payload: {ref, pinned}.'
+  'standby.lease'  = 'A service lease holds the card: the switchboard is holding the standby down. Payload: {ref, why}.'
+}
+
+function Declare-Event([string]$Name) {
   try {
-    $body = @{ name = $Name; payload = $Payload; source = 'system' } | ConvertTo-Json -Depth 5 -Compress
-    Invoke-RestMethod -Uri ($EventUrl + '/api/events/trigger') -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 3 | Out-Null
+    $desc = $script:EventDescriptions[$Name]
+    if (-not $desc) { $desc = '' }
+    $dbody = @{ name = $Name; description = $desc } | ConvertTo-Json -Depth 4 -Compress
+    Invoke-RestMethod -Uri ($EventUrl + '/api/events/declare') -Method Post -Body $dbody -ContentType 'application/json' -TimeoutSec 3 | Out-Null
+    return $true
   }
   catch {
-    LogIt ("event " + $Name + " not recorded: " + $_.Exception.Message)
+    return $false
+  }
+}
+
+function Send-Event([string]$Name, [hashtable]$Payload) {
+  $body = @{ name = $Name; payload = $Payload; source = 'system' } | ConvertTo-Json -Depth 5 -Compress
+  try {
+    Invoke-RestMethod -Uri ($EventUrl + '/api/events/trigger') -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 3 | Out-Null
+    return
+  }
+  catch {
+    $first = $_.Exception.Message
+    # no_such_event (404): declare it once and retry, because this guard may boot before the event door does
+    if ($first -match '404' -and (Declare-Event $Name)) {
+      try {
+        Invoke-RestMethod -Uri ($EventUrl + '/api/events/trigger') -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 3 | Out-Null
+        return
+      }
+      catch {
+        $first = $_.Exception.Message
+      }
+    }
+    LogIt ("event " + $Name + " not recorded: " + $first)
   }
 }
 
@@ -604,6 +638,12 @@ if (-not $Ref) {
 if (-not $Ref) { $Ref = 'node'; LogIt 'WARN  no node.json ref found - publishing as node.node.standby' }
 $StandbyName = "node.$Ref.standby"
 LogIt "owns $StandbyName -> $StateUrl"
+
+# put the guard's four names on the Event_Handler palette now; a failure here is not fatal (Send-Event re-declares
+# lazily on a 404), it just means the event door is not up yet
+foreach ($evName in $script:EventDescriptions.Keys) {
+  if (Declare-Event $evName) { LogIt ("event declared: " + $evName) }
+}
 
 $freeSince = $null
 $busySince = $null

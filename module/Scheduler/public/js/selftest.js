@@ -1,10 +1,14 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Scheduler, createDummyRunner } from "./scheduler.js";
 import { startApiServer, renderPage, statusParts } from "./apiServer.js";
 import { idlePublish, schedulerPublish } from "./publish.js";
 import { createSwitchboard, isIdleService, planSwitch, readNodeLayer } from "./switchboard.js";
+import { gateServices, isDispatchable, refusalFor } from "./gate.js";
+import { createLocalRunner, parseTextAnswer } from "./runner-local.js";
+import { fromLegacyJob } from "./graph.js";
 function ok(label, cond, extra = "") {
   console.assert(cond, `FAIL ${label}${extra ? " :: " + extra : ""}`);
   globalThis.__pass = (globalThis.__pass ?? 0) + (cond ? 1 : 0);
@@ -114,7 +118,7 @@ async function runTests() {
   }
   {
     const s = new Scheduler({ runner: createDummyRunner({ ms: 30 }), file: path.join(root, "door", "jobs.json") });
-    const api = await startApiServer({ scheduler: s, port: 0, host: "127.0.0.1" });
+    const api = await startApiServer({ scheduler: s, port: 0, host: "127.0.0.1", servicesUrl: "http://127.0.0.1:1" });
     const base = api.url;
     const health = await (await fetch(base + "/health")).json();
     ok("health says which door it is", health.ok === true && health.module === "scheduler", JSON.stringify(health));
@@ -188,6 +192,196 @@ async function runTests() {
     const graphBody = await graphOk.json();
     ok("a good graph over HTTP is a 201 with its steps", graphOk.status === 201 && graphBody.job.steps.length === 2 && graphBody.job.title === "two steps", String(graphOk.status));
     await api.stop();
+  }
+  {
+    const catalog = {
+      "agent-brain": { name: "agent-brain", dispatch: false },
+      "idle-mining": { name: "idle-mining", kind: "idle", dispatch: false },
+      "llama-chat": { name: "llama-chat", dispatch: true }
+    };
+    const cat = http.createServer((req, res) => {
+      const m = /^\/api\/services\/(.+)$/.exec(req.url ?? "");
+      const def = m ? catalog[decodeURIComponent(m[1])] : null;
+      res.writeHead(def ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(def ? { ok: true, service: def } : { ok: false, error: "no such service" }));
+    });
+    await new Promise((resolve) => cat.listen(0, "127.0.0.1", resolve));
+    const catUrl = `http://127.0.0.1:${cat.address().port}`;
+    ok("the gate rule: dispatching a task is allowed", refusalFor("llama-chat", { dispatch: true }) === null && isDispatchable({ dispatch: true }));
+    ok("the gate rule: dispatch:false is refused with a sentence", Boolean(refusalFor("agent-brain", { dispatch: false })?.includes("dispatch:false")));
+    ok("the gate rule: an idle service is refused as the Idle Service", Boolean(refusalFor("idle-mining", { kind: "idle" })?.includes("Idle Service")));
+    ok(
+      "the gate rule: an unreachable catalog fails open, never blocks a booking",
+      (await gateServices("http://127.0.0.1:1", ["llama-chat"])).refused === null
+    );
+    const s = new Scheduler({ runner: createDummyRunner({ ms: 10 }) });
+    const api = await startApiServer({ scheduler: s, port: 0, host: "127.0.0.1", servicesUrl: catUrl });
+    const base = api.url;
+    const postJob = (body) => fetch(base + "/api/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const brain = await postJob({ service: "agent-brain", inputs: {} });
+    const brainBody = await brain.json();
+    ok(
+      "POST /api/jobs agent-brain is a 400 not_dispatchable with a readable sentence",
+      brain.status === 400 && brainBody.error?.code === "not_dispatchable" && String(brainBody.error?.message).includes("dispatch:false") && brainBody.error?.service === "agent-brain",
+      `${brain.status} ${JSON.stringify(brainBody.error)}`
+    );
+    ok("and the refused booking never entered the book", s.stats().total === 0, JSON.stringify(s.stats()));
+    const idle = await postJob({ service: "idle-mining", inputs: {} });
+    const idleBody = await idle.json();
+    ok(
+      "POST /api/jobs idle-mining names the Idle Service",
+      idle.status === 400 && idleBody.error?.code === "not_dispatchable" && String(idleBody.error?.message).includes("Idle Service"),
+      `${idle.status} ${idleBody.error?.code}`
+    );
+    const gatedGraph = await postJob({ title: "one step is not a task", steps: [
+      { id: "s1", service: "llama-chat", values: {}, needs: [] },
+      { id: "s2", service: "agent-brain", values: {}, needs: ["s1"] }
+    ] });
+    const ggBody = await gatedGraph.json();
+    ok(
+      "a graph carrying a dispatch:false step is refused too, naming the step service",
+      gatedGraph.status === 400 && ggBody.error?.code === "not_dispatchable" && ggBody.error?.service === "agent-brain",
+      `${gatedGraph.status} ${JSON.stringify(ggBody.error)}`
+    );
+    const good = await postJob({ service: "llama-chat", inputs: { prompt: "hi" } });
+    const goodBody = await good.json();
+    ok(
+      "POST /api/jobs a task service is still booked (201 queued)",
+      good.status === 201 && goodBody.job?.status === "queued",
+      String(good.status)
+    );
+    await s.idle();
+    ok("the book holds only the one bookable job", s.stats().total === 1 && s.stats().done === 1, JSON.stringify(s.stats()));
+    const mcpCall = await fetch(base + "/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "scheduler_submit", arguments: { service: "agent-brain" } } })
+    });
+    const mcpBody = await mcpCall.json();
+    ok(
+      "scheduler_submit over MCP refuses agent-brain with the same sentence",
+      mcpBody.result?.isError === true && String(mcpBody.result?.content?.[0]?.text).includes("dispatch:false"),
+      JSON.stringify(mcpBody.result)
+    );
+    ok("and the MCP refusal booked nothing either", s.stats().total === 1, JSON.stringify(s.stats()));
+    const s2 = new Scheduler({ runner: createDummyRunner({ ms: 10 }) });
+    const api2 = await startApiServer({ scheduler: s2, port: 0, host: "127.0.0.1", servicesUrl: "http://127.0.0.1:1" });
+    const off = await fetch(api2.url + "/api/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "llama-chat", inputs: {} })
+    });
+    ok("catalog unreachable does not block a booking (fail open)", off.status === 201, String(off.status));
+    await s2.idle();
+    await api2.stop();
+    await api.stop();
+    await new Promise((resolve) => cat.close(() => resolve()));
+  }
+  {
+    let answerLine = JSON.stringify({ ok: true, text: "the rain on the porch", ms: 12, chars: 20 }) + "\r\n";
+    const defs = {
+      "speech-to-text": {
+        name: "speech-to-text",
+        dispatch: true,
+        provider: { launch: "stt {{audio}}" },
+        variables: { input: [{ name: "audio", type: "text", required: true }] },
+        output: { kind: "text", location: "stdout" }
+      },
+      "paper-service": {
+        name: "paper-service",
+        dispatch: true,
+        provider: { launch: "paper {{prompt}}" },
+        variables: { input: [{ name: "prompt", type: "text", required: true }] },
+        output: { kind: "file" }
+      }
+    };
+    const fake = http.createServer((req, res) => {
+      const u = req.url ?? "";
+      const jsonOut = (code, o) => {
+        res.writeHead(code, { "content-type": "application/json" });
+        res.end(JSON.stringify(o));
+      };
+      const dm = /^\/api\/services\/(.+)$/.exec(u);
+      if (dm && defs[decodeURIComponent(dm[1])]) return jsonOut(200, { ok: true, service: defs[decodeURIComponent(dm[1])] });
+      if (u === "/api/basic/run" && req.method === "POST") {
+        req.resume();
+        return jsonOut(200, { ok: true, run: { runId: "r1" } });
+      }
+      if (u === "/api/basic/state") return jsonOut(200, { ok: true, busy: false, run: null });
+      if (u === "/api/processes/r1/output") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        return res.end(answerLine);
+      }
+      if (u === "/api/processes") return jsonOut(200, { processes: [] });
+      return jsonOut(404, { ok: false, error: "no route" });
+    });
+    await new Promise((r) => fake.listen(0, "127.0.0.1", r));
+    const fakeUrl = `http://127.0.0.1:${fake.address().port}`;
+    const dataRoot = path.join(root, "text-out");
+    const runner = createLocalRunner({ servicesUrl: fakeUrl, basicUrl: fakeUrl, pwUrl: fakeUrl, dataRoot });
+    const mkJob = (id, service, inputs) => ({
+      id,
+      service,
+      inputs,
+      note: null,
+      status: "queued",
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      startedAt: null,
+      finishedAt: null,
+      runner: "local",
+      result: null,
+      error: null,
+      steps: fromLegacyJob({ id, service, inputs })
+    });
+    ok("the answer line parses out of a JSON line", parseTextAnswer('{"ok":true,"text":"hi there","chars":8}\r\n')?.text === "hi there");
+    ok(
+      "an ok:false answer is an error, not an empty transcript",
+      parseTextAnswer('{"ok":false,"error":"whisper-cli missing"}')?.ok === false && parseTextAnswer('{"ok":false,"error":"whisper-cli missing"}')?.error === "whisper-cli missing"
+    );
+    ok("empty output is no answer at all", parseTextAnswer("  \r\n") === null);
+    let out = null;
+    let runErr = "";
+    try {
+      out = await runner.run(mkJob("j-0700", "speech-to-text", { audio: "a.wav" }));
+    } catch (e) {
+      runErr = e instanceof Error ? e.message : String(e);
+    }
+    const answerFile = path.join(dataRoot, "j-0700", "s1-answer.txt");
+    ok(
+      "the text-output run is DONE and its answer is saved in the job folder",
+      runErr === "" && out?.executed === true && fs.existsSync(answerFile) && fs.readFileSync(answerFile, "utf8") === "the rain on the porch",
+      JSON.stringify({ runErr, executed: out?.executed, outputs: out?.outputs })
+    );
+    ok("and the folder file is named in the artifacts", runErr === "" && Boolean(out?.outputs.includes(answerFile)), JSON.stringify(out?.outputs));
+    answerLine = JSON.stringify({ ok: false, error: "whisper-cli missing" });
+    let failMsg = "";
+    try {
+      await runner.run(mkJob("j-0701", "speech-to-text", { audio: "a.wav" }));
+    } catch (e) {
+      failMsg = e instanceof Error ? e.message : String(e);
+    }
+    ok(
+      "a service that answers ok:false FAILS the job and names its reason",
+      failMsg.includes("service_failed") && failMsg.includes("whisper-cli missing"),
+      failMsg
+    );
+    answerLine = "did something, printed no file name\r\n";
+    let noArtMsg = "";
+    try {
+      await runner.run(mkJob("j-0702", "paper-service", { prompt: "x" }));
+    } catch (e) {
+      noArtMsg = e instanceof Error ? e.message : String(e);
+    }
+    ok(
+      "a non-text service that names no file is still refused as no_artifact",
+      noArtMsg.includes("no_artifact"),
+      noArtMsg
+    );
+    await new Promise((resolve) => fake.close(() => resolve()));
   }
   {
     const s = new Scheduler({ runner: createDummyRunner({ ms: 5 }) });
